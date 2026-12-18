@@ -1,0 +1,23 @@
+# Build artifacts
+build/
+out/
+cmake-build-*/
+compile_commands.json
+
+# macOS
+.DS_Store
+*.dSYM/
+
+# Node / Frontend
+ui/node_modules/
+ui/dist/
+*.tsbuildinfo
+
+# Local AI models & unverified weights (downloaded locally, verified via SHA-256)
+models/*.onnx
+models/*.bin
+models/*.ort
+
+# Temporary audio captures (audio stays in RAM by default; local debug wavs ignored)
+*.wav
+!qa/replay/fixtures/*.wav

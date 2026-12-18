@@ -1,0 +1,101 @@
+{
+  "schema_version": "1.0",
+  "id": "gpu-reduction-kernel",
+  "title": "CUDA Shared-Memory Reduction Bottlenecks",
+  "theme": "studio-dark",
+  "language": "en",
+  "slides": [
+    {
+      "id": "slide-02-barrier",
+      "title": "Shared Memory Synchronization & P99 Latency",
+      "layout": "split-2",
+      "hotwords": ["syncthreads", "shared memory", "bank conflict", "A100", "latency spike"],
+      "elements": [
+        {
+          "id": "code-reduction",
+          "type": "code",
+          "lang": "cpp",
+          "auto_ast": true,
+          "source": "__global__ void reduce_sum(const float* __restrict__ in, float* out) {\n  __shared__ float sdata[256];\n  unsigned int tid = threadIdx.x;\n  sdata[tid] = in[blockIdx.x * blockDim.x + tid];\n\n  __syncthreads();\n\n  for (unsigned int s = blockDim.x / 2; s > 0; s >>= 1) {\n    if (tid < s) {\n      sdata[tid] += sdata[tid + s];\n    }\n    __syncthreads();\n  }\n}",
+          "targets": [
+            {
+              "id": "code-shmem-load",
+              "label": "Shared Load",
+              "triggers": ["shared load", "sdata", "coalesced read", "global memory"],
+              "paraphrases": [
+                "each thread copies one float from global memory into on-chip shared memory",
+                "loading the input block into fast local tile storage"
+              ],
+              "confirm_mode": "auto",
+              "transition": {
+                "action": "spotlight",
+                "lines": [2, 4],
+                "zoom": 1.1,
+                "dim_others": 0.25,
+                "duration_ms": 220
+              }
+            },
+            {
+              "id": "code-sync-barrier",
+              "label": "Thread Barrier",
+              "triggers": ["syncthreads", "barrier", "synchronization"],
+              "paraphrases": [
+                "every thread pauses and waits until the entire block finishes writing",
+                "block-wide barrier before starting tree reduction"
+              ],
+              "negative_triggers": ["CPU mutex", "host thread"],
+              "confirm_mode": "auto",
+              "transition": {
+                "action": "spotlight",
+                "lines": [6, 6],
+                "zoom": 1.16,
+                "dim_others": 0.2,
+                "duration_ms": 200
+              }
+            },
+            {
+              "id": "code-tree-loop",
+              "label": "Tree Reduction",
+              "triggers": ["tree reduction", "stride loop", "halving stride"],
+              "paraphrases": [
+                "iteratively halving active threads to accumulate partial sums without divergence",
+                "sequential addressing loop in shared memory"
+              ],
+              "confirm_mode": "auto",
+              "transition": {
+                "action": "spotlight",
+                "lines": [8, 13],
+                "zoom": 1.12,
+                "dim_others": 0.22,
+                "duration_ms": 240
+              }
+            }
+          ]
+        },
+        {
+          "id": "chart-p99",
+          "type": "chart",
+          "asset_path": "benchmarks/p99_latency.csv",
+          "targets": [
+            {
+              "id": "chart-a100-spike",
+              "label": "A100 P99 Spike",
+              "triggers": ["A100", "latency spike", "tail latency", "warp stall"],
+              "paraphrases": [
+                "notice the sharp tail latency jump when barrier contention hits large thread blocks",
+                "performance degradation on the accelerator curve"
+              ],
+              "confirm_mode": "auto",
+              "transition": {
+                "action": "isolate_series",
+                "series": "A100",
+                "zoom": 1.15,
+                "duration_ms": 240
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

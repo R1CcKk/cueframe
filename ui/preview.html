@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self'; script-src 'self'; connect-src ws://127.0.0.1:*;"
+    />
+    <title>Cueframe</title>
+    <link rel="stylesheet" href="./src/styles/tokens.css" />
+    <link rel="stylesheet" href="./src/styles/preview.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand-group">
+          <span class="brand">CUEFRAME</span>
+          <span class="divider"></span>
+          <span class="metric mono">gpu_bottleneck.deck.json</span>
+        </div>
+
+        <nav class="mode-tabs" aria-label="Surface Mode">
+          <button class="tab-btn is-active" data-mode-btn="edit" type="button">EDIT</button>
+          <button class="tab-btn" data-mode-btn="presenter" type="button">PRESENTER</button>
+          <button class="tab-btn" data-mode-btn="stage" type="button">STAGE</button>
+        </nav>
+
+        <div class="telemetry-group">
+          <button class="tab-btn" id="theme-toggle" type="button">STAGE: DARK</button>
+          <span class="metric mono">112 ms</span>
+          <button class="status-pill" id="freeze-toggle" type="button">
+            <span class="dot" id="status-dot"></span>
+            <span id="status-text">LIVE</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="workspace" id="workspace" data-mode="edit">
+        <aside class="sidebar-slides">
+          <div class="section-label">SLIDES</div>
+          <div class="slide-thumb"><span>01</span><span>Intro</span></div>
+          <div class="slide-thumb is-active"><span>02</span><span>Barrier</span></div>
+          <div class="slide-thumb"><span>03</span><span>Roofline</span></div>
+        </aside>
+
+        <section class="stage-viewport">
+          <div class="slide-frame" id="slide-frame" data-stage-theme="studio-dark">
+            <div class="slide-header">
+              <h1 class="slide-title">Shared-Memory Synchronization &amp; P99 Latency</h1>
+              <span class="slide-index mono">02 / 03</span>
+            </div>
+
+            <div class="slide-grid">
+              <div class="code-card">
+                <div class="card-tag">CUDA C++20 KERNEL</div>
+                <div class="code-group" data-target-el="code-shmem-load">
+                  <div><span class="ln">02</span>__shared__ float sdata[256];</div>
+                  <div><span class="ln">03</span>unsigned int tid = threadIdx.x;</div>
+                  <div><span class="ln">04</span>sdata[tid] = in[blockIdx.x * blockDim.x + tid];</div>
+                </div>
+                <div class="code-group" data-target-el="code-sync-barrier">
+                  <div><span class="ln">06</span>__syncthreads();</div>
+                </div>
+                <div class="code-group" data-target-el="code-tree-loop">
+                  <div><span class="ln">08</span>for (unsigned int s = blockDim.x / 2; s &gt; 0; s &gt;&gt;= 1) {</div>
+                  <div><span class="ln">09</span>  if (tid &lt; s) sdata[tid] += sdata[tid + s];</div>
+                  <div><span class="ln">10</span>  __syncthreads();</div>
+                  <div><span class="ln">11</span>}</div>
+                </div>
+              </div>
+
+              <div class="chart-card">
+                <div class="card-tag">P99 KERNEL LATENCY (US)</div>
+                <div class="chart-bars">
+                  <div class="bar-row">
+                    <div class="bar-meta"><span>Block 128</span><span>14.2 us</span></div>
+                    <div class="bar-track"><div class="bar-fill w-32"></div></div>
+                  </div>
+                  <div class="bar-row">
+                    <div class="bar-meta"><span>Block 256</span><span>21.8 us</span></div>
+                    <div class="bar-track"><div class="bar-fill w-48"></div></div>
+                  </div>
+                  <div class="bar-row" data-target-el="chart-a100-spike">
+                    <div class="bar-meta"><span>A100 Block 1024</span><span>41.6 us</span></div>
+                    <div class="bar-track"><div class="bar-fill is-spike w-91"></div></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="slide-footer">
+              <span>CUDA REDUCTION BENCHMARK</span>
+              <span id="active-footer">FOCUS: OVERVIEW</span>
+            </div>
+          </div>
+        </section>
+
+        <aside class="right-panel">
+          <div class="field-list">
+            <div class="section-label">TARGETS</div>
+            <div class="target-pills">
+              <button class="target-pill" data-pill="code-shmem-load" type="button">
+                <span>1  Shared Load</span><span>0.94</span>
+              </button>
+              <button class="target-pill" data-pill="code-sync-barrier" type="button">
+                <span>2  Thread Barrier</span><span>0.97</span>
+              </button>
+              <button class="target-pill" data-pill="code-tree-loop" type="button">
+                <span>3  Tree Reduction</span><span>0.91</span>
+              </button>
+              <button class="target-pill" data-pill="chart-a100-spike" type="button">
+                <span>4  A100 P99 Spike</span><span>0.95</span>
+              </button>
+            </div>
+
+            <div class="field">
+              <span class="field-key">ACTIVE ID</span>
+              <span class="field-val" id="insp-id">overview (none)</span>
+            </div>
+            <div class="field">
+              <span class="field-key">SCOPE</span>
+              <span class="field-val" id="insp-range">Full Slide</span>
+            </div>
+            <div class="field">
+              <span class="field-key">TRIGGERS</span>
+              <span class="field-val" id="insp-triggers">—</span>
+            </div>
+            <div class="field">
+              <span class="field-key">TRANSITION</span>
+              <span class="field-val" id="insp-transition">Overview 1.00x</span>
+            </div>
+            <div class="field">
+              <span class="field-key">VOICE STREAM</span>
+              <span class="field-val" id="insp-transcript">Waiting for voice cue...</span>
+            </div>
+          </div>
+
+          <div class="preflight-box">
+            <div class="preflight-row">
+              <span>PRE-FLIGHT</span>
+              <span class="score-ok">100% READY</span>
+            </div>
+            <div class="preflight-row">
+              <span class="metric">0 collisions</span>
+              <span class="metric">127.0.0.1</span>
+            </div>
+            <div class="kbd-hint">Keys: 1–4 Focus · 0 Reset · Space Freeze</div>
+          </div>
+        </aside>
+      </main>
+    </div>
+    <script src="./src/preview.js"></script>
+  </body>
+</html>

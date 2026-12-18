@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cueframe.dev/schemas/ipc.v1.schema.json",
+  "title": "Cueframe Local IPC Protocol v1",
+  "description": "Authenticated loopback (127.0.0.1) bidirectional protocol between C++20 engine and UI.",
+  "oneOf": [
+    { "$ref": "#/$defs/client_auth" },
+    { "$ref": "#/$defs/client_command" },
+    { "$ref": "#/$defs/server_event" }
+  ],
+  "$defs": {
+    "client_auth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "token"],
+      "properties": {
+        "v": { "const": 1 },
+        "type": { "const": "auth" },
+        "token": { "type": "string", "minLength": 64, "maxLength": 64 }
+      }
+    },
+    "client_command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type"],
+      "properties": {
+        "v": { "const": 1 },
+        "type": {
+          "type": "string",
+          "enum": ["load_slide", "set_freeze", "manual_focus", "manual_reset", "run_preflight"]
+        },
+        "slide_id": { "type": "string" },
+        "frozen": { "type": "boolean" },
+        "target_id": { "type": "string" }
+      }
+    },
+    "server_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "ts_ms"],
+      "properties": {
+        "v": { "const": 1 },
+        "type": {
+          "type": "string",
+          "enum": [
+            "engine_status",
+            "transcript_partial",
+            "focus_target",
+            "reset_focus",
+            "preflight_report"
+          ]
+        },
+        "ts_ms": { "type": "integer", "minimum": 0 },
+        "latency_ms": { "type": "number", "minimum": 0 },
+        "frozen": { "type": "boolean" },
+        "target_id": { "type": "string" },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "source": { "type": "string", "enum": ["lexical", "semantic", "manual"] },
+        "text": { "type": "string" },
+        "readiness_score": { "type": "integer", "minimum": 0, "maximum": 100 }
+      }
+    }
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 24,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "debug-asan",
+      "displayName": "Debug (ASan + UBSan)",
+      "description": "Strict C++20 debug build with AddressSanitizer and UndefinedBehaviorSanitizer",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/debug-asan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CUEFRAME_BUILD_TESTS": "ON",
+        "CUEFRAME_WERROR": "ON",
+        "CUEFRAME_SANITIZE": "address,undefined"
+      }
+    },
+    {
+      "name": "debug-tsan",
+      "displayName": "Debug (ThreadSanitizer)",
+      "description": "Strict C++20 debug build with ThreadSanitizer for lock-free audio verification",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/debug-tsan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CUEFRAME_BUILD_TESTS": "ON",
+        "CUEFRAME_WERROR": "ON",
+        "CUEFRAME_SANITIZE": "thread"
+      }
+    },
+    {
+      "name": "release-m2",
+      "displayName": "Release (Apple M2 Optimized)",
+      "description": "Optimized ARM64 Apple Silicon M2 release build (-O3 -mcpu=apple-m2)",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/release-m2",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CUEFRAME_BUILD_TESTS": "ON",
+        "CUEFRAME_WERROR": "ON",
+        "CUEFRAME_SANITIZE": ""
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "debug-asan",
+      "configurePreset": "debug-asan",
+      "jobs": 8
+    },
+    {
+      "name": "debug-tsan",
+      "configurePreset": "debug-tsan",
+      "jobs": 8
+    },
+    {
+      "name": "release-m2",
+      "configurePreset": "release-m2",
+      "jobs": 8
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "debug-asan",
+      "configurePreset": "debug-asan",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "debug-tsan",
+      "configurePreset": "debug-tsan",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "release-m2",
+      "configurePreset": "release-m2",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}

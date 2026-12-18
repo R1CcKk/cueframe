@@ -1,0 +1,72 @@
+:root {
+  /* Precision Engineering Dark Surfaces */
+  --cf-bg-canvas: #0b0d10;
+  --cf-bg-panel: #13161c;
+  --cf-bg-elevated: #191d26;
+  --cf-border: #222733;
+  --cf-border-active: #38bdf8;
+
+  /* Typography Colors */
+  --cf-text-primary: #f2f4f8;
+  --cf-text-muted: #8b94a6;
+  --cf-text-dim: #4c5464;
+
+  /* Accent & Strict Semantic Telemetry */
+  --cf-accent: #38bdf8;
+  --cf-accent-soft: rgba(56, 189, 248, 0.12);
+  --cf-signal-ok: #22c55e;
+  --cf-signal-warn: #f59e0b;
+  --cf-signal-crit: #ef4444;
+
+  /* Typography Families */
+  --cf-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --cf-font-mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+
+  /* GPU-Accelerated Motion Curve */
+  --cf-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --cf-dur-fast: 200ms;
+}
+
+[data-stage-theme="paper-crisp"] {
+  --cf-stage-bg: #fafafa;
+  --cf-stage-panel: #ffffff;
+  --cf-stage-border: #e2e8f0;
+  --cf-stage-text: #0f172a;
+  --cf-stage-muted: #64748b;
+  --cf-stage-accent: #0284c7;
+  --cf-stage-accent-soft: rgba(2, 132, 199, 0.1);
+}
+
+[data-stage-theme="studio-dark"] {
+  --cf-stage-bg: #0b0d10;
+  --cf-stage-panel: #13161c;
+  --cf-stage-border: #222733;
+  --cf-stage-text: #f2f4f8;
+  --cf-stage-muted: #8b94a6;
+  --cf-stage-accent: #38bdf8;
+  --cf-stage-accent-soft: rgba(56, 189, 248, 0.12);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--cf-bg-canvas);
+  color: var(--cf-text-primary);
+  font-family: var(--cf-font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+.mono {
+  font-family: var(--cf-font-mono);
+  font-variant-numeric: tabular-nums;
+}
