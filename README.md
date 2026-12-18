@@ -2,31 +2,6 @@
 
 Local-first, ultra-low-latency (`< 150 ms`) voice-directed presentation and technical demo engine for engineering talks (code, dynamic charts, architecture diagrams, PDF slides).
 
-## Repository Layout
-
-```text
-cueframe/
-├── CMakeLists.txt            # C++20 build definition & strict warning/sanitizer flags
-├── CMakePresets.json         # debug-asan, debug-tsan, release-m2 presets
-├── SECURITY.md               # Security invariants & threat model
-├── THIRD_PARTY_NOTICES.md    # Permissive-only license governance
-├── schemas/                  # Single source of truth contracts
-│   ├── deck.v1.schema.json
-│   └── ipc.v1.schema.json
-├── examples/
-│   └── gpu_bottleneck.deck.json
-├── engine/                   # Pure C++20 real-time engine (zero UI dependency)
-│   ├── include/cueframe/
-│   │   ├── audio/            # Lock-free SPSC ring buffer (cache-line aligned)
-│   │   ├── asr/              # Streaming ASR interface & deterministic replay adapter
-│   │   ├── nlp/              # 3-level hybrid matcher & Pre-Flight slide analyzer
-│   │   ├── security/         # CSPRNG token, loopback/Origin guard, path confinement, SHA-256
-│   │   └── state/            # Hysteresis (Schmitt trigger), cooldown & freeze state machine
-│   ├── src/                  # Core implementations & cueframe_cli entry point
-│   └── tests/                # Unit, concurrency & deterministic replay tests
-└── ui/                       # Minimalist Precision Engineering UI (TypeScript strict + preview)
-```
-
 ## Quick Start (macOS Apple Silicon)
 
 ### 1. Build & Run Tests with AddressSanitizer + UndefinedBehaviorSanitizer

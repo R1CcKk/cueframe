@@ -21,3 +21,6 @@ models/*.ort
 # Temporary audio captures (audio stays in RAM by default; local debug wavs ignored)
 *.wav
 !qa/replay/fixtures/*.wav
+
+# Local study notes & internal reference docs (never pushed)
+docs/
