@@ -5,11 +5,50 @@
 #include "cueframe/audio/spsc_ring_buffer.hpp"
 
 #include <AudioToolbox/AudioToolbox.h>
+#include <CoreAudio/CoreAudio.h>
+#include <CoreFoundation/CoreFoundation.h>
 #include <array>
 #include <atomic>
 #include <string>
 
 namespace cueframe::audio {
+
+namespace {
+
+std::string query_default_input_device_name() {
+  AudioDeviceID dev_id = kAudioObjectUnknown;
+  UInt32 prop_size = sizeof(dev_id);
+  AudioObjectPropertyAddress addr{
+      kAudioHardwarePropertyDefaultInputDevice,
+      kAudioObjectPropertyScopeGlobal,
+      kAudioObjectPropertyElementMain,
+  };
+  if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0U, nullptr, &prop_size,
+                                 &dev_id) != noErr ||
+      dev_id == kAudioObjectUnknown) {
+    return "macOS Default Input";
+  }
+
+  CFStringRef cf_name = nullptr;
+  prop_size = sizeof(cf_name);
+  AudioObjectPropertyAddress name_addr{
+      kAudioObjectPropertyName,
+      kAudioObjectPropertyScopeGlobal,
+      kAudioObjectPropertyElementMain,
+  };
+  if (AudioObjectGetPropertyData(dev_id, &name_addr, 0U, nullptr, &prop_size, &cf_name) != noErr ||
+      cf_name == nullptr) {
+    return "macOS Default Input";
+  }
+
+  std::array<char, 256> buf{};
+  const Boolean ok = CFStringGetCString(cf_name, buf.data(),
+                                        static_cast<CFIndex>(buf.size()), kCFStringEncodingUTF8);
+  CFRelease(cf_name);
+  return (ok != 0) ? std::string(buf.data()) : std::string("macOS Default Input");
+}
+
+} // namespace
 
 struct CoreAudioCapture::Impl {
   static constexpr std::size_t kNumBuffers = 3U;
@@ -20,6 +59,7 @@ struct CoreAudioCapture::Impl {
   std::array<AudioQueueBufferRef, kNumBuffers> buffers{};
   std::atomic<bool> running{false};
   std::atomic<std::size_t> dropped{0U};
+  std::string active_device_name{"macOS Default Input"};
 
   Impl(std::size_t rb_capacity, std::uint32_t frames_per_chunk)
       : ring_buffer(rb_capacity), chunk_frames(frames_per_chunk) {}
@@ -92,6 +132,7 @@ std::string CoreAudioCapture::start() {
     }
   }
 
+  impl_->active_device_name = query_default_input_device_name();
   impl_->running.store(true, std::memory_order_release);
   status = AudioQueueStart(impl_->queue, nullptr);
   if (status != noErr) {
@@ -128,6 +169,8 @@ std::size_t CoreAudioCapture::dropped_samples() const noexcept {
 bool CoreAudioCapture::is_running() const noexcept {
   return impl_->running.load(std::memory_order_acquire);
 }
+
+std::string CoreAudioCapture::device_name() const { return impl_->active_device_name; }
 
 } // namespace cueframe::audio
 

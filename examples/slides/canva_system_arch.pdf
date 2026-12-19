@@ -1,6 +1,89 @@
 %PDF-1.4
-1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
-3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 1920 1080] >> endobj
-trailer << /Root 1 0 R >>
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 960 540]
+   /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >>
+   /Contents 6 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>
+endobj
+6 0 obj
+<< /Length 1385 >>
+stream
+% Background Obsidian Slate (#0B0D10)
+0.043 0.051 0.063 rg
+0 0 960 540 re f
+
+% Header bar & Title
+0.133 0.153 0.200 RG 1 w
+48 468 m 912 468 l S
+0.949 0.957 0.973 rg
+BT /F1 22 Tf 48 488 Td (Heterogeneous SoC Architecture: Memory Hierarchy & DMA) Tj ET
+0.545 0.580 0.651 rg
+BT /F2 12 Tf 750 488 Td (SLIDE 01 / PDF EXPORT) Tj ET
+
+% Left Box: Zero-Copy DMA Engine (matches region x=0.08, y=0.22, w=0.34, h=0.42)
+0.075 0.086 0.110 rg
+77 194 326 226 re f
+0.220 0.741 0.973 RG 2 w
+77 194 326 226 re S
+0.220 0.741 0.973 rg
+BT /F2 11 Tf 98 392 Td (HOTSPOT 01  [x:0.08 y:0.22 w:0.34 h:0.42]) Tj ET
+0.949 0.957 0.973 rg
+BT /F1 18 Tf 98 360 Td (Zero-Copy DMA Engine) Tj ET
+0.545 0.580 0.651 rg
+BT /F2 12 Tf 98 328 Td (- PCIe Gen5 x16 Scatter-Gather) Tj ET
+BT /F2 12 Tf 98 304 Td (- Async Descriptor Ring Buffer) Tj ET
+BT /F2 12 Tf 98 280 Td (- CPU Bypass Direct Transfer) Tj ET
+BT /F2 12 Tf 98 240 Td (Throughput: 63.0 GB/s sustained) Tj ET
+
+% Connector Arrow between DMA and L2 Cache
+0.220 0.741 0.973 RG 2.5 w
+405 307 m 458 307 l S
+448 314 m 460 307 l 448 300 l S
+
+% Right Box: Shared Coherent L2 Cache (matches region x=0.48, y=0.20, w=0.42, h:0.45)
+0.075 0.086 0.110 rg
+461 189 403 243 re f
+0.133 0.773 0.369 RG 2 w
+461 189 403 243 re S
+0.133 0.773 0.369 rg
+BT /F2 11 Tf 482 402 Td (HOTSPOT 02  [x:0.48 y:0.20 w:0.42 h:0.45]) Tj ET
+0.949 0.957 0.973 rg
+BT /F1 18 Tf 482 368 Td (Shared Coherent L2 Cache) Tj ET
+0.545 0.580 0.651 rg
+BT /F2 12 Tf 482 334 Td (- 32 MB Multi-Banked On-Die SRAM) Tj ET
+BT /F2 12 Tf 482 310 Td (- Directory Snoop Filter (MOESI)) Tj ET
+BT /F2 12 Tf 482 286 Td (- Low-Latency Ring Interconnect) Tj ET
+BT /F2 12 Tf 482 240 Td (Access Latency: 14 cycles) Tj ET
+
+% Footer
+0.133 0.153 0.200 RG 1 w
+48 72 m 912 72 l S
+0.545 0.580 0.651 rg
+BT /F2 11 Tf 48 48 Td (CUEFRAME REFERENCE PDF ASSET  |  CANVA / POWERPOINT / KEYNOTE EXPORT) Tj ET
+endstream
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000314 00000 n 
+0000000379 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+1816
 %%EOF

@@ -55,6 +55,17 @@ std::uint64_t fnv1a_64(std::string_view token) noexcept {
   return hash;
 }
 
+std::string strip_spaces(std::string_view s) {
+  std::string out;
+  out.reserve(s.size());
+  for (const char c : s) {
+    if (c != ' ') {
+      out.push_back(c);
+    }
+  }
+  return out;
+}
+
 float best_phrase_lexical_score(std::string_view normalized_window,
                                 const std::vector<std::string>& window_words,
                                 std::string_view normalized_trigger) {
@@ -74,28 +85,48 @@ float best_phrase_lexical_score(std::string_view normalized_window,
     }
   }
 
-  // Fuzzy match over n-word spans matching trigger word count.
   const std::vector<std::string> trig_words = split_words(normalized_trigger);
   const std::size_t span_len = trig_words.size();
   if (span_len == 0U || window_words.empty()) {
     return 0.0F;
   }
 
+  const std::string compact_trigger = strip_spaces(normalized_trigger);
   float best = 0.0F;
-  if (window_words.size() < span_len) {
-    return normalized_edit_similarity(normalized_window, normalized_trigger);
+
+  // Check spans of length span_len AND (span_len + 1), comparing both spaced and space-collapsed
+  // forms so live ASR splits like "sync threads" -> "syncthreads", "a 100" -> "a100",
+  // or "s data" -> "sdata" score 1.00 immediately.
+  const std::size_t min_k = std::min(span_len, window_words.size());
+  const std::size_t max_k = std::min(span_len + 2U, window_words.size());
+
+  for (std::size_t k = min_k; k <= max_k; ++k) {
+    if (k == 0U) {
+      continue;
+    }
+    for (std::size_t i = 0U; i + k <= window_words.size(); ++i) {
+      std::string candidate;
+      std::string compact_candidate;
+      for (std::size_t j = 0U; j < k; ++j) {
+        if (j > 0U) {
+          candidate.push_back(' ');
+        }
+        candidate += window_words[i + j];
+        compact_candidate += window_words[i + j];
+      }
+
+      if (k == span_len) {
+        best = std::max(best, normalized_edit_similarity(candidate, normalized_trigger));
+      }
+      if (compact_trigger.size() >= 3U) {
+        if (compact_candidate == compact_trigger) {
+          return 1.0F;
+        }
+        best = std::max(best, normalized_edit_similarity(compact_candidate, compact_trigger));
+      }
+    }
   }
 
-  for (std::size_t i = 0U; i + span_len <= window_words.size(); ++i) {
-    std::string candidate;
-    for (std::size_t j = 0U; j < span_len; ++j) {
-      if (j > 0U) {
-        candidate.push_back(' ');
-      }
-      candidate += window_words[i + j];
-    }
-    best = std::max(best, normalized_edit_similarity(candidate, normalized_trigger));
-  }
   return best;
 }
 
@@ -260,35 +291,46 @@ MatchDecision HybridSlideMatcher::evaluate(std::string_view short_window,
   }
 
   // Level 2: Multi-prototype semantic matching + Hard Negative penalty + Open-Set rejection.
-  const std::string_view sem_query = medium_window.empty() ? short_window : medium_window;
-  if (sem_query.empty()) {
+  // Evaluate BOTH short_window and medium_window embeddings so concise spoken paraphrases are not
+  // diluted by 12+ older words from a previous sentence in medium_window.
+  std::vector<std::vector<float>> query_vecs;
+  if (!short_window.empty()) {
+    query_vecs.push_back(embedder_.embed(short_window));
+  }
+  if (!medium_window.empty() && medium_window != short_window) {
+    query_vecs.push_back(embedder_.embed(medium_window));
+  }
+  if (query_vecs.empty()) {
     return {};
   }
-
-  const std::vector<float> q_vec = embedder_.embed(sem_query);
 
   float best_sem = -1.0F;
   float second_sem = -1.0F;
   std::size_t best_sem_idx = 0U;
 
   for (std::size_t idx = 0U; idx < indexed_.size(); ++idx) {
-    float max_pos = 0.0F;
-    for (const std::vector<float>& proto : indexed_[idx].positive_prototypes) {
-      max_pos = std::max(max_pos, cosine_similarity_unit(q_vec, proto));
+    float target_best = 0.0F;
+    for (const std::vector<float>& q_vec : query_vecs) {
+      float max_pos = 0.0F;
+      for (const std::vector<float>& proto : indexed_[idx].positive_prototypes) {
+        max_pos = std::max(max_pos, cosine_similarity_unit(q_vec, proto));
+      }
+
+      float max_neg = 0.0F;
+      for (const std::vector<float>& neg_proto : indexed_[idx].negative_prototypes) {
+        max_neg = std::max(max_neg, cosine_similarity_unit(q_vec, neg_proto));
+      }
+
+      const float net_score = std::max(0.0F, max_pos - config_.negative_penalty_weight * max_neg);
+      target_best = std::max(target_best, net_score);
     }
 
-    float max_neg = 0.0F;
-    for (const std::vector<float>& neg_proto : indexed_[idx].negative_prototypes) {
-      max_neg = std::max(max_neg, cosine_similarity_unit(q_vec, neg_proto));
-    }
-
-    const float net_score = std::max(0.0F, max_pos - config_.negative_penalty_weight * max_neg);
-    if (net_score > best_sem) {
+    if (target_best > best_sem) {
       second_sem = best_sem;
-      best_sem = net_score;
+      best_sem = target_best;
       best_sem_idx = idx;
-    } else if (net_score > second_sem) {
-      second_sem = net_score;
+    } else if (target_best > second_sem) {
+      second_sem = target_best;
     }
   }
 

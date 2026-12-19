@@ -22,7 +22,23 @@
 #include <thread>
 #include <vector>
 
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#endif
+
 namespace {
+
+std::string render_vu_bar(float rms) {
+  // Scale typical speech RMS [0.002 .. 0.10] across 8 visual bars.
+  const float norm = std::min(1.0F, rms * 16.0F);
+  const int filled = static_cast<int>(norm * 8.0F + 0.5F);
+  std::string bar = "[";
+  for (int i = 0; i < 8; ++i) {
+    bar.push_back((i < filled) ? '#' : '.');
+  }
+  bar.push_back(']');
+  return bar;
+}
 
 std::atomic<bool> g_keep_running{true};
 
@@ -240,11 +256,21 @@ int run_interactive_on_deck(const cueframe::deck::Deck& deck) {
     const auto elapsed_us =
         std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
 
+    std::string fsm_status = "UNCHANGED";
+    if (fsm.is_frozen()) {
+      fsm_status = "FROZEN";
+    } else if (update.changed) {
+      fsm_status = "SWITCHED!";
+    } else if (!decision.target_id.empty() && decision.target_id != update.active_target_id) {
+      fsm_status = "PENDING 1/2 (waiting 2nd confirm)";
+    }
+
     std::cout << "  [" << elapsed_us << " us] match="
               << (decision.target_id.empty() ? "background" : decision.target_id)
               << " (conf=" << std::fixed << std::setprecision(2) << decision.confidence
-              << ", margin=" << decision.margin_over_runner_up << ")  |  active="
-              << (update.active_target_id.empty() ? "none" : update.active_target_id) << " -> "
+              << ", margin=" << decision.margin_over_runner_up << ")  |  fsm=" << fsm_status
+              << "  |  screen="
+              << (update.active_target_id.empty() ? "overview" : update.active_target_id) << " -> "
               << format_transition_summary(slide, update.active_target_id) << "\n";
   }
 
@@ -283,6 +309,7 @@ int run_live_microphone_on_deck(const cueframe::deck::Deck& deck, const std::str
 
   std::cout << "============================================================================\n";
   std::cout << "CUEFRAME LIVE MICROPHONE   [● ON-DEVICE M2 NEURAL ENGINE | " << locale_id << "]\n";
+  std::cout << "INPUT MIC   " << mic.device_name() << "\n";
   std::cout << "SLIDE       " << slide.title << "\n";
   std::cout << "TARGETS     ";
   for (std::size_t i = 0U; i < ordered_ids.size(); ++i) {
@@ -291,13 +318,18 @@ int run_live_microphone_on_deck(const cueframe::deck::Deck& deck, const std::str
     }
     std::cout << ordered_ids[i];
   }
-  std::cout << "\nSpeak naturally into your Mac microphone. Press Ctrl+C to stop.\n";
+  std::cout << "\nSpeak naturally into your microphone. Press Ctrl+C to stop.\n";
   std::cout << "============================================================================\n";
 
-  cueframe::audio::EnergyVadGate vad;
+  cueframe::audio::EnergyVadGate vad(
+      cueframe::audio::VadConfig{.rms_threshold = 0.003F, .hangover_chunks = 6});
   cueframe::asr::IncrementalTranscriptBuffer transcript_buf(5U, 18U);
   std::array<float, 640> pcm_chunk{};
   const auto t_origin = std::chrono::steady_clock::now();
+  std::int64_t last_meter_print_ms = 0;
+  std::string latest_short_win;
+  std::string latest_match_label = "background";
+  float latest_match_conf = 0.0F;
 
   while (g_keep_running.load(std::memory_order_relaxed)) {
     const auto now_tp = std::chrono::steady_clock::now();
@@ -312,9 +344,10 @@ int run_live_microphone_on_deck(const cueframe::deck::Deck& deck, const std::str
       }
       did_work = true;
       const std::span<const float> slice(pcm_chunk.data(), n);
-      if (vad.process_chunk(slice)) {
-        asr.push_audio(slice, now_ms);
-      }
+      (void)vad.process_chunk(slice);
+      // Feed continuous 16 kHz PCM stream so Apple's acoustic decoder maintains uninterrupted
+      // frame timing across word boundaries and pauses.
+      asr.push_audio(slice, now_ms);
     }
 
     const auto tokens = asr.poll_tokens();
@@ -324,6 +357,7 @@ int run_live_microphone_on_deck(const cueframe::deck::Deck& deck, const std::str
 
       const std::string short_win = transcript_buf.short_window();
       const std::string med_win = transcript_buf.medium_window();
+      latest_short_win = short_win;
 
       const auto m0 = std::chrono::steady_clock::now();
       const auto decision = matcher.evaluate(short_win, med_win);
@@ -332,18 +366,39 @@ int run_live_microphone_on_deck(const cueframe::deck::Deck& deck, const std::str
       const auto match_us =
           std::chrono::duration_cast<std::chrono::microseconds>(m1 - m0).count();
 
+      latest_match_label = decision.target_id.empty() ? "background" : decision.target_id;
+      latest_match_conf = decision.confidence;
+
       if (update.changed) {
-        std::cout << "\n>>> [FOCUS SWITCH | " << match_us << " us | conf=" << std::fixed
+        std::cout << "\r                                                                           "
+                     "                         \r";
+        std::cout << ">>> [FOCUS SWITCH | " << match_us << " us | conf=" << std::fixed
                   << std::setprecision(2) << update.effective_confidence << "]  "
                   << update.active_target_id << "  -->  "
-                  << format_transition_summary(slide, update.active_target_id) << "\n";
+                  << format_transition_summary(slide, update.active_target_id) << "\n"
+                  << std::flush;
       }
-      std::cout << "  voice: \"" << short_win << "\"" << (tok.is_stable ? " [final]\n" : "\r")
+      if (tok.is_stable) {
+        const std::string scr =
+            fsm.active_target_id().empty() ? "overview" : fsm.active_target_id();
+        std::cout << "\r  [uttered] \"" << latest_short_win << "\"  |  match=" << latest_match_label
+                  << " (" << std::fixed << std::setprecision(2) << latest_match_conf
+                  << ")  |  screen=" << scr << "                    \n"
+                  << std::flush;
+      }
+    }
+
+    if ((now_ms - last_meter_print_ms) >= 120) {
+      last_meter_print_ms = now_ms;
+      const std::string scr = fsm.active_target_id().empty() ? "overview" : fsm.active_target_id();
+      std::cout << "\r  mic " << render_vu_bar(vad.last_rms()) << " | screen=" << scr
+                << " | match=" << latest_match_label << "(" << std::fixed << std::setprecision(2)
+                << latest_match_conf << ") | voice: \"" << latest_short_win << "\"          "
                 << std::flush;
     }
 
     if (!did_work) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
     }
   }
 

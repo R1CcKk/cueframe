@@ -104,6 +104,8 @@ if(APPLE)
     cueframe_core
     PRIVATE
       "-framework AudioToolbox"
+      "-framework CoreAudio"
+      "-framework CoreFoundation"
       "-framework Foundation"
       "-framework AVFoundation"
       "-framework Speech"

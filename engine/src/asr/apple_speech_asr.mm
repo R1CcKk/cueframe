@@ -22,6 +22,7 @@ struct AppleSpeechAsr::Impl {
   std::atomic<bool> needs_session_restart{false};
 
   SFSpeechRecognizer* recognizer{nil};
+  NSOperationQueue* callback_queue{nil};
   AVAudioFormat* audio_format{nil};
   SFSpeechAudioBufferRecognitionRequest* active_request{nil};
   SFSpeechRecognitionTask* active_task{nil};
@@ -165,6 +166,16 @@ std::string AppleSpeechAsr::start() {
     if (impl_->recognizer == nil || !impl_->recognizer.isAvailable) {
       return "SFSpeechRecognizer unavailable for locale '" + impl_->locale_id + "'.";
     }
+
+    // Critical for CLI processes without NSApplication main RunLoop:
+    // SFSpeechRecognizer defaults to [NSOperationQueue mainQueue], which never drains in a pure
+    // C++ main() loop. Assign a dedicated background serial NSOperationQueue so partial word
+    // callbacks fire immediately.
+    impl_->callback_queue = [[NSOperationQueue alloc] init];
+    impl_->callback_queue.name = @"dev.cueframe.speech.callbacks";
+    impl_->callback_queue.maxConcurrentOperationCount = 1;
+    impl_->callback_queue.qualityOfService = NSQualityOfServiceUserInteractive;
+    impl_->recognizer.queue = impl_->callback_queue;
 
     if (impl_->require_on_device && !impl_->recognizer.supportsOnDeviceRecognition) {
       return "On-device offline speech model for '" + impl_->locale_id +

@@ -25,6 +25,8 @@ public:
   [[nodiscard]] virtual std::size_t dropped_samples() const noexcept = 0;
 
   [[nodiscard]] virtual bool is_running() const noexcept = 0;
+
+  [[nodiscard]] virtual std::string device_name() const { return "default"; }
 };
 
 #ifdef __APPLE__
@@ -44,6 +46,7 @@ public:
   [[nodiscard]] std::size_t read_samples(std::span<float> dest) noexcept override;
   [[nodiscard]] std::size_t dropped_samples() const noexcept override;
   [[nodiscard]] bool is_running() const noexcept override;
+  [[nodiscard]] std::string device_name() const override;
 
 private:
   struct Impl;

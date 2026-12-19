@@ -65,6 +65,21 @@ CUEFRAME_TEST(matcher_lexical_fuzzy_paraphrase_and_background_rejection) {
   const auto rehearsed =
       matcher.evaluate("sudden cliff", "notice the sudden cliff on the right side");
   CF_REQUIRE_EQ(rehearsed.target_id, std::string("chart-a100-spike"));
+
+  // 6. Live ASR space-splitting recovery ("sync threads" -> "syncthreads", "a 100 spike" -> "a100 spike").
+  const auto split_sync = matcher.evaluate("now look at sync threads", "");
+  CF_REQUIRE_EQ(split_sync.target_id, std::string("code-sync-barrier"));
+  CF_REQUIRE_NEAR(split_sync.confidence, 1.0F, 1e-4);
+
+  const auto split_a100 = matcher.evaluate("on the a 100 spike", "");
+  CF_REQUIRE_EQ(split_a100.target_id, std::string("chart-a100-spike"));
+  CF_REQUIRE_NEAR(split_a100.confidence, 1.0F, 1e-4);
+
+  // 7. Short-window undiluted paraphrase match even when medium_window carries old greeting words.
+  const auto undiluted = matcher.evaluate(
+      "every thread pauses and waits",
+      "good morning everyone welcome to my presentation today we check how every thread pauses and waits");
+  CF_REQUIRE_EQ(undiluted.target_id, std::string("code-sync-barrier"));
 }
 
 CUEFRAME_TEST(state_machine_hysteresis_cooldown_freeze_and_manual_override) {
