@@ -12,6 +12,7 @@ struct StreamingToken {
   std::int64_t timestamp_ms{0};
   float acoustic_confidence{1.0F};
   bool is_stable{true};
+  bool is_full_utterance_snapshot{false};
 };
 
 class IStreamingAsr {

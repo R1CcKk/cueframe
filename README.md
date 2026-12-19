@@ -25,6 +25,7 @@ cmake --build --preset release-m2
 ./build/release-m2/cueframe_cli --preflight examples/gpu_bottleneck.deck.json
 ./build/release-m2/cueframe_cli --simulate examples/canva_architecture_pdf.deck.json
 ./build/release-m2/cueframe_cli --interactive examples/gpu_bottleneck.deck.json
+./build/release-m2/cueframe_cli --live examples/gpu_bottleneck.deck.json --lang en-US
 ```
 
 ### 4. Inspect Minimal UI & Design System Preview

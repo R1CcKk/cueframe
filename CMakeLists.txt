@@ -1,11 +1,23 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(
-  cueframe
-  VERSION 0.1.0
-  DESCRIPTION "Local-first ultra-low-latency voice-directed presentation engine"
-  LANGUAGES CXX
-)
+if(APPLE)
+  project(
+    cueframe
+    VERSION 0.1.0
+    DESCRIPTION "Local-first ultra-low-latency voice-directed presentation engine"
+    LANGUAGES CXX OBJCXX
+  )
+  set(CMAKE_OBJCXX_STANDARD 20)
+  set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+  set(CMAKE_OBJCXX_EXTENSIONS OFF)
+else()
+  project(
+    cueframe
+    VERSION 0.1.0
+    DESCRIPTION "Local-first ultra-low-latency voice-directed presentation engine"
+    LANGUAGES CXX
+  )
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,7 +39,7 @@ target_compile_options(
     -Wsign-conversion
     -Wshadow
     -Wnon-virtual-dtor
-    -Wold-style-cast
+    $<$<COMPILE_LANGUAGE:CXX>:-Wold-style-cast>
     -Woverloaded-virtual
     $<$<BOOL:${CUEFRAME_WERROR}>:-Werror>
 )
@@ -50,15 +62,31 @@ endif()
 
 find_package(simdjson CONFIG REQUIRED)
 
-add_library(
-  cueframe_core
-  STATIC
+set(
+  CUEFRAME_CORE_SOURCES
+  engine/src/asr/transcript_buffer.cpp
+  engine/src/audio/vad_gate.cpp
+  engine/src/audio/wav_reader.cpp
   engine/src/deck/deck_loader.cpp
   engine/src/security/security.cpp
   engine/src/nlp/matcher.cpp
   engine/src/nlp/pre_analyzer.cpp
   engine/src/state/state_machine.cpp
 )
+
+if(APPLE)
+  list(
+    APPEND CUEFRAME_CORE_SOURCES
+    engine/src/audio/coreaudio_capture.cpp
+    engine/src/asr/apple_speech_asr.mm
+  )
+  set_source_files_properties(
+    engine/src/asr/apple_speech_asr.mm
+    PROPERTIES COMPILE_OPTIONS "-fobjc-arc"
+  )
+endif()
+
+add_library(cueframe_core STATIC ${CUEFRAME_CORE_SOURCES})
 
 target_include_directories(
   cueframe_core
@@ -71,6 +99,17 @@ target_link_libraries(
   PRIVATE simdjson::simdjson
 )
 
+if(APPLE)
+  target_link_libraries(
+    cueframe_core
+    PRIVATE
+      "-framework AudioToolbox"
+      "-framework Foundation"
+      "-framework AVFoundation"
+      "-framework Speech"
+  )
+endif()
+
 add_executable(cueframe_cli engine/src/cli_main.cpp)
 target_link_libraries(cueframe_cli PRIVATE cueframe_core)
 
@@ -80,6 +119,7 @@ if(CUEFRAME_BUILD_TESTS)
   add_executable(
     cueframe_tests
     engine/tests/test_main.cpp
+    engine/tests/test_audio_and_asr_pipeline.cpp
     engine/tests/test_deck_loader.cpp
     engine/tests/test_spsc_ring_buffer.cpp
     engine/tests/test_security.cpp

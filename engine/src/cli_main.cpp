@@ -1,20 +1,32 @@
+#include "cueframe/asr/apple_speech_asr.hpp"
+#include "cueframe/asr/transcript_buffer.hpp"
+#include "cueframe/audio/audio_capture.hpp"
+#include "cueframe/audio/vad_gate.hpp"
+#include "cueframe/audio/wav_reader.hpp"
 #include "cueframe/deck/deck_loader.hpp"
 #include "cueframe/nlp/matcher.hpp"
 #include "cueframe/nlp/pre_analyzer.hpp"
 #include "cueframe/security/security.hpp"
 #include "cueframe/state/state_machine.hpp"
 
+#include <array>
+#include <atomic>
 #include <chrono>
-#include <deque>
+#include <csignal>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
+
+std::atomic<bool> g_keep_running{true};
+
+void handle_sigint(int /*sig*/) noexcept { g_keep_running.store(false, std::memory_order_relaxed); }
 
 std::string format_transition_summary(const cueframe::deck::Slide& slide,
                                       std::string_view target_id) {
@@ -39,19 +51,21 @@ std::string format_transition_summary(const cueframe::deck::Slide& slide,
   return oss.str();
 }
 
-std::string join_last_words(const std::deque<std::string>& words, std::size_t max_words) {
-  if (words.empty() || max_words == 0U) {
-    return {};
-  }
-  const std::size_t start = (words.size() > max_words) ? (words.size() - max_words) : 0U;
-  std::string out;
-  for (std::size_t i = start; i < words.size(); ++i) {
-    if (!out.empty()) {
-      out.push_back(' ');
+std::vector<std::string> build_slide_contextual_hotwords(const cueframe::deck::Slide& slide) {
+  std::vector<std::string> hw = slide.hotwords;
+  for (const auto& spec : slide.collect_target_specs()) {
+    for (const std::string& trig : spec.triggers) {
+      hw.push_back(trig);
     }
-    out += words[i];
   }
-  return out;
+  return hw;
+}
+
+std::string default_locale_for_deck(const cueframe::deck::Deck& deck) {
+  if (deck.language == cueframe::deck::DeckLanguage::kItalian) {
+    return "it-IT";
+  }
+  return "en-US";
 }
 
 int run_preflight_on_deck(const cueframe::deck::Deck& deck) {
@@ -108,25 +122,27 @@ int run_simulation_on_deck(const cueframe::deck::Deck& deck) {
   std::int64_t ts = 1200;
   for (const cueframe::nlp::SlideTargetSpec& t : specs) {
     if (!t.triggers.empty()) {
-      timeline.push_back({ts, "focus on " + t.triggers.front(),
-                          "now let us focus on " + t.triggers.front()});
+      timeline.push_back(
+          {ts, "focus on " + t.triggers.front(), "now let us focus on " + t.triggers.front()});
       ts += 900;
     }
     if (!t.paraphrases.empty()) {
-      // Feed two consecutive frames for medium-confidence paraphrase Schmitt-trigger confirmation.
       timeline.push_back({ts, t.paraphrases.front(), t.paraphrases.front()});
       timeline.push_back({ts + 140, t.paraphrases.front(), t.paraphrases.front()});
       ts += 1000;
     }
   }
-  timeline.push_back({ts, "quick sip of water", "let me take a quick sip of water before questions"});
+  timeline.push_back(
+      {ts, "quick sip of water", "let me take a quick sip of water before questions"});
 
   const std::string token = cueframe::security::generate_session_token_hex();
   std::cout << "DECK        " << deck.title << "  |  SLIDE " << slide.id << "\n";
   std::cout << "IPC GUARD   127.0.0.1  |  TOKEN " << token.substr(0U, 12U) << "... (256-bit)\n";
-  std::cout << "--------------------------------------------------------------------------------------\n";
+  std::cout
+      << "--------------------------------------------------------------------------------------\n";
   std::cout << "  TS(ms)   MATCH_US   CONF   ACTIVE_TARGET           STAGE_TRANSITION\n";
-  std::cout << "--------------------------------------------------------------------------------------\n";
+  std::cout
+      << "--------------------------------------------------------------------------------------\n";
 
   for (const Step& step : timeline) {
     const auto t0 = std::chrono::steady_clock::now();
@@ -164,10 +180,11 @@ int run_interactive_on_deck(const cueframe::deck::Deck& deck) {
     }
     std::cout << ordered_ids[i];
   }
-  std::cout << "\nCommands: type spoken words, or !freeze | !unfreeze | !reset | !focus <id> | !quit\n";
+  std::cout
+      << "\nCommands: type spoken words, or !freeze | !unfreeze | !reset | !focus <id> | !quit\n";
   std::cout << "----------------------------------------------------------------------------\n";
 
-  std::deque<std::string> rolling_words;
+  cueframe::asr::IncrementalTranscriptBuffer transcript_buf(5U, 18U);
   std::int64_t virtual_clock_ms = 1000;
   std::string line;
 
@@ -192,9 +209,9 @@ int run_interactive_on_deck(const cueframe::deck::Deck& deck) {
     }
     if (line == "!reset") {
       const auto u = fsm.manual_reset(virtual_clock_ms);
-      rolling_words.clear();
-      std::cout << "  [MANUAL RESET] active=" << (u.active_target_id.empty() ? "none" : u.active_target_id)
-                << "\n";
+      transcript_buf.clear();
+      std::cout << "  [MANUAL RESET] active="
+                << (u.active_target_id.empty() ? "none" : u.active_target_id) << "\n";
       continue;
     }
     if (line.rfind("!focus ", 0U) == 0U) {
@@ -205,17 +222,16 @@ int run_interactive_on_deck(const cueframe::deck::Deck& deck) {
       continue;
     }
 
-    std::istringstream iss(line);
-    std::string w;
-    while (iss >> w) {
-      rolling_words.push_back(w);
-      if (rolling_words.size() > 18U) {
-        rolling_words.pop_front();
-      }
-    }
+    transcript_buf.ingest(cueframe::asr::StreamingToken{
+        .text = line,
+        .timestamp_ms = virtual_clock_ms,
+        .acoustic_confidence = 1.0F,
+        .is_stable = true,
+        .is_full_utterance_snapshot = false,
+    });
 
-    const std::string short_win = join_last_words(rolling_words, 5U);
-    const std::string med_win = join_last_words(rolling_words, 18U);
+    const std::string short_win = transcript_buf.short_window();
+    const std::string med_win = transcript_buf.medium_window();
 
     const auto t0 = std::chrono::steady_clock::now();
     const auto decision = matcher.evaluate(short_win, med_win);
@@ -235,17 +251,125 @@ int run_interactive_on_deck(const cueframe::deck::Deck& deck) {
   return 0;
 }
 
+#ifdef __APPLE__
+int run_live_microphone_on_deck(const cueframe::deck::Deck& deck, const std::string& locale_id) {
+  const cueframe::deck::Slide& slide = deck.slides.front();
+  const cueframe::nlp::HashedNgramEmbedder embedder(256U);
+  cueframe::nlp::HybridSlideMatcher matcher(embedder);
+  matcher.index_slide(slide.collect_target_specs());
+
+  cueframe::state::PresentationStateMachine fsm;
+  const auto ordered_ids = slide.collect_ordered_target_ids();
+  fsm.load_slide_targets(ordered_ids);
+
+  cueframe::asr::AppleSpeechAsr asr(locale_id, /*require_on_device=*/true);
+  const std::string asr_err = asr.start();
+  if (!asr_err.empty()) {
+    std::cerr << "ASR START ERROR: " << asr_err << "\n";
+    return 3;
+  }
+  asr.set_slide_hotwords(build_slide_contextual_hotwords(slide));
+
+  cueframe::audio::CoreAudioCapture mic(16000U * 5U, 640U);
+  const std::string mic_err = mic.start();
+  if (!mic_err.empty()) {
+    asr.stop();
+    std::cerr << "MICROPHONE START ERROR: " << mic_err << "\n";
+    return 4;
+  }
+
+  std::signal(SIGINT, handle_sigint);
+  g_keep_running.store(true, std::memory_order_release);
+
+  std::cout << "============================================================================\n";
+  std::cout << "CUEFRAME LIVE MICROPHONE   [● ON-DEVICE M2 NEURAL ENGINE | " << locale_id << "]\n";
+  std::cout << "SLIDE       " << slide.title << "\n";
+  std::cout << "TARGETS     ";
+  for (std::size_t i = 0U; i < ordered_ids.size(); ++i) {
+    if (i > 0U) {
+      std::cout << "  ·  ";
+    }
+    std::cout << ordered_ids[i];
+  }
+  std::cout << "\nSpeak naturally into your Mac microphone. Press Ctrl+C to stop.\n";
+  std::cout << "============================================================================\n";
+
+  cueframe::audio::EnergyVadGate vad;
+  cueframe::asr::IncrementalTranscriptBuffer transcript_buf(5U, 18U);
+  std::array<float, 640> pcm_chunk{};
+  const auto t_origin = std::chrono::steady_clock::now();
+
+  while (g_keep_running.load(std::memory_order_relaxed)) {
+    const auto now_tp = std::chrono::steady_clock::now();
+    const auto now_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(now_tp - t_origin).count();
+
+    bool did_work = false;
+    while (true) {
+      const std::size_t n = mic.read_samples(pcm_chunk);
+      if (n == 0U) {
+        break;
+      }
+      did_work = true;
+      const std::span<const float> slice(pcm_chunk.data(), n);
+      if (vad.process_chunk(slice)) {
+        asr.push_audio(slice, now_ms);
+      }
+    }
+
+    const auto tokens = asr.poll_tokens();
+    for (const auto& tok : tokens) {
+      did_work = true;
+      transcript_buf.ingest(tok);
+
+      const std::string short_win = transcript_buf.short_window();
+      const std::string med_win = transcript_buf.medium_window();
+
+      const auto m0 = std::chrono::steady_clock::now();
+      const auto decision = matcher.evaluate(short_win, med_win);
+      const auto update = fsm.on_voice_match(decision, now_ms);
+      const auto m1 = std::chrono::steady_clock::now();
+      const auto match_us =
+          std::chrono::duration_cast<std::chrono::microseconds>(m1 - m0).count();
+
+      if (update.changed) {
+        std::cout << "\n>>> [FOCUS SWITCH | " << match_us << " us | conf=" << std::fixed
+                  << std::setprecision(2) << update.effective_confidence << "]  "
+                  << update.active_target_id << "  -->  "
+                  << format_transition_summary(slide, update.active_target_id) << "\n";
+      }
+      std::cout << "  voice: \"" << short_win << "\"" << (tok.is_stable ? " [final]\n" : "\r")
+                << std::flush;
+    }
+
+    if (!did_work) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+  }
+
+  mic.stop();
+  asr.stop();
+  std::cout << "\nStopped cleanly. Dropped audio samples: " << mic.dropped_samples() << "\n";
+  return 0;
+}
+#endif
+
 } // namespace
 
 int main(int argc, char** argv) {
   std::string_view mode = "--simulate";
   std::filesystem::path deck_path = "examples/gpu_bottleneck.deck.json";
+  std::string locale_override;
 
-  if (argc > 1) {
-    mode = argv[1];
-  }
-  if (argc > 2) {
-    deck_path = argv[2];
+  for (int i = 1; i < argc; ++i) {
+    const std::string_view arg = argv[i];
+    if (arg == "--preflight" || arg == "--simulate" || arg == "--interactive" || arg == "--live") {
+      mode = arg;
+    } else if (arg == "--lang" && (i + 1) < argc) {
+      locale_override = argv[++i];
+    } else if (!arg.empty() && arg[0] != '-') {
+      deck_path = arg;
+    }
   }
 
   const auto loaded = cueframe::deck::load_deck_from_file(deck_path, /*require_assets_exist=*/true);
@@ -263,7 +387,15 @@ int main(int argc, char** argv) {
   if (mode == "--interactive") {
     return run_interactive_on_deck(*loaded.deck);
   }
+#ifdef __APPLE__
+  if (mode == "--live") {
+    const std::string loc =
+        locale_override.empty() ? default_locale_for_deck(*loaded.deck) : locale_override;
+    return run_live_microphone_on_deck(*loaded.deck, loc);
+  }
+#endif
 
-  std::cerr << "Usage: cueframe_cli [--preflight | --simulate | --interactive] [path/to/deck.json]\n";
+  std::cerr << "Usage: cueframe_cli [--preflight | --simulate | --interactive | --live] "
+               "[path/to/deck.json] [--lang en-US|it-IT]\n";
   return 1;
 }
