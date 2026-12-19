@@ -11,7 +11,7 @@ To preserve full commercial distribution and acquisition due-diligence readiness
 | Streaming ASR & VAD | `sherpa-onnx` + `Silero VAD` | Apache-2.0 / MIT | Yes |
 | On-Device Embeddings & Reranker | `ONNX Runtime` | MIT | Yes |
 | AST Code Parsing | `tree-sitter` | MIT | Yes |
-| JSON Serialization | `nlohmann/json` / `simdjson` | MIT / Apache-2.0 | Yes |
+| JSON Serialization | `simdjson` (v4.6.11, active) | Apache-2.0 | Yes |
 | Syntax Highlighting | `Shiki` + `shiki-magic-move` | MIT | Yes |
 | Dynamic Charts | `Apache ECharts` | Apache-2.0 | Yes |
 | UI Motion | `Motion` / Native CSS GPU Compositor | MIT | Yes |

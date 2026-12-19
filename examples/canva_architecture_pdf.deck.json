@@ -1,0 +1,56 @@
+{
+  "schema_version": "1.0",
+  "id": "canva-soc-architecture",
+  "title": "Heterogeneous SoC Architecture (Exported PDF Slide)",
+  "theme": "paper-crisp",
+  "language": "en",
+  "slides": [
+    {
+      "id": "slide-01-soc-overview",
+      "title": "Memory Hierarchy & DMA Engine",
+      "layout": "single",
+      "hotwords": ["DMA engine", "L2 cache", "PCIe Gen5", "ring bus"],
+      "elements": [
+        {
+          "id": "pdf-canva-page-1",
+          "type": "pdf_hotspot",
+          "asset_path": "slides/canva_system_arch.pdf",
+          "targets": [
+            {
+              "id": "hotspot-dma-engine",
+              "label": "Zero-Copy DMA Engine",
+              "triggers": ["dma engine", "direct memory access", "async transfer"],
+              "paraphrases": [
+                "moves packets directly from network interface to memory without waking the cpu"
+              ],
+              "confirm_mode": "auto",
+              "transition": {
+                "action": "zoom",
+                "zoom": 1.65,
+                "dim_others": 0.3,
+                "duration_ms": 260,
+                "region": { "x": 0.08, "y": 0.22, "w": 0.34, "h": 0.42 }
+              }
+            },
+            {
+              "id": "hotspot-l2-cache",
+              "label": "Shared Coherent L2 Cache",
+              "triggers": ["l2 cache", "shared cache", "snoop filter"],
+              "paraphrases": [
+                "unified on-die memory bank keeping compute clusters coherent"
+              ],
+              "confirm_mode": "auto",
+              "transition": {
+                "action": "zoom",
+                "zoom": 1.55,
+                "dim_others": 0.3,
+                "duration_ms": 260,
+                "region": { "x": 0.48, "y": 0.2, "w": 0.42, "h": 0.45 }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

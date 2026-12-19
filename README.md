@@ -18,12 +18,13 @@ cmake --build --preset debug-tsan
 ctest --preset debug-tsan --output-on-failure
 ```
 
-### 3. Build Optimized Apple M2 Release & Run CLI Demo
+### 3. Build Optimized Apple M2 Release & Run CLI
 ```bash
 cmake --preset release-m2
 cmake --build --preset release-m2
-./build/release-m2/cueframe_cli --preflight
-./build/release-m2/cueframe_cli --simulate
+./build/release-m2/cueframe_cli --preflight examples/gpu_bottleneck.deck.json
+./build/release-m2/cueframe_cli --simulate examples/canva_architecture_pdf.deck.json
+./build/release-m2/cueframe_cli --interactive examples/gpu_bottleneck.deck.json
 ```
 
 ### 4. Inspect Minimal UI & Design System Preview

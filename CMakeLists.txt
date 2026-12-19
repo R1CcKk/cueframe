@@ -48,9 +48,12 @@ if(NOT CUEFRAME_SANITIZE STREQUAL "")
   )
 endif()
 
+find_package(simdjson CONFIG REQUIRED)
+
 add_library(
   cueframe_core
   STATIC
+  engine/src/deck/deck_loader.cpp
   engine/src/security/security.cpp
   engine/src/nlp/matcher.cpp
   engine/src/nlp/pre_analyzer.cpp
@@ -65,6 +68,7 @@ target_include_directories(
 target_link_libraries(
   cueframe_core
   PUBLIC cueframe_warnings cueframe_sanitizers
+  PRIVATE simdjson::simdjson
 )
 
 add_executable(cueframe_cli engine/src/cli_main.cpp)
@@ -76,10 +80,15 @@ if(CUEFRAME_BUILD_TESTS)
   add_executable(
     cueframe_tests
     engine/tests/test_main.cpp
+    engine/tests/test_deck_loader.cpp
     engine/tests/test_spsc_ring_buffer.cpp
     engine/tests/test_security.cpp
     engine/tests/test_matcher_and_state.cpp
     engine/tests/test_pre_analyzer.cpp
+  )
+  target_compile_definitions(
+    cueframe_tests
+    PRIVATE CUEFRAME_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
   )
   target_link_libraries(cueframe_tests PRIVATE cueframe_core)
 
