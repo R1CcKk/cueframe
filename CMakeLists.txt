@@ -68,6 +68,7 @@ set(
   engine/src/audio/vad_gate.cpp
   engine/src/audio/wav_reader.cpp
   engine/src/deck/deck_loader.cpp
+  engine/src/ipc/local_bridge_server.cpp
   engine/src/security/security.cpp
   engine/src/nlp/matcher.cpp
   engine/src/nlp/pre_analyzer.cpp
@@ -113,6 +114,10 @@ if(APPLE)
 endif()
 
 add_executable(cueframe_cli engine/src/cli_main.cpp)
+target_compile_definitions(
+  cueframe_cli
+  PRIVATE CUEFRAME_DEFAULT_UI_DIR="${CMAKE_CURRENT_SOURCE_DIR}/ui"
+)
 target_link_libraries(cueframe_cli PRIVATE cueframe_core)
 
 if(CUEFRAME_BUILD_TESTS)
@@ -121,6 +126,7 @@ if(CUEFRAME_BUILD_TESTS)
   add_executable(
     cueframe_tests
     engine/tests/test_main.cpp
+    engine/tests/test_local_bridge_server.cpp
     engine/tests/test_audio_and_asr_pipeline.cpp
     engine/tests/test_deck_loader.cpp
     engine/tests/test_spsc_ring_buffer.cpp

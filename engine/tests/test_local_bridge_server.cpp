@@ -1,0 +1,204 @@
+#include "cueframe/ipc/local_bridge_server.hpp"
+#include "test_harness.hpp"
+
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <netinet/in.h>
+#include <string>
+#include <string_view>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <vector>
+
+#ifndef CUEFRAME_SOURCE_DIR
+#define CUEFRAME_SOURCE_DIR "."
+#endif
+
+namespace {
+
+int connect_loopback(std::uint16_t port) {
+  const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) {
+    return -1;
+  }
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = htons(port);
+  if (::connect(fd, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) < 0) {
+    ::close(fd);
+    return -1;
+  }
+  return fd;
+}
+
+std::vector<std::uint8_t> build_masked_client_ws_frame(std::string_view text) {
+  const std::array<std::uint8_t, 4> mask = {0x37U, 0xFAU, 0x21U, 0x3DU};
+  std::vector<std::uint8_t> f;
+  f.push_back(0x81U); // FIN | TEXT
+
+  const std::size_t len = text.size();
+  if (len <= 125U) {
+    f.push_back(static_cast<std::uint8_t>(0x80U | len));
+  } else {
+    f.push_back(static_cast<std::uint8_t>(0x80U | 126U));
+    f.push_back(static_cast<std::uint8_t>((len >> 8U) & 0xFFU));
+    f.push_back(static_cast<std::uint8_t>(len & 0xFFU));
+  }
+
+  f.insert(f.end(), mask.begin(), mask.end());
+  for (std::size_t i = 0U; i < len; ++i) {
+    f.push_back(static_cast<std::uint8_t>(static_cast<std::uint8_t>(text[i]) ^ mask[i & 3U]));
+  }
+  return f;
+}
+
+} // namespace
+
+CUEFRAME_TEST(local_bridge_server_rejects_non_loopback_and_escapes_json) {
+  cueframe::ipc::LocalBridgeServer bad_srv({
+      .bind_host = "0.0.0.0",
+      .port = 0U,
+      .ui_root_dir = ".",
+      .deck_root_dir = ".",
+  });
+  const std::string err = bad_srv.start();
+  CF_REQUIRE(!err.empty());
+
+  CF_REQUIRE_EQ(cueframe::ipc::json_escape("a\"b\\c\n"), std::string("a\\\"b\\\\c\\n"));
+}
+
+CUEFRAME_TEST(local_bridge_server_http_csp_ws_origin_auth_and_bidirectional_ipc) {
+  const std::filesystem::path repo_root(CUEFRAME_SOURCE_DIR);
+  cueframe::ipc::LocalBridgeServer srv({
+      .bind_host = "127.0.0.1",
+      .port = 0U,
+      .ui_root_dir = repo_root / "ui",
+      .deck_root_dir = repo_root / "examples",
+  });
+
+  const std::string start_err = srv.start();
+  if (!start_err.empty()) {
+    // Restricted CI sandboxes that forbid AF_INET loopback bind return Operation not permitted.
+    if (start_err.find("Operation not permitted") != std::string::npos) {
+      return;
+    }
+    CF_REQUIRE(start_err.empty());
+  }
+
+  const std::uint16_t port = srv.bound_port();
+  CF_REQUIRE(port > 0U);
+
+  int authed_id = 0;
+  std::string received_focus_target;
+  srv.set_on_client_authenticated([&](int cid) { authed_id = cid; });
+  srv.set_on_command([&](const cueframe::ipc::ClientCommandMessage& cmd) {
+    if (cmd.type == "manual_focus") {
+      received_focus_target = cmd.target_id;
+    }
+  });
+
+  // 1. Confined HTTP GET / returns 200 OK + Content-Security-Policy, while traversal returns 404.
+  {
+    const int http_fd = connect_loopback(port);
+    CF_REQUIRE(http_fd >= 0);
+    const std::string req = "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+    CF_REQUIRE(::send(http_fd, req.data(), req.size(), 0) > 0);
+    for (int i = 0; i < 10; ++i) {
+      srv.poll_once(5);
+    }
+    std::array<char, 4096> buf{};
+    const ssize_t n = ::recv(http_fd, buf.data(), buf.size() - 1U, 0);
+    CF_REQUIRE(n > 0);
+    const std::string resp(buf.data(), static_cast<std::size_t>(n));
+    CF_REQUIRE(resp.find("200 OK") != std::string::npos);
+    CF_REQUIRE(resp.find("Content-Security-Policy:") != std::string::npos);
+    ::close(http_fd);
+  }
+
+  // 2. WebSocket upgrade from untrusted Origin is rejected with 403 Forbidden.
+  {
+    const int evil_fd = connect_loopback(port);
+    CF_REQUIRE(evil_fd >= 0);
+    const std::string evil_req = "GET /ws HTTP/1.1\r\n"
+                                 "Host: 127.0.0.1\r\n"
+                                 "Upgrade: websocket\r\n"
+                                 "Connection: Upgrade\r\n"
+                                 "Origin: https://evil.example.com\r\n"
+                                 "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+    CF_REQUIRE(::send(evil_fd, evil_req.data(), evil_req.size(), 0) > 0);
+    for (int i = 0; i < 5; ++i) {
+      srv.poll_once(5);
+    }
+    std::array<char, 1024> buf{};
+    const ssize_t n = ::recv(evil_fd, buf.data(), buf.size() - 1U, 0);
+    CF_REQUIRE(n > 0);
+    const std::string resp(buf.data(), static_cast<std::size_t>(n));
+    CF_REQUIRE(resp.find("403 Forbidden") != std::string::npos);
+    ::close(evil_fd);
+  }
+
+  // 3. Valid Origin + RFC 6455 Handshake + 256-bit Token Auth + Bidirectional Messaging.
+  {
+    const int ws_fd = connect_loopback(port);
+    CF_REQUIRE(ws_fd >= 0);
+    const std::string ws_req = "GET /ws HTTP/1.1\r\n"
+                               "Host: 127.0.0.1:" +
+                               std::to_string(port) +
+                               "\r\n"
+                               "Upgrade: websocket\r\n"
+                               "Connection: Upgrade\r\n"
+                               "Origin: http://127.0.0.1:" +
+                               std::to_string(port) +
+                               "\r\n"
+                               "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+    CF_REQUIRE(::send(ws_fd, ws_req.data(), ws_req.size(), 0) > 0);
+    for (int i = 0; i < 5; ++i) {
+      srv.poll_once(5);
+    }
+
+    std::array<char, 1024> hs_buf{};
+    const ssize_t hs_n = ::recv(ws_fd, hs_buf.data(), hs_buf.size() - 1U, 0);
+    CF_REQUIRE(hs_n > 0);
+    const std::string hs_resp(hs_buf.data(), static_cast<std::size_t>(hs_n));
+    // RFC 6455 standard Sec-WebSocket-Accept vector for "dGhlIHNhbXBsZSBub25jZQ==":
+    CF_REQUIRE(hs_resp.find("101 Switching Protocols") != std::string::npos);
+    CF_REQUIRE(hs_resp.find("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") != std::string::npos);
+
+    const std::string auth_json =
+        "{\"v\":1,\"type\":\"auth\",\"token\":\"" + srv.session_token() + "\"}";
+    const auto auth_frame = build_masked_client_ws_frame(auth_json);
+    CF_REQUIRE(::send(ws_fd, auth_frame.data(), auth_frame.size(), 0) > 0);
+    for (int i = 0; i < 5; ++i) {
+      srv.poll_once(5);
+    }
+    CF_REQUIRE(authed_id > 0);
+    CF_REQUIRE_EQ(srv.authenticated_client_count(), 1U);
+
+    const auto cmd_frame = build_masked_client_ws_frame(
+        "{\"v\":1,\"type\":\"manual_focus\",\"target_id\":\"code-sync-barrier\"}");
+    CF_REQUIRE(::send(ws_fd, cmd_frame.data(), cmd_frame.size(), 0) > 0);
+    for (int i = 0; i < 5; ++i) {
+      srv.poll_once(5);
+    }
+    CF_REQUIRE_EQ(received_focus_target, std::string("code-sync-barrier"));
+
+    srv.broadcast_json("{\"v\":1,\"type\":\"reset_focus\",\"ts_ms\":100}");
+    for (int i = 0; i < 5; ++i) {
+      srv.poll_once(5);
+    }
+    std::array<std::uint8_t, 256> rx{};
+    const ssize_t rn = ::recv(ws_fd, rx.data(), rx.size(), 0);
+    CF_REQUIRE(rn > 2);
+    CF_REQUIRE_EQ(rx[0], static_cast<std::uint8_t>(0x81U));
+    const std::size_t plen = rx[1] & 0x7FU;
+    const std::string server_json(reinterpret_cast<const char*>(rx.data() + 2), plen);
+    CF_REQUIRE(server_json.find("reset_focus") != std::string::npos);
+
+    ::close(ws_fd);
+  }
+
+  srv.stop();
+}

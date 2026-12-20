@@ -28,5 +28,5 @@ cmake --build --preset release-m2
 ./build/release-m2/cueframe_cli --live examples/gpu_bottleneck.deck.json --lang en-US
 ```
 
-### 4. Inspect Minimal UI & Design System Preview
-Open `ui/preview.html` directly in a browser to inspect the 3 minimal surfaces (`EDIT`, `PRESENTER`, `STAGE`), color tokens, typography, and interactive focus transitions.
+### 4. Live Voice + Browser Stage & Presenter Surfaces
+Running `--live` (or `--interactive`) starts the authenticated `127.0.0.1` HTTP + WebSocket bridge and prints an `OPEN UI http://127.0.0.1:9070/?token=...` link. Open that URL in one or two browser windows (`PRESENTER` on laptop, `STAGE` on external display) to watch code blocks, CSV charts, and PDF hotspots react live to your voice. You can also open `ui/preview.html` directly offline to inspect the standalone design system preview.

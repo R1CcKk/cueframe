@@ -1,0 +1,772 @@
+#include "cueframe/ipc/local_bridge_server.hpp"
+
+#include "cueframe/security/security.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <fstream>
+#include <netinet/in.h>
+#include <poll.h>
+#include <simdjson.h>
+#include <sstream>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <vector>
+
+namespace cueframe::ipc {
+
+namespace {
+
+// RFC 3174 SHA-1 + Base64 used strictly for RFC 6455 WebSocket Sec-WebSocket-Accept calculation.
+constexpr std::uint32_t rol32(std::uint32_t value, unsigned int bits) noexcept {
+  return (value << bits) | (value >> (32U - bits));
+}
+
+std::array<std::uint8_t, 20> sha1_digest(std::string_view input) {
+  std::uint32_t h0 = 0x67452301U;
+  std::uint32_t h1 = 0xEFCDAB89U;
+  std::uint32_t h2 = 0x98BADCFEU;
+  std::uint32_t h3 = 0x10325476U;
+  std::uint32_t h4 = 0xC3D2E1F0U;
+
+  std::vector<std::uint8_t> msg(input.begin(), input.end());
+  const std::uint64_t bit_len = static_cast<std::uint64_t>(msg.size()) * 8ULL;
+  msg.push_back(0x80U);
+  while ((msg.size() % 64U) != 56U) {
+    msg.push_back(0x00U);
+  }
+  for (int shift = 56; shift >= 0; shift -= 8) {
+    msg.push_back(static_cast<std::uint8_t>((bit_len >> static_cast<unsigned>(shift)) & 0xFFULL));
+  }
+
+  std::array<std::uint32_t, 80> w{};
+  for (std::size_t chunk = 0U; chunk < msg.size(); chunk += 64U) {
+    for (std::size_t i = 0U; i < 16U; ++i) {
+      const std::size_t b = chunk + i * 4U;
+      w[i] = (static_cast<std::uint32_t>(msg[b]) << 24U) |
+             (static_cast<std::uint32_t>(msg[b + 1U]) << 16U) |
+             (static_cast<std::uint32_t>(msg[b + 2U]) << 8U) |
+             static_cast<std::uint32_t>(msg[b + 3U]);
+    }
+    for (std::size_t i = 16U; i < 80U; ++i) {
+      w[i] = rol32(w[i - 3U] ^ w[i - 8U] ^ w[i - 14U] ^ w[i - 16U], 1U);
+    }
+
+    std::uint32_t a = h0;
+    std::uint32_t b = h1;
+    std::uint32_t c = h2;
+    std::uint32_t d = h3;
+    std::uint32_t e = h4;
+
+    for (std::size_t i = 0U; i < 80U; ++i) {
+      std::uint32_t f = 0U;
+      std::uint32_t k = 0U;
+      if (i < 20U) {
+        f = (b & c) | ((~b) & d);
+        k = 0x5A827999U;
+      } else if (i < 40U) {
+        f = b ^ c ^ d;
+        k = 0x6ED9EBA1U;
+      } else if (i < 60U) {
+        f = (b & c) | (b & d) | (c & d);
+        k = 0x8F1BBCDCU;
+      } else {
+        f = b ^ c ^ d;
+        k = 0xCA62C1D6U;
+      }
+      const std::uint32_t temp = rol32(a, 5U) + f + e + k + w[i];
+      e = d;
+      d = c;
+      c = rol32(b, 30U);
+      b = a;
+      a = temp;
+    }
+
+    h0 += a;
+    h1 += b;
+    h2 += c;
+    h3 += d;
+    h4 += e;
+  }
+
+  std::array<std::uint8_t, 20> out{};
+  const std::array<std::uint32_t, 5> hs = {h0, h1, h2, h3, h4};
+  for (std::size_t i = 0U; i < 5U; ++i) {
+    out[i * 4U] = static_cast<std::uint8_t>((hs[i] >> 24U) & 0xFFU);
+    out[i * 4U + 1U] = static_cast<std::uint8_t>((hs[i] >> 16U) & 0xFFU);
+    out[i * 4U + 2U] = static_cast<std::uint8_t>((hs[i] >> 8U) & 0xFFU);
+    out[i * 4U + 3U] = static_cast<std::uint8_t>(hs[i] & 0xFFU);
+  }
+  return out;
+}
+
+std::string base64_encode(std::span<const std::uint8_t> bytes) {
+  static constexpr char kTable[] =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve(((bytes.size() + 2U) / 3U) * 4U);
+
+  for (std::size_t i = 0U; i < bytes.size(); i += 3U) {
+    const std::uint32_t b0 = bytes[i];
+    const std::uint32_t b1 = (i + 1U < bytes.size()) ? bytes[i + 1U] : 0U;
+    const std::uint32_t b2 = (i + 2U < bytes.size()) ? bytes[i + 2U] : 0U;
+    const std::uint32_t triple = (b0 << 16U) | (b1 << 8U) | b2;
+
+    out.push_back(kTable[(triple >> 18U) & 0x3FU]);
+    out.push_back(kTable[(triple >> 12U) & 0x3FU]);
+    out.push_back((i + 1U < bytes.size()) ? kTable[(triple >> 6U) & 0x3FU] : '=');
+    out.push_back((i + 2U < bytes.size()) ? kTable[triple & 0x3FU] : '=');
+  }
+  return out;
+}
+
+std::string compute_websocket_accept(std::string_view client_key) {
+  std::string concat(client_key);
+  concat += "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+  const auto digest = sha1_digest(concat);
+  return base64_encode(digest);
+}
+
+bool set_nonblocking_and_nosigpipe(int fd) noexcept {
+  const int flags = fcntl(fd, F_GETFL, 0);
+  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+    return false;
+  }
+#ifdef SO_NOSIGPIPE
+  int one = 1;
+  (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
+  return true;
+}
+
+std::string trim_ascii(std::string_view sv) {
+  std::size_t first = 0U;
+  while (first < sv.size() && (sv[first] == ' ' || sv[first] == '\t' || sv[first] == '\r')) {
+    ++first;
+  }
+  std::size_t last = sv.size();
+  while (last > first && (sv[last - 1U] == ' ' || sv[last - 1U] == '\t' || sv[last - 1U] == '\r')) {
+    --last;
+  }
+  return std::string(sv.substr(first, last - first));
+}
+
+std::string ascii_lower(std::string_view sv) {
+  std::string out;
+  out.reserve(sv.size());
+  for (const char c : sv) {
+    out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+  }
+  return out;
+}
+
+std::string_view guess_mime_type(const std::filesystem::path& p) noexcept {
+  const std::string ext = p.extension().string();
+  if (ext == ".html") {
+    return "text/html; charset=utf-8";
+  }
+  if (ext == ".css") {
+    return "text/css; charset=utf-8";
+  }
+  if (ext == ".js") {
+    return "application/javascript; charset=utf-8";
+  }
+  if (ext == ".json") {
+    return "application/json; charset=utf-8";
+  }
+  if (ext == ".csv") {
+    return "text/csv; charset=utf-8";
+  }
+  if (ext == ".pdf") {
+    return "application/pdf";
+  }
+  if (ext == ".svg") {
+    return "image/svg+xml";
+  }
+  if (ext == ".png") {
+    return "image/png";
+  }
+  return "application/octet-stream";
+}
+
+std::vector<std::uint8_t> encode_ws_frame(std::uint8_t opcode, std::string_view payload) {
+  std::vector<std::uint8_t> frame;
+  frame.reserve(payload.size() + 10U);
+  frame.push_back(static_cast<std::uint8_t>(0x80U | (opcode & 0x0FU)));
+
+  const std::size_t len = payload.size();
+  if (len <= 125U) {
+    frame.push_back(static_cast<std::uint8_t>(len));
+  } else if (len <= 65535U) {
+    frame.push_back(126U);
+    frame.push_back(static_cast<std::uint8_t>((len >> 8U) & 0xFFU));
+    frame.push_back(static_cast<std::uint8_t>(len & 0xFFU));
+  } else {
+    frame.push_back(127U);
+    const auto len64 = static_cast<std::uint64_t>(len);
+    for (int shift = 56; shift >= 0; shift -= 8) {
+      frame.push_back(
+          static_cast<std::uint8_t>((len64 >> static_cast<unsigned>(shift)) & 0xFFULL));
+    }
+  }
+
+  const auto* ptr = reinterpret_cast<const std::uint8_t*>(payload.data());
+  frame.insert(frame.end(), ptr, ptr + payload.size());
+  return frame;
+}
+
+} // namespace
+
+std::string json_escape(std::string_view raw) {
+  std::string out;
+  out.reserve(raw.size() + 8U);
+  for (const char c : raw) {
+    switch (c) {
+    case '"':
+      out += "\\\"";
+      break;
+    case '\\':
+      out += "\\\\";
+      break;
+    case '\n':
+      out += "\\n";
+      break;
+    case '\r':
+      out += "\\r";
+      break;
+    case '\t':
+      out += "\\t";
+      break;
+    default:
+      if (static_cast<unsigned char>(c) >= 0x20U) {
+        out.push_back(c);
+      }
+      break;
+    }
+  }
+  return out;
+}
+
+struct LocalBridgeServer::Impl {
+  enum class ConnMode {
+    kHttpHandshake,
+    kWebSocketUnauthed,
+    kWebSocketAuthed,
+    kClosing
+  };
+
+  struct ClientConn {
+    int id{0};
+    int fd{-1};
+    ConnMode mode{ConnMode::kHttpHandshake};
+    std::vector<std::uint8_t> rx_buf;
+    std::vector<std::uint8_t> tx_buf;
+    bool close_after_tx{false};
+  };
+
+  BridgeServerConfig config;
+  std::string session_token;
+  int listen_fd{-1};
+  std::uint16_t actual_port{0U};
+  int next_client_id{1};
+  std::vector<ClientConn> clients;
+
+  CommandCallback on_command;
+  ClientAuthenticatedCallback on_client_authed;
+
+  explicit Impl(BridgeServerConfig cfg)
+      : config(std::move(cfg)), session_token(security::generate_session_token_hex()) {}
+
+  void queue_bytes(ClientConn& c, std::span<const std::uint8_t> data) {
+    c.tx_buf.insert(c.tx_buf.end(), data.begin(), data.end());
+  }
+
+  void queue_http_response(ClientConn& c, std::string_view status, std::string_view content_type,
+                           std::string_view body, std::string_view extra_headers = {}) {
+    std::ostringstream hdr;
+    hdr << "HTTP/1.1 " << status << "\r\n"
+        << "Content-Type: " << content_type << "\r\n"
+        << "Content-Length: " << body.size() << "\r\n"
+        << "X-Content-Type-Options: nosniff\r\n"
+        << "Cache-Control: no-store\r\n"
+        << "Connection: close\r\n"
+        << extra_headers << "\r\n";
+    const std::string h = hdr.str();
+    queue_bytes(c, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(h.data()),
+                                                 h.size()));
+    queue_bytes(c, std::span<const std::uint8_t>(
+                       reinterpret_cast<const std::uint8_t*>(body.data()), body.size()));
+    c.close_after_tx = true;
+  }
+
+  void handle_http_request(ClientConn& c, std::string_view header_block) {
+    const std::size_t line_end = header_block.find("\r\n");
+    if (line_end == std::string_view::npos) {
+      queue_http_response(c, "400 Bad Request", "text/plain", "Bad Request");
+      return;
+    }
+
+    const std::string_view req_line = header_block.substr(0U, line_end);
+    const std::size_t sp1 = req_line.find(' ');
+    const std::size_t sp2 = (sp1 != std::string_view::npos) ? req_line.find(' ', sp1 + 1U)
+                                                            : std::string_view::npos;
+    if (sp1 == std::string_view::npos || sp2 == std::string_view::npos ||
+        req_line.substr(0U, sp1) != "GET") {
+      queue_http_response(c, "405 Method Not Allowed", "text/plain", "Only GET allowed");
+      return;
+    }
+
+    std::string_view target_uri = req_line.substr(sp1 + 1U, sp2 - sp1 - 1U);
+    const std::size_t qpos = target_uri.find('?');
+    if (qpos != std::string_view::npos) {
+      target_uri = target_uri.substr(0U, qpos);
+    }
+
+    // Parse relevant headers.
+    std::string upgrade_hdr;
+    std::string ws_key_hdr;
+    std::string origin_hdr;
+
+    std::size_t pos = line_end + 2U;
+    while (pos < header_block.size()) {
+      const std::size_t next_end = header_block.find("\r\n", pos);
+      const std::string_view line =
+          (next_end == std::string_view::npos) ? header_block.substr(pos)
+                                               : header_block.substr(pos, next_end - pos);
+      if (line.empty()) {
+        break;
+      }
+      const std::size_t colon = line.find(':');
+      if (colon != std::string_view::npos) {
+        const std::string name = ascii_lower(line.substr(0U, colon));
+        const std::string val = trim_ascii(line.substr(colon + 1U));
+        if (name == "upgrade") {
+          upgrade_hdr = ascii_lower(val);
+        } else if (name == "sec-websocket-key") {
+          ws_key_hdr = val;
+        } else if (name == "origin") {
+          origin_hdr = val;
+        }
+      }
+      if (next_end == std::string_view::npos) {
+        break;
+      }
+      pos = next_end + 2U;
+    }
+
+    // Branch 1: WebSocket Upgrade on /ws
+    if (target_uri == "/ws" && upgrade_hdr == "websocket") {
+      const std::string o1 = "http://127.0.0.1:" + std::to_string(actual_port);
+      const std::string o2 = "http://localhost:" + std::to_string(actual_port);
+      const std::array<std::string_view, 2> allowed = {o1, o2};
+
+      if (!security::validate_origin(origin_hdr, allowed) || ws_key_hdr.empty()) {
+        queue_http_response(c, "403 Forbidden", "text/plain", "Forbidden Origin");
+        return;
+      }
+
+      const std::string accept_key = compute_websocket_accept(ws_key_hdr);
+      std::ostringstream resp;
+      resp << "HTTP/1.1 101 Switching Protocols\r\n"
+           << "Upgrade: websocket\r\n"
+           << "Connection: Upgrade\r\n"
+           << "Sec-WebSocket-Accept: " << accept_key << "\r\n\r\n";
+      const std::string r = resp.str();
+      queue_bytes(c, std::span<const std::uint8_t>(
+                         reinterpret_cast<const std::uint8_t*>(r.data()), r.size()));
+      c.mode = ConnMode::kWebSocketUnauthed;
+      return;
+    }
+
+    // Branch 2: Static confined UI or Deck asset serving.
+    std::optional<std::filesystem::path> resolved_file;
+    if (target_uri == "/" || target_uri == "/preview.html") {
+      resolved_file = security::resolve_confined_path(config.ui_root_dir, "preview.html");
+    } else if (target_uri.rfind("/src/", 0U) == 0U) {
+      resolved_file =
+          security::resolve_confined_path(config.ui_root_dir, target_uri.substr(1U));
+    } else if (target_uri.rfind("/deck-asset/", 0U) == 0U) {
+      resolved_file =
+          security::resolve_confined_path(config.deck_root_dir, target_uri.substr(12U));
+    }
+
+    if (!resolved_file.has_value() || !std::filesystem::is_regular_file(*resolved_file)) {
+      queue_http_response(c, "404 Not Found", "text/plain", "Not Found");
+      return;
+    }
+
+    std::ifstream file(*resolved_file, std::ios::in | std::ios::binary);
+    if (!file.is_open()) {
+      queue_http_response(c, "404 Not Found", "text/plain", "Cannot open asset");
+      return;
+    }
+    std::ostringstream body;
+    body << file.rdbuf();
+
+    std::string extra_hdrs;
+    if (resolved_file->extension() == ".html") {
+      const std::string port_s = std::to_string(actual_port);
+      extra_hdrs = "Content-Security-Policy: default-src 'none'; style-src 'self'; "
+                   "script-src 'self'; img-src 'self' data:; object-src 'self'; frame-src 'self'; "
+                   "connect-src ws://127.0.0.1:" +
+                   port_s + " http://127.0.0.1:" + port_s + ";\r\n";
+    }
+
+    queue_http_response(c, "200 OK", guess_mime_type(*resolved_file), body.str(), extra_hdrs);
+  }
+
+  void handle_ws_message(ClientConn& c, std::string_view json_text) {
+    simdjson::dom::parser parser;
+    simdjson::dom::object obj;
+    const simdjson::padded_string padded(json_text.data(), json_text.size());
+    if (parser.parse(padded).get(obj) != simdjson::SUCCESS) {
+      c.mode = ConnMode::kClosing;
+      return;
+    }
+
+    std::int64_t ver = 0;
+    std::string_view type_sv;
+    if (obj["v"].get(ver) != simdjson::SUCCESS || ver != 1 ||
+        obj["type"].get(type_sv) != simdjson::SUCCESS) {
+      c.mode = ConnMode::kClosing;
+      return;
+    }
+
+    if (c.mode == ConnMode::kWebSocketUnauthed) {
+      std::string_view provided_token;
+      if (type_sv != "auth" || obj["token"].get(provided_token) != simdjson::SUCCESS ||
+          !security::verify_token_constant_time(session_token, provided_token)) {
+        const auto close_frame = encode_ws_frame(0x8U, "");
+        queue_bytes(c, close_frame);
+        c.close_after_tx = true;
+        return;
+      }
+      c.mode = ConnMode::kWebSocketAuthed;
+      if (on_client_authed) {
+        on_client_authed(c.id);
+      }
+      return;
+    }
+
+    // Authenticated client commands.
+    ClientCommandMessage cmd;
+    cmd.type = std::string(type_sv);
+
+    std::string_view sv;
+    if (obj["slide_id"].get(sv) == simdjson::SUCCESS) {
+      cmd.slide_id = std::string(sv);
+    }
+    if (obj["target_id"].get(sv) == simdjson::SUCCESS) {
+      cmd.target_id = std::string(sv);
+    }
+    bool frozen_val = false;
+    if (obj["frozen"].get(frozen_val) == simdjson::SUCCESS) {
+      cmd.frozen = frozen_val;
+    }
+
+    if (on_command) {
+      on_command(cmd);
+    }
+  }
+
+  void process_rx_buffer(ClientConn& c) {
+    if (c.mode == ConnMode::kHttpHandshake) {
+      const std::string_view view(reinterpret_cast<const char*>(c.rx_buf.data()), c.rx_buf.size());
+      const std::size_t hdr_end = view.find("\r\n\r\n");
+      if (hdr_end == std::string_view::npos) {
+        if (c.rx_buf.size() > 16384U) {
+          c.mode = ConnMode::kClosing;
+        }
+        return;
+      }
+      const std::string hdr_copy(view.substr(0U, hdr_end));
+      c.rx_buf.erase(c.rx_buf.begin(),
+                     c.rx_buf.begin() + static_cast<std::ptrdiff_t>(hdr_end + 4U));
+      handle_http_request(c, hdr_copy);
+    }
+
+    // Parse zero or more RFC 6455 WebSocket frames.
+    while ((c.mode == ConnMode::kWebSocketUnauthed || c.mode == ConnMode::kWebSocketAuthed) &&
+           c.rx_buf.size() >= 2U) {
+      const std::uint8_t b0 = c.rx_buf[0];
+      const std::uint8_t b1 = c.rx_buf[1];
+      const std::uint8_t opcode = b0 & 0x0FU;
+      const bool masked = (b1 & 0x80U) != 0U;
+      if (!masked) {
+        // RFC 6455 Section 5.1: server MUST close connection on unmasked client frame.
+        c.mode = ConnMode::kClosing;
+        return;
+      }
+
+      std::uint64_t payload_len = b1 & 0x7FU;
+      std::size_t header_len = 2U;
+      if (payload_len == 126U) {
+        if (c.rx_buf.size() < 4U) {
+          return;
+        }
+        payload_len = (static_cast<std::uint64_t>(c.rx_buf[2]) << 8U) | c.rx_buf[3];
+        header_len = 4U;
+      } else if (payload_len == 127U) {
+        if (c.rx_buf.size() < 10U) {
+          return;
+        }
+        payload_len = 0U;
+        for (std::size_t i = 0U; i < 8U; ++i) {
+          payload_len = (payload_len << 8U) | c.rx_buf[2U + i];
+        }
+        header_len = 10U;
+      }
+
+      if (payload_len > 65536ULL) {
+        c.mode = ConnMode::kClosing;
+        return;
+      }
+
+      const std::size_t total_frame_len = header_len + 4U + static_cast<std::size_t>(payload_len);
+      if (c.rx_buf.size() < total_frame_len) {
+        return;
+      }
+
+      const std::uint8_t* mask_key = c.rx_buf.data() + header_len;
+      std::string payload(static_cast<std::size_t>(payload_len), '\0');
+      const std::uint8_t* enc = mask_key + 4U;
+      for (std::size_t i = 0U; i < payload.size(); ++i) {
+        payload[i] = static_cast<char>(enc[i] ^ mask_key[i & 3U]);
+      }
+
+      c.rx_buf.erase(c.rx_buf.begin(),
+                     c.rx_buf.begin() + static_cast<std::ptrdiff_t>(total_frame_len));
+
+      if (opcode == 0x8U) {
+        c.mode = ConnMode::kClosing;
+        return;
+      }
+      if (opcode == 0x9U) {
+        const auto pong = encode_ws_frame(0xAU, payload);
+        queue_bytes(c, pong);
+      } else if (opcode == 0x1U) {
+        handle_ws_message(c, payload);
+      }
+    }
+  }
+};
+
+LocalBridgeServer::LocalBridgeServer(BridgeServerConfig config)
+    : impl_(std::make_unique<Impl>(std::move(config))) {}
+
+LocalBridgeServer::~LocalBridgeServer() { stop(); }
+
+std::string LocalBridgeServer::start() {
+  if (impl_->listen_fd >= 0) {
+    return {};
+  }
+  if (!security::validate_loopback_bind(impl_->config.bind_host)) {
+    return "Security violation: LocalBridgeServer refuses non-loopback bind host '" +
+           impl_->config.bind_host + "'";
+  }
+
+  const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) {
+    return "socket() failed";
+  }
+
+  int reuse = 1;
+  (void)::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+  if (!set_nonblocking_and_nosigpipe(fd)) {
+    ::close(fd);
+    return "fcntl(O_NONBLOCK) failed";
+  }
+
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = htons(impl_->config.port);
+
+  if (::bind(fd, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) < 0) {
+    const std::string err = std::strerror(errno);
+    ::close(fd);
+    return "bind(127.0.0.1:" + std::to_string(impl_->config.port) + ") failed: " + err;
+  }
+
+  if (::listen(fd, 16) < 0) {
+    ::close(fd);
+    return "listen() failed";
+  }
+
+  sockaddr_in bound{};
+  socklen_t bound_len = sizeof(bound);
+  if (::getsockname(fd, reinterpret_cast<sockaddr*>(&bound), &bound_len) == 0) {
+    impl_->actual_port = ntohs(bound.sin_port);
+  } else {
+    impl_->actual_port = impl_->config.port;
+  }
+
+  impl_->listen_fd = fd;
+  return {};
+}
+
+void LocalBridgeServer::stop() noexcept {
+  if (!impl_) {
+    return;
+  }
+  for (auto& c : impl_->clients) {
+    if (c.fd >= 0) {
+      ::close(c.fd);
+      c.fd = -1;
+    }
+  }
+  impl_->clients.clear();
+  if (impl_->listen_fd >= 0) {
+    ::close(impl_->listen_fd);
+    impl_->listen_fd = -1;
+  }
+}
+
+void LocalBridgeServer::poll_once(int timeout_ms) {
+  if (impl_->listen_fd < 0) {
+    return;
+  }
+
+  std::vector<pollfd> pfds;
+  pfds.reserve(1U + impl_->clients.size());
+  pfds.push_back(pollfd{.fd = impl_->listen_fd, .events = POLLIN, .revents = 0});
+
+  for (const auto& c : impl_->clients) {
+    short ev = POLLIN;
+    if (!c.tx_buf.empty()) {
+      ev = static_cast<short>(ev | POLLOUT);
+    }
+    pfds.push_back(pollfd{.fd = c.fd, .events = ev, .revents = 0});
+  }
+
+  const int ready = ::poll(pfds.data(), static_cast<nfds_t>(pfds.size()), timeout_ms);
+  if (ready <= 0) {
+    return;
+  }
+
+  // 1. Accept incoming loopback connections.
+  if ((pfds[0].revents & POLLIN) != 0) {
+    while (true) {
+      sockaddr_in caddr{};
+      socklen_t clen = sizeof(caddr);
+      const int cfd = ::accept(impl_->listen_fd, reinterpret_cast<sockaddr*>(&caddr), &clen);
+      if (cfd < 0) {
+        break;
+      }
+      if (!set_nonblocking_and_nosigpipe(cfd)) {
+        ::close(cfd);
+        continue;
+      }
+      impl_->clients.push_back(Impl::ClientConn{
+          .id = impl_->next_client_id++,
+          .fd = cfd,
+          .mode = Impl::ConnMode::kHttpHandshake,
+          .rx_buf = {},
+          .tx_buf = {},
+          .close_after_tx = false,
+      });
+    }
+  }
+
+  // 2. Service existing client sockets.
+  std::array<std::uint8_t, 4096> io_buf{};
+  for (std::size_t i = 0U; i < impl_->clients.size() && (i + 1U) < pfds.size(); ++i) {
+    auto& c = impl_->clients[i];
+    const short rev = pfds[i + 1U].revents;
+
+    if ((rev & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+      c.mode = Impl::ConnMode::kClosing;
+    }
+
+    if (c.mode != Impl::ConnMode::kClosing && (rev & POLLIN) != 0) {
+      const ssize_t n = ::recv(c.fd, io_buf.data(), io_buf.size(), 0);
+      if (n <= 0) {
+        if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
+          c.mode = Impl::ConnMode::kClosing;
+        }
+      } else {
+        c.rx_buf.insert(c.rx_buf.end(), io_buf.data(), io_buf.data() + n);
+        impl_->process_rx_buffer(c);
+      }
+    }
+
+    if (c.mode != Impl::ConnMode::kClosing && !c.tx_buf.empty()) {
+      const ssize_t sent = ::send(c.fd, c.tx_buf.data(), c.tx_buf.size(), 0);
+      if (sent > 0) {
+        c.tx_buf.erase(c.tx_buf.begin(), c.tx_buf.begin() + sent);
+        if (c.tx_buf.empty() && c.close_after_tx) {
+          c.mode = Impl::ConnMode::kClosing;
+        }
+      } else if (sent < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+        c.mode = Impl::ConnMode::kClosing;
+      }
+    }
+  }
+
+  // 3. Reap closed connections.
+  impl_->clients.erase(
+      std::remove_if(impl_->clients.begin(), impl_->clients.end(),
+                     [](Impl::ClientConn& c) {
+                       if (c.mode == Impl::ConnMode::kClosing) {
+                         if (c.fd >= 0) {
+                           ::close(c.fd);
+                           c.fd = -1;
+                         }
+                         return true;
+                       }
+                       return false;
+                     }),
+      impl_->clients.end());
+}
+
+void LocalBridgeServer::send_to_client(int client_id, std::string_view json_payload) {
+  const auto frame = encode_ws_frame(0x1U, json_payload);
+  for (auto& c : impl_->clients) {
+    if (c.id == client_id && c.mode == Impl::ConnMode::kWebSocketAuthed) {
+      impl_->queue_bytes(c, frame);
+      break;
+    }
+  }
+}
+
+void LocalBridgeServer::broadcast_json(std::string_view json_payload) {
+  const auto frame = encode_ws_frame(0x1U, json_payload);
+  for (auto& c : impl_->clients) {
+    if (c.mode == Impl::ConnMode::kWebSocketAuthed) {
+      impl_->queue_bytes(c, frame);
+    }
+  }
+}
+
+void LocalBridgeServer::set_on_command(CommandCallback cb) { impl_->on_command = std::move(cb); }
+
+void LocalBridgeServer::set_on_client_authenticated(ClientAuthenticatedCallback cb) {
+  impl_->on_client_authed = std::move(cb);
+}
+
+std::uint16_t LocalBridgeServer::bound_port() const noexcept { return impl_->actual_port; }
+
+const std::string& LocalBridgeServer::session_token() const noexcept {
+  return impl_->session_token;
+}
+
+std::string LocalBridgeServer::launch_url() const {
+  return "http://127.0.0.1:" + std::to_string(impl_->actual_port) + "/?token=" +
+         impl_->session_token;
+}
+
+std::size_t LocalBridgeServer::authenticated_client_count() const noexcept {
+  std::size_t n = 0U;
+  for (const auto& c : impl_->clients) {
+    if (c.mode == Impl::ConnMode::kWebSocketAuthed) {
+      ++n;
+    }
+  }
+  return n;
+}
+
+} // namespace cueframe::ipc
