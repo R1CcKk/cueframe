@@ -38,6 +38,142 @@
         </div>
       </header>
 
+      <!-- Desktop Application Ribbon Bar (Edit Mode Only; 100% hidden in Presenter & Stage) -->
+      <div class="app-ribbon" id="app-ribbon">
+        <div class="ribbon-tabbar">
+          <div class="ribbon-tabs" role="tablist">
+            <button class="ribbon-tab is-active" data-ribbon-tab="focus" type="button">
+              Focus &amp; Camera
+            </button>
+            <button class="ribbon-tab" data-ribbon-tab="charts" type="button">
+              Charts
+            </button>
+            <button class="ribbon-tab" data-ribbon-tab="equations" type="button">
+              Equations &amp; Tables
+            </button>
+            <button class="ribbon-tab" data-ribbon-tab="diagrams" type="button">
+              Diagrams
+            </button>
+          </div>
+
+          <div class="ribbon-right">
+            <div class="tool-guide-bar is-hidden" id="tool-guide-bar">
+              <span class="tool-guide-text" id="tool-guide-text"></span>
+              <button
+                class="studio-btn is-primary is-compact is-hidden"
+                id="btn-finish-flow"
+                type="button"
+              >
+                Finish
+              </button>
+              <button class="studio-btn is-subtle is-compact" id="btn-cancel-tool" type="button">
+                Cancel
+              </button>
+            </div>
+            <span class="studio-status" id="studio-status">Drop a .pptx or .pdf presentation</span>
+            <button class="studio-btn is-save" id="btn-save-deck" type="button">
+              Save Deck
+            </button>
+          </div>
+        </div>
+
+        <div class="ribbon-tray" id="ribbon-tray">
+          <!-- Tab 1: Focus & Camera -->
+          <div class="ribbon-panel" data-ribbon-panel="focus">
+            <button class="ribbon-btn is-active" data-tool="select" id="btn-tool-select" type="button">
+              <span class="rb-title">Select</span>
+              <span class="rb-sub">Click &amp; edit cues</span>
+            </button>
+            <button class="ribbon-btn" data-tool="draw-box" id="btn-tool-zoom" type="button">
+              <span class="rb-title">Spotlight Zoom</span>
+              <span class="rb-sub">Smooth focus &amp; dim</span>
+            </button>
+            <button class="ribbon-btn" data-tool="multi-focus" id="btn-tool-multi" type="button">
+              <span class="rb-title">Multi-Focus</span>
+              <span class="rb-sub">2–3 areas together</span>
+            </button>
+            <button class="ribbon-btn" data-tool="reveal-curtain" id="btn-tool-curtain" type="button">
+              <span class="rb-title">Reveal Curtain</span>
+              <span class="rb-sub">Hide until spoken</span>
+            </button>
+            <div class="ribbon-sep"></div>
+            <button class="ribbon-btn" id="btn-detect-pdf" type="button">
+              <span class="rb-title">Auto-Detect M2</span>
+              <span class="rb-sub">Scan slide boxes</span>
+            </button>
+            <button class="ribbon-btn is-hidden" id="btn-add-target" type="button">
+              <span class="rb-title">+ Add Cue</span>
+              <span class="rb-sub">Code / Chart step</span>
+            </button>
+            <button class="ribbon-btn is-hidden" id="btn-layout-toggle" type="button">
+              <span class="rb-title">Split View</span>
+              <span class="rb-sub">Toggle layout</span>
+            </button>
+          </div>
+
+          <!-- Tab 2: Charts -->
+          <div class="ribbon-panel is-hidden" data-ribbon-panel="charts">
+            <button class="ribbon-btn" id="btn-chart-base-ribbon" type="button">
+              <span class="rb-title" id="rb-chart-base-title">Base: Empty Axes</span>
+              <span class="rb-sub">Toggle start state</span>
+            </button>
+            <div class="ribbon-sep"></div>
+            <button class="ribbon-btn" data-add-chart-action="trace_segment" type="button">
+              <span class="rb-title">Progressive Build</span>
+              <span class="rb-sub">Rise selected bars</span>
+            </button>
+            <button class="ribbon-btn" data-add-chart-action="callout_delta" type="button">
+              <span class="rb-title">Highlight Bars</span>
+              <span class="rb-sub">Keep full chart</span>
+            </button>
+            <button class="ribbon-btn" data-add-chart-action="threshold_line" type="button">
+              <span class="rb-title">Threshold Line</span>
+              <span class="rb-sub">SLA / Roofline drop</span>
+            </button>
+            <button class="ribbon-btn" data-add-chart-action="delta_bracket" type="button">
+              <span class="rb-title">Speedup Bracket</span>
+              <span class="rb-sub">Compare 2 bars (× / %)</span>
+            </button>
+            <button class="ribbon-btn" data-add-chart-action="isolate_series" type="button">
+              <span class="rb-title">Rise All Wave</span>
+              <span class="rb-sub">Full staggered reveal</span>
+            </button>
+          </div>
+
+          <!-- Tab 3: Equations & Tables -->
+          <div class="ribbon-panel is-hidden" data-ribbon-panel="equations">
+            <button class="ribbon-btn" data-tool="term-highlight" type="button">
+              <span class="rb-title">Equation Term</span>
+              <span class="rb-sub">Isolate term + note</span>
+            </button>
+            <button class="ribbon-btn" data-tool="table-highlight" type="button">
+              <span class="rb-title">Table Row / Col</span>
+              <span class="rb-sub">Highlight benchmark</span>
+            </button>
+            <button class="ribbon-btn" data-tool="reveal-curtain" type="button">
+              <span class="rb-title">Hide Cell / Result</span>
+              <span class="rb-sub">Zero-spoiler reveal</span>
+            </button>
+          </div>
+
+          <!-- Tab 4: Diagrams -->
+          <div class="ribbon-panel is-hidden" data-ribbon-panel="diagrams">
+            <button class="ribbon-btn" data-tool="flow-path" type="button">
+              <span class="rb-title">Flow Connector</span>
+              <span class="rb-sub">2–4 pt signal arrow</span>
+            </button>
+            <button class="ribbon-btn" data-tool="node-pulse" type="button">
+              <span class="rb-title">Node Pulse</span>
+              <span class="rb-sub">Glowing block frame</span>
+            </button>
+            <button class="ribbon-btn" data-tool="multi-focus" type="button">
+              <span class="rb-title">Compare Blocks</span>
+              <span class="rb-sub">2–3 architecture zones</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
       <main class="workspace" id="workspace" data-mode="edit">
         <aside class="sidebar-slides">
           <div class="sidebar-actions">
@@ -59,33 +195,6 @@
         </aside>
 
         <section class="stage-viewport" id="stage-viewport">
-          <div class="studio-toolbar" id="studio-toolbar">
-            <div class="toolbar-group">
-              <button class="tool-btn is-active" data-tool="select" id="btn-tool-select" type="button">
-                Select
-              </button>
-              <button class="tool-btn" data-tool="draw-box" id="btn-tool-box" type="button">
-                + Zoom Box
-              </button>
-              <button class="tool-btn" id="btn-detect-pdf" type="button">
-                Auto-Detect M2
-              </button>
-              <button class="tool-btn" data-tool="flow-path" id="btn-tool-flow" type="button">
-                + Flow Line
-              </button>
-              <button class="tool-btn" id="btn-add-target" type="button">+ Add Cue</button>
-              <button class="tool-btn" id="btn-layout-toggle" type="button">
-                Split View
-              </button>
-            </div>
-            <div class="toolbar-group toolbar-right">
-              <span class="studio-status" id="studio-status">Drop a .pptx or .pdf presentation</span>
-              <button class="studio-btn is-save" id="btn-save-deck" type="button">
-                Save Deck
-              </button>
-            </div>
-          </div>
-
           <div class="slide-frame" id="slide-frame" data-stage-theme="studio-dark">
             <div class="slide-header">
               <h1 class="slide-title" id="slide-title">
@@ -110,6 +219,21 @@
 
             <!-- Interactive Studio Inspector (shown in EDIT mode) -->
             <div class="edit-inspector" id="edit-inspector">
+              <div class="chart-offer-box is-hidden" id="chart-offer-box">
+                <div class="chart-offer-title" id="chart-offer-title">
+                  Embedded Chart Detected
+                </div>
+                <div class="chart-offer-desc" id="chart-offer-desc"></div>
+                <div class="ed-row-2">
+                  <button class="studio-btn is-primary" id="btn-chart-activate" type="button">
+                    Animate Bars In-Place
+                  </button>
+                  <button class="studio-btn is-subtle" id="btn-chart-dismiss" type="button">
+                    Keep Static
+                  </button>
+                </div>
+              </div>
+
               <div class="detect-review-box is-hidden" id="detect-review-box">
                 <div class="detect-review-title" id="detect-review-title">
                   M2 Detected Regions
@@ -121,6 +245,18 @@
                   </button>
                   <button class="studio-btn is-subtle" id="btn-detect-cancel" type="button">
                     Cancel
+                  </button>
+                </div>
+              </div>
+
+              <div class="inline-chart-controls is-hidden" id="ed-inline-chart-bar">
+                <div class="field-key">SLIDE CHART CONTROLS</div>
+                <div class="ed-row-2">
+                  <button class="studio-btn is-subtle is-compact" id="btn-chart-base-toggle" type="button">
+                    Base: Empty Axes
+                  </button>
+                  <button class="studio-btn is-primary is-compact" id="btn-add-chart-cue" type="button">
+                    + Add Chart Cue
                   </button>
                 </div>
               </div>
@@ -138,14 +274,20 @@
 
                 <div class="ed-row-2">
                   <div class="field">
-                    <label class="field-key" for="ed-action">Effect</label>
+                    <label class="field-key" for="ed-action">Filter / Effect</label>
                     <select class="ed-input" id="ed-action">
                       <option value="spotlight">Highlight Code</option>
-                      <option value="trace_segment">Draw Curve Flow</option>
-                      <option value="callout_delta">Bottleneck &amp; Gap</option>
-                      <option value="isolate_series">Compare Series</option>
-                      <option value="zoom">Zoom &amp; Spotlight</option>
-                      <option value="flow_path">Flow Line</option>
+                      <option value="trace_segment">Progressive Build</option>
+                      <option value="callout_delta">Highlight on Full Chart</option>
+                      <option value="threshold_line">Threshold Line</option>
+                      <option value="delta_bracket">Speedup / Delta Bracket</option>
+                      <option value="isolate_series">Rise All Wave</option>
+                      <option value="zoom">Spotlight Zoom</option>
+                      <option value="multi_focus">Multi-Focus Compare</option>
+                      <option value="reveal_curtain">Reveal Curtain</option>
+                      <option value="term_highlight">Equation / Table Highlight</option>
+                      <option value="node_pulse">Node Perimeter Pulse</option>
+                      <option value="flow_path">Flow Connector</option>
                       <option value="next_slide">Next Slide</option>
                     </select>
                   </div>
@@ -162,6 +304,82 @@
                   </div>
                 </div>
 
+                <!-- Fine-grained Filter Customization Controls -->
+                <div class="ed-row-3" id="ed-style-row">
+                  <div class="field">
+                    <label class="field-key" for="ed-duration">Speed (ms)</label>
+                    <input
+                      class="ed-input mono"
+                      id="ed-duration"
+                      type="number"
+                      min="200"
+                      max="2000"
+                      step="50"
+                    />
+                  </div>
+                  <div class="field" id="ed-dim-field">
+                    <label class="field-key" for="ed-dim">Dim (0–0.75)</label>
+                    <input
+                      class="ed-input mono"
+                      id="ed-dim"
+                      type="number"
+                      min="0"
+                      max="0.75"
+                      step="0.05"
+                    />
+                  </div>
+                  <div class="field" id="ed-feather-field">
+                    <label class="field-key" for="ed-feather">Softness</label>
+                    <input
+                      class="ed-input mono"
+                      id="ed-feather"
+                      type="number"
+                      min="0"
+                      max="36"
+                      step="2"
+                    />
+                  </div>
+                </div>
+
+                <div class="field" id="ed-accent-group">
+                  <span class="field-key">Accent Color</span>
+                  <div class="color-swatches" id="ed-accent-swatches">
+                    <button class="swatch sw-gold" data-accent="#EAB308" type="button" title="Gold"></button>
+                    <button class="swatch sw-cyan" data-accent="#38BDF8" type="button" title="Cyan"></button>
+                    <button class="swatch sw-emerald" data-accent="#22C55E" type="button" title="Emerald"></button>
+                    <button class="swatch sw-amber" data-accent="#F97316" type="button" title="Amber"></button>
+                    <button class="swatch sw-violet" data-accent="#A855F7" type="button" title="Violet"></button>
+                    <button class="swatch sw-crimson" data-accent="#EF4444" type="button" title="Crimson"></button>
+                    <button class="swatch sw-ink" data-accent="#18181B" type="button" title="Ink"></button>
+                  </div>
+                </div>
+
+                <div class="field is-hidden" id="ed-mask-group">
+                  <span class="field-key">Curtain Background Match</span>
+                  <div class="color-swatches" id="ed-mask-swatches">
+                    <button class="swatch sw-paper" data-mask="#FFFDF8" type="button" title="Warm Paper"></button>
+                    <button class="swatch sw-white" data-mask="#FFFFFF" type="button" title="Pure White"></button>
+                    <button class="swatch sw-dark" data-mask="#0B0D10" type="button" title="Studio Dark"></button>
+                    <button class="swatch sw-slate" data-mask="#1E293B" type="button" title="Slate"></button>
+                  </div>
+                </div>
+
+                <div class="ed-row-2 is-hidden" id="ed-threshold-group">
+                  <div class="field">
+                    <label class="field-key" for="ed-threshold-y">Threshold Value (Y)</label>
+                    <input class="ed-input mono" id="ed-threshold-y" type="number" step="any" />
+                  </div>
+                  <div class="field">
+                    <label class="field-key" for="ed-caption-inline">Line Label</label>
+                    <input class="ed-input" id="ed-caption-inline" type="text" placeholder="e.g. SLA = 2000" />
+                  </div>
+                </div>
+
+                <div class="field is-hidden" id="ed-caption-group">
+                  <label class="field-key" for="ed-caption">Callout / Annotation Note</label>
+                  <input class="ed-input" id="ed-caption" type="text" placeholder="Optional note shown on slide" />
+                </div>
+
                 <div class="ed-row-2 is-hidden" id="ed-lines-group">
                   <div class="field">
                     <label class="field-key" for="ed-line-start">Line Start</label>
@@ -171,6 +389,11 @@
                     <label class="field-key" for="ed-line-end">Line End</label>
                     <input class="ed-input mono" id="ed-line-end" type="number" min="1" />
                   </div>
+                </div>
+
+                <div class="field is-hidden" id="ed-bar-chips-group">
+                  <span class="field-key">Select Bars to Animate / Highlight</span>
+                  <div class="bar-chips-wrap" id="ed-bar-chips"></div>
                 </div>
 
                 <div class="ed-chart-group is-hidden" id="ed-chart-group">

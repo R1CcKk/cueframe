@@ -39,6 +39,22 @@ struct PdfPageVisionResult {
 [[nodiscard]] std::vector<std::uint8_t> render_pdf_page_to_png(
     const std::filesystem::path& pdf_path, int page_number_1based = 1, int max_width = 1920);
 
+struct ChartPlotAreaNorm {
+  bool detected{false};
+  float x{0.0F};
+  float y{0.0F};
+  float w{0.0F};
+  float h{0.0F};
+};
+
+// Measures the exact pixel-accurate inner plot area [x, y, w, h] (strictly between the top
+// gridline and the 0-axis baseline, right of Y labels and above X labels) directly from the
+// rendered PDF page inside a known OOXML chart frame. Zero hardcoded margins!
+[[nodiscard]] ChartPlotAreaNorm detect_pdf_chart_plot_area(
+    const std::filesystem::path& pdf_path, int page_number_1based, float frame_x, float frame_y,
+    float frame_w, float frame_h, std::string_view grid_hex = "#DBD3C2",
+    std::string_view bg_hex = "#FFFDF8");
+
 // Renders a 1-based PDF page via CoreGraphics/PDFKit and runs Apple M2 Neural Engine
 // Vision.framework (VNDetectRectanglesRequest + VNRecognizeTextRequest) to auto-detect
 // visual chart/diagram boxes and pre-populate OCR labels & voice triggers.

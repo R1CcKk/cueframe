@@ -141,6 +141,18 @@ std::optional<TransitionAction> parse_transition_action(std::string_view s) noex
   if (s == "zoom") {
     return TransitionAction::kZoom;
   }
+  if (s == "multi_focus") {
+    return TransitionAction::kMultiFocus;
+  }
+  if (s == "reveal_curtain") {
+    return TransitionAction::kRevealCurtain;
+  }
+  if (s == "term_highlight") {
+    return TransitionAction::kTermHighlight;
+  }
+  if (s == "node_pulse") {
+    return TransitionAction::kNodePulse;
+  }
   if (s == "isolate_series") {
     return TransitionAction::kIsolateSeries;
   }
@@ -149,6 +161,12 @@ std::optional<TransitionAction> parse_transition_action(std::string_view s) noex
   }
   if (s == "callout_delta") {
     return TransitionAction::kCalloutDelta;
+  }
+  if (s == "threshold_line") {
+    return TransitionAction::kThresholdLine;
+  }
+  if (s == "delta_bracket") {
+    return TransitionAction::kDeltaBracket;
   }
   if (s == "flow_path") {
     return TransitionAction::kFlowPath;
@@ -628,12 +646,24 @@ std::string_view to_string(TransitionAction action) noexcept {
     return "spotlight";
   case TransitionAction::kZoom:
     return "zoom";
+  case TransitionAction::kMultiFocus:
+    return "multi_focus";
+  case TransitionAction::kRevealCurtain:
+    return "reveal_curtain";
+  case TransitionAction::kTermHighlight:
+    return "term_highlight";
+  case TransitionAction::kNodePulse:
+    return "node_pulse";
   case TransitionAction::kIsolateSeries:
     return "isolate_series";
   case TransitionAction::kTraceSegment:
     return "trace_segment";
   case TransitionAction::kCalloutDelta:
     return "callout_delta";
+  case TransitionAction::kThresholdLine:
+    return "threshold_line";
+  case TransitionAction::kDeltaBracket:
+    return "delta_bracket";
   case TransitionAction::kFlowPath:
     return "flow_path";
   case TransitionAction::kCallout:

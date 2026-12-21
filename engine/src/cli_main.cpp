@@ -441,12 +441,45 @@ cueframe::ipc::HttpPostResponse handle_studio_api_post(
       }
       const int pages = cueframe::import::get_pdf_page_count(pdf_abs);
       const std::string slides_json = build_pdf_slides_json(pdf_abs, rel_pdf, stem);
+      // Also extract any native OOXML embedded charts non-destructively so the user can
+      // activate auto-analyzed interactive curves on slides that contain real PowerPoint charts!
+      const auto charts =
+          cueframe::import::extract_pptx_slide_charts(req.body, imports_abs, "imports", stem);
       std::ostringstream oss;
       oss << "{\"ok\":true,\"kind\":\"pptx\",\"replace_deck\":true,\"deck_title\":\""
           << cueframe::ipc::json_escape(stem) << "\",\"renderer\":\""
           << cueframe::ipc::json_escape(conv.renderer) << "\",\"asset_path\":\""
           << cueframe::ipc::json_escape(rel_pdf) << "\",\"page_count\":" << pages
-          << ",\"slides\":" << slides_json << "}";
+          << ",\"detected_charts\":[";
+      for (std::size_t ci = 0U; ci < charts.size(); ++ci) {
+        if (ci > 0U) {
+          oss << ",";
+        }
+        // Measure the exact pixel-accurate inner plot area directly from the rendered PDF page
+        // (zero hardcoded margins! Keeps original PowerPoint titles, Y-ticks, and X-labels 100% untouched!)
+        std::string ic_json = charts[ci].inline_chart_json;
+#ifdef __APPLE__
+        const auto pa = cueframe::import::detect_pdf_chart_plot_area(
+            pdf_abs, charts[ci].slide_number, charts[ci].frame_x, charts[ci].frame_y,
+            charts[ci].frame_w, charts[ci].frame_h, charts[ci].grid_color, charts[ci].bg_color);
+        if (pa.detected && !ic_json.empty() && ic_json.back() == '}') {
+          std::ostringstream pa_oss;
+          pa_oss << std::fixed << std::setprecision(5) << ",\"plot_region\":{\"x\":" << pa.x
+                 << ",\"y\":" << pa.y << ",\"w\":" << pa.w << ",\"h\":" << pa.h << "}}";
+          ic_json.pop_back();
+          ic_json += pa_oss.str();
+        }
+#endif
+        oss << "{\"slide_number\":" << charts[ci].slide_number << ",\"title\":\""
+            << cueframe::ipc::json_escape(charts[ci].title)
+            << "\",\"series_count\":" << charts[ci].series_count
+            << ",\"points_count\":" << charts[ci].points_count
+            << ",\"regimes_count\":" << charts[ci].regimes_count
+            << ",\"inline_chart\":" << ic_json
+            << ",\"inline_targets\":" << charts[ci].inline_targets_json
+            << ",\"element\":" << charts[ci].element_json << "}";
+      }
+      oss << "],\"slides\":" << slides_json << "}";
       return {.status = "200 OK", .body = oss.str()};
     }
 
@@ -474,7 +507,9 @@ cueframe::ipc::HttpPostResponse handle_studio_api_post(
             .body = "{\"ok\":true,\"kind\":\"code\",\"element\":" + res.element_json + "}"};
   }
 
-  if (req.path == "/api/save-deck") {
+  if (req.path == "/api/sync-deck" || req.path == "/api/save-deck") {
+    const bool persist_to_disk = (req.path == "/api/save-deck");
+    const std::string requested_slide = get_query_param(req.query, "slide");
     const std::string candidate_json(reinterpret_cast<const char*>(req.body.data()),
                                      req.body.size());
     const auto validated =
@@ -486,33 +521,51 @@ cueframe::ipc::HttpPostResponse handle_studio_api_post(
                       cueframe::ipc::json_escape(validated.error_message) + "\"}"};
     }
 
-    const std::filesystem::path tmp_path = deck_file_path.string() + ".tmp";
-    {
-      std::ofstream out(tmp_path, std::ios::out | std::ios::binary);
-      if (!out.is_open()) {
-        return {.status = "500 Internal Server Error",
-                .body = "{\"ok\":false,\"error\":\"Cannot write deck file on disk\"}"};
+    if (persist_to_disk) {
+      const std::filesystem::path tmp_path = deck_file_path.string() + ".tmp";
+      {
+        std::ofstream out(tmp_path, std::ios::out | std::ios::binary);
+        if (!out.is_open()) {
+          return {.status = "500 Internal Server Error",
+                  .body = "{\"ok\":false,\"error\":\"Cannot write deck file on disk\"}"};
+        }
+        out << candidate_json;
       }
-      out << candidate_json;
-    }
-    std::error_code ec;
-    std::filesystem::rename(tmp_path, deck_file_path, ec);
-    if (ec) {
-      return {.status = "500 Internal Server Error",
-              .body = "{\"ok\":false,\"error\":\"Atomic deck rename failed\"}"};
+      std::error_code ec;
+      std::filesystem::rename(tmp_path, deck_file_path, ec);
+      if (ec) {
+        return {.status = "500 Internal Server Error",
+                .body = "{\"ok\":false,\"error\":\"Atomic deck rename failed\"}"};
+      }
     }
 
     deck = *validated.deck;
     raw_deck_json = candidate_json;
-    slide_idx = std::min(slide_idx, deck.slides.size() - 1U);
+
+    // Keep the voice matcher & FSM locked onto the exact slide the user is viewing/editing!
+    std::size_t next_idx = std::min(slide_idx, deck.slides.size() - 1U);
+    if (!requested_slide.empty()) {
+      for (std::size_t i = 0U; i < deck.slides.size(); ++i) {
+        if (deck.slides[i].id == requested_slide) {
+          next_idx = i;
+          break;
+        }
+      }
+    }
+    slide_idx = next_idx;
     activate_slide(slide_idx);
-    send_full_sync(0);
+    if (persist_to_disk) {
+      send_full_sync(0);
+    }
 
     const cueframe::nlp::HashedNgramEmbedder emb(256U);
     const cueframe::nlp::SlidePreAnalyzer pre(emb);
     const auto rep = pre.analyze(deck.slides[slide_idx].collect_target_specs());
     std::ostringstream oss;
-    oss << "{\"ok\":true,\"readiness_score\":" << rep.readiness_score
+    oss << "{\"ok\":true,\"saved\":" << (persist_to_disk ? "true" : "false")
+        << ",\"slide_id\":\"" << cueframe::ipc::json_escape(deck.slides[slide_idx].id)
+        << "\",\"targets_count\":" << deck.slides[slide_idx].collect_target_specs().size()
+        << ",\"readiness_score\":" << rep.readiness_score
         << ",\"diagnostics_count\":" << rep.diagnostics.size() << "}";
     return {.status = "200 OK", .body = oss.str()};
   }
@@ -990,6 +1043,18 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
             build_calibration_json("calibration_armed", calib_target_id, "", now_ms));
         std::cout << "\r                                                                              \r"
                   << "[CALIBRATING] Say your natural phrase for '" << calib_target_id << "' now...\n"
+                  << std::flush;
+      }
+    } else if (cmd.type == "cancel_calibration") {
+      if (!calib_target_id.empty()) {
+        const std::string cancelled_id = calib_target_id;
+        calib_target_id.clear();
+        calib_latest_partial.clear();
+        transcript_buf.clear();
+        bridge.broadcast_json(
+            build_calibration_json("calibration_cancelled", cancelled_id, "", now_ms));
+        std::cout << "\r                                                                              \r"
+                  << "[CALIBRATING] Cancelled.\n"
                   << std::flush;
       }
     }

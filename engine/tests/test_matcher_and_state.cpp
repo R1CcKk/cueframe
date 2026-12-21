@@ -208,3 +208,24 @@ CUEFRAME_TEST(matcher_phonetic_accent_homophones_and_live_calibration) {
   CF_REQUIRE_EQ(matcher.evaluate("so the in feeny bend wall appears", "").target_id,
                 std::string("t-nvlink"));
 }
+
+CUEFRAME_TEST(matcher_strict_numeric_integrity_prevents_8_vs_28_false_matches) {
+  const cueframe::nlp::HashedNgramEmbedder embedder(256U);
+  cueframe::nlp::HybridSlideMatcher matcher(embedder);
+
+  const std::vector<cueframe::nlp::SlideTargetSpec> specs = {
+      {.id = "climb-8", .label = "Rise 1->8", .triggers = {"1 to 8", "8 threads", "initial scaling"}},
+      {.id = "peak-28", .label = "Peak 28", .triggers = {"28 threads", "speedup", "maximum"}},
+      {.id = "l2-cache", .label = "L2 Cache", .triggers = {"l2 cache"}},
+  };
+  matcher.index_slide(specs);
+
+  // "8 threads" MUST match climb-8 and NEVER fuzzy-match "28 threads"!
+  CF_REQUIRE_EQ(matcher.evaluate("we get to 8 threads", "").target_id, std::string("climb-8"));
+  CF_REQUIRE_EQ(matcher.evaluate("we get to eight threads", "").target_id, std::string("climb-8"));
+  CF_REQUIRE_EQ(matcher.evaluate("at twenty eight threads", "").target_id, std::string("peak-28"));
+
+  // "l1 cache" must NEVER fuzzy-match "l2 cache", and "4 threads" must not fuzzy-match "28 threads".
+  CF_REQUIRE(matcher.evaluate("inside the l1 cache", "").target_id.empty());
+  CF_REQUIRE(matcher.evaluate("running on 4 threads", "").target_id.empty());
+}

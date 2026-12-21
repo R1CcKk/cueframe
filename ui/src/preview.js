@@ -156,25 +156,45 @@ function refreshCalibrateButton(label) {
   calibrateBtnEl.classList.remove("is-armed", "is-learned", "is-disabled");
   if (calibState === "armed") {
     calibrateBtnEl.classList.add("is-armed");
-    calibrateBtnEl.textContent = "LISTENING — SAY YOUR PHRASE";
+    calibrateBtnEl.textContent = "Listening — Click to Cancel (Esc)";
     return;
   }
   if (calibState === "learned") {
     calibrateBtnEl.classList.add("is-learned");
-    calibrateBtnEl.textContent = label || "LEARNED";
+    calibrateBtnEl.textContent = label || "Learned";
     return;
   }
   if (!isConnected || !activeTargetId) {
     calibrateBtnEl.classList.add("is-disabled");
   }
-  calibrateBtnEl.textContent = "CALIBRATE VOICE FOR TARGET (C)";
+  calibrateBtnEl.textContent = "Calibrate Voice for Selected Cue (C)";
+}
+
+function cancelCalibration() {
+  if (calibState !== "armed") {
+    return;
+  }
+  calibState = "idle";
+  refreshCalibrateButton();
+  inspTranscriptEl.textContent = "Calibration cancelled.";
+  sendCommand({ type: "cancel_calibration" });
 }
 
 function startCalibration() {
-  if (!isConnected || !activeTargetId || calibState === "armed") {
+  if (calibState === "armed") {
+    cancelCalibration();
     return;
   }
-  sendCommand({ type: "calibrate_target", target_id: activeTargetId });
+  if (!isConnected || !activeTargetId) {
+    return;
+  }
+  if (studioEditor && typeof studioEditor.syncLiveDeck === "function") {
+    studioEditor.syncLiveDeck(true).then(() => {
+      sendCommand({ type: "calibrate_target", target_id: activeTargetId });
+    });
+  } else {
+    sendCommand({ type: "calibrate_target", target_id: activeTargetId });
+  }
 }
 
 function settleCalibration(nextState, label) {
@@ -339,7 +359,9 @@ function switchSlideByOffset(delta) {
   activeTargetId = null;
   activeConfidence = null;
   rebuildSlideDom();
-  if (!studioEditor || !studioEditor.isDirty()) {
+  if (studioEditor && studioEditor.isDirty() && typeof studioEditor.syncLiveDeck === "function") {
+    studioEditor.syncLiveDeck(true);
+  } else {
     sendCommand({ type: "load_slide", slide_id: nextSlide.id });
   }
 }
@@ -348,16 +370,28 @@ function friendlyActionLabel(action) {
   switch (action) {
     case "zoom":
       return "Zoom";
+    case "multi_focus":
+      return "Multi";
+    case "reveal_curtain":
+      return "Reveal";
+    case "term_highlight":
+      return "Term";
+    case "node_pulse":
+      return "Pulse";
     case "flow_path":
       return "Flow";
     case "spotlight":
       return "Focus";
     case "trace_segment":
-      return "Trace";
+      return "Build";
     case "callout_delta":
-      return "Gap";
+      return "Highlight";
+    case "threshold_line":
+      return "Line";
+    case "delta_bracket":
+      return "Delta";
     case "isolate_series":
-      return "Compare";
+      return "Wave";
     case "next_slide":
       return "Next";
     default:
@@ -434,7 +468,9 @@ function rebuildSlideDom() {
       activeTargetId = null;
       activeConfidence = null;
       rebuildSlideDom();
-      if (!studioEditor || !studioEditor.isDirty()) {
+      if (studioEditor && studioEditor.isDirty() && typeof studioEditor.syncLiveDeck === "function") {
+        studioEditor.syncLiveDeck(true);
+      } else {
         sendCommand({ type: "load_slide", slide_id: s.id });
       }
     });
@@ -459,7 +495,12 @@ function rebuildSlideDom() {
         isConnected,
         onTargetClick: triggerManualFocus,
         getEditTool: () => (studioEditor ? studioEditor.getEditTool() : "select"),
-        onCreateBoxRegion: (elId, reg) => studioEditor && studioEditor.onCreateBoxRegion(elId, reg),
+        onCreateBoxRegion: (elId, reg, tool) =>
+          studioEditor && studioEditor.onCreateBoxRegion(elId, reg, tool),
+        onCreateMultiFocus: (elId, regs) =>
+          studioEditor && studioEditor.onCreateMultiFocus(elId, regs),
+        onMultiFocusProgress: (n) =>
+          studioEditor && studioEditor.onMultiFocusProgress(n),
         onCreateFlowPath: (elId, wps) => studioEditor && studioEditor.onCreateFlowPath(elId, wps),
         onFlowPathProgress: (n) => studioEditor && studioEditor.onFlowPathProgress(n),
       });
@@ -504,6 +545,10 @@ function rebuildSlideDom() {
 
 function updateFocusClasses() {
   workspaceEl.setAttribute("data-mode", currentMode);
+  const ribbonEl = document.getElementById("app-ribbon");
+  if (ribbonEl) {
+    ribbonEl.classList.toggle("is-hidden", currentMode !== "edit");
+  }
   slideFrameEl.setAttribute("data-stage-theme", stageTheme);
 
   document.querySelectorAll("[data-mode-btn]").forEach((btn) => {
@@ -769,7 +814,12 @@ function initLiveBridge() {
     }
 
     if (msg.type === "calibration_cancelled") {
-      settleCalibration("learned", "NO SPEECH HEARD — TRY AGAIN");
+      if (calibState === "armed") {
+        settleCalibration("learned", "Calibration Cancelled");
+      } else {
+        calibState = "idle";
+        refreshCalibrateButton();
+      }
       return;
     }
 
@@ -795,6 +845,14 @@ function initLiveBridge() {
 document.querySelectorAll("[data-mode-btn]").forEach((btn) => {
   btn.addEventListener("click", () => {
     currentMode = btn.getAttribute("data-mode-btn");
+    if (currentMode !== "edit" && studioEditor) {
+      if (typeof studioEditor.exitEditTools === "function") {
+        studioEditor.exitEditTools();
+      }
+      if (typeof studioEditor.syncLiveDeck === "function") {
+        studioEditor.syncLiveDeck(true);
+      }
+    }
     updateFocusClasses();
   });
 });
@@ -831,7 +889,22 @@ window.addEventListener("keydown", (ev) => {
     switchSlideByOffset(-1);
     return;
   }
-  if (ev.key === "Escape" || ev.key === "0") {
+  if (ev.key === "Escape") {
+    if (calibState === "armed") {
+      cancelCalibration();
+      return;
+    }
+    if (studioEditor && studioEditor.getEditTool() !== "select") {
+      studioEditor.exitEditTools();
+      return;
+    }
+    activeTargetId = null;
+    activeConfidence = null;
+    updateFocusClasses();
+    sendCommand({ type: "manual_reset" });
+    return;
+  }
+  if (ev.key === "0") {
     activeTargetId = null;
     activeConfidence = null;
     updateFocusClasses();
@@ -886,6 +959,29 @@ if (window.CueframeStudioEditor) {
           ctrl.setProposedRegions(regions);
         }
       });
+    },
+    clearDrafts: () => {
+      elementControllers.forEach((ctrl) => {
+        if (typeof ctrl.clearDrafts === "function") {
+          ctrl.clearDrafts();
+        }
+      });
+    },
+    finishDraftFlowPath: () => {
+      elementControllers.forEach((ctrl) => {
+        if (typeof ctrl.finishDraftFlowPath === "function") {
+          ctrl.finishDraftFlowPath();
+        }
+      });
+    },
+    onReadinessUpdated: (score, diagCount) => {
+      if (typeof score === "number") {
+        preflightScoreEl.textContent = `${score}% READY`;
+        preflightScoreEl.className = score >= 85 ? "score-ok" : "score-warn";
+      }
+      if (typeof diagCount === "number") {
+        preflightDiagEl.textContent = `${diagCount} warnings`;
+      }
     },
     isConnected: () => isConnected,
     getSessionToken: () => sessionTokenValue,

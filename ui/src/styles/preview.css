@@ -568,19 +568,31 @@
   pointer-events: none;
 }
 
-/* In Presenter & Stage (presentazione live): ZERO bordini, ZERO etichette, ZERO guide */
-.workspace[data-mode="presenter"] .hotspot-rect,
-.workspace[data-mode="presenter"] .hotspot-rect.is-focused,
-.workspace[data-mode="stage"] .hotspot-rect,
-.workspace[data-mode="stage"] .hotspot-rect.is-focused {
-  fill: transparent;
-  stroke: none;
-  opacity: 0;
+/* In Presenter & Stage (presentazione live): ZERO bordini, ZERO etichette, ZERO guide/bozze */
+.workspace[data-mode="presenter"] .hotspot-overlay-svg,
+.workspace[data-mode="stage"] .hotspot-overlay-svg {
+  pointer-events: none;
 }
 
+.workspace[data-mode="presenter"] .hotspot-rect,
+.workspace[data-mode="presenter"] .hotspot-rect.is-focused,
 .workspace[data-mode="presenter"] .hotspot-label,
-.workspace[data-mode="stage"] .hotspot-label {
-  opacity: 0;
+.workspace[data-mode="presenter"] .studio-draft-layer,
+.workspace[data-mode="presenter"] .reveal-curtain-edit-frame,
+.workspace[data-mode="stage"] .hotspot-rect,
+.workspace[data-mode="stage"] .hotspot-rect.is-focused,
+.workspace[data-mode="stage"] .hotspot-label,
+.workspace[data-mode="stage"] .studio-draft-layer,
+.workspace[data-mode="stage"] .reveal-curtain-edit-frame {
+  display: none !important;
+}
+
+.reveal-curtain-edit-frame {
+  fill: none;
+  stroke: rgba(245, 158, 11, 0.72);
+  stroke-width: 1.8;
+  stroke-dasharray: 6 4;
+  pointer-events: none;
 }
 
 .slide-footer {
@@ -1287,6 +1299,89 @@
   background: rgba(56, 189, 248, 0.22);
 }
 
+.studio-btn.is-compact {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+/* Professional Effects Dropdown Popover Menu */
+.effects-dropdown {
+  position: relative;
+}
+
+.effects-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  width: 310px;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--cf-bg-panel);
+  border: 1px solid var(--cf-border);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.52);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  z-index: 40;
+}
+
+.effects-menu-item {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transition: background 140ms var(--cf-ease), border-color 140ms var(--cf-ease);
+}
+
+.effects-menu-item:hover {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.effects-item-title {
+  font-family: var(--cf-font-sans, -apple-system, BlinkMacSystemFont, sans-serif);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+}
+
+.effects-item-desc {
+  font-family: var(--cf-font-sans, -apple-system, BlinkMacSystemFont, sans-serif);
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: var(--cf-text-muted);
+}
+
+.effects-menu-sep {
+  height: 1px;
+  background: var(--cf-border);
+  margin: 4px 6px;
+}
+
+.tool-guide-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.1);
+}
+
+.tool-guide-text {
+  font-size: 12px;
+  font-weight: 500;
+  color: #e0f2fe;
+}
+
 .studio-status {
   font-size: 12.5px;
   color: var(--cf-text-muted);
@@ -1370,6 +1465,72 @@
   stroke-dasharray: 6 4;
 }
 
+/* Embedded PPTX Dynamic Chart Confirmation Card */
+.chart-offer-box {
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  background: rgba(56, 189, 248, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chart-offer-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #7dd3fc;
+}
+
+.chart-offer-desc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--cf-text-muted);
+}
+
+.inline-chart-controls {
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--cf-border);
+  background: var(--cf-bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bar-chips-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bar-chip {
+  appearance: none;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--cf-border);
+  background: var(--cf-bg-canvas);
+  color: var(--cf-text-muted);
+  font-family: var(--cf-font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms var(--cf-ease), background 140ms var(--cf-ease),
+    color 140ms var(--cf-ease);
+}
+
+.bar-chip:hover {
+  border-color: rgba(56, 189, 248, 0.55);
+  color: var(--cf-text-primary);
+}
+
+.bar-chip.is-selected {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.2);
+  color: #ffffff;
+  font-weight: 600;
+}
+
 /* Auto-Detect M2 confirmation review box & amber preview overlay */
 .detect-review-box {
   padding: 12px;
@@ -1433,17 +1594,190 @@
 }
 
 
-/* Spotlight Vignette Mask & Chart Comparison Visuals */
-.spotlight-dim-backdrop {
-  fill: rgba(5, 7, 11, 0.62);
-  opacity: 0;
+.inline-chart-tick {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 11px;
   pointer-events: none;
-  transition: opacity 420ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.spotlight-dim-backdrop.is-active {
-  opacity: 1;
+.inline-chart-val-label {
+  font-family: var(--cf-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  pointer-events: none;
 }
+
+.inline-chart-badge-txt {
+  font-family: var(--cf-font-sans, -apple-system, BlinkMacSystemFont, sans-serif);
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+/* Soft Feathered Spotlight Vignette Mask (opacity driven directly by JS for custom Dim Strength) */
+.spotlight-dim-backdrop {
+  pointer-events: none;
+}
+
+/* Desktop Application Top Ribbon Bar (PowerPoint / Keynote / ParaView style) */
+.app-ribbon {
+  background: var(--cf-bg-panel);
+  border-bottom: 1px solid var(--cf-border);
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+}
+
+.ribbon-tabbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+  min-height: 40px;
+  border-bottom: 1px solid var(--cf-border);
+}
+
+.ribbon-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ribbon-tab {
+  appearance: none;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 10px 14px;
+  color: var(--cf-text-muted);
+  font-family: var(--cf-font-sans, -apple-system, BlinkMacSystemFont, sans-serif);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 140ms var(--cf-ease), border-color 140ms var(--cf-ease);
+}
+
+.ribbon-tab:hover {
+  color: var(--cf-text-primary);
+}
+
+.ribbon-tab.is-active {
+  color: #38bdf8;
+  border-bottom-color: #38bdf8;
+  font-weight: 600;
+}
+
+.ribbon-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ribbon-tray {
+  padding: 8px 16px;
+  background: var(--cf-bg-canvas);
+}
+
+.ribbon-panel {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ribbon-sep {
+  width: 1px;
+  height: 32px;
+  background: var(--cf-border);
+  margin: 0 4px;
+}
+
+.ribbon-btn {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 13px;
+  border-radius: 7px;
+  border: 1px solid var(--cf-border);
+  background: var(--cf-bg-panel);
+  cursor: pointer;
+  transition: border-color 140ms var(--cf-ease), background 140ms var(--cf-ease);
+}
+
+.ribbon-btn:hover {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: var(--cf-bg-elevated);
+}
+
+.ribbon-btn.is-active {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.16);
+}
+
+.rb-title {
+  font-family: var(--cf-font-sans, -apple-system, BlinkMacSystemFont, sans-serif);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+}
+
+.rb-sub {
+  font-family: var(--cf-font-sans, -apple-system, BlinkMacSystemFont, sans-serif);
+  font-size: 10.5px;
+  color: var(--cf-text-muted);
+}
+
+/* Crosshair cursor for all slide box/region/flow drawing tools */
+.slide-frame[data-edit-tool="draw-box"] .hotspot-overlay-svg,
+.slide-frame[data-edit-tool="multi-focus"] .hotspot-overlay-svg,
+.slide-frame[data-edit-tool="reveal-curtain"] .hotspot-overlay-svg,
+.slide-frame[data-edit-tool="term-highlight"] .hotspot-overlay-svg,
+.slide-frame[data-edit-tool="table-highlight"] .hotspot-overlay-svg,
+.slide-frame[data-edit-tool="node-pulse"] .hotspot-overlay-svg,
+.slide-frame[data-edit-tool="flow-path"] .hotspot-overlay-svg {
+  cursor: crosshair;
+}
+
+/* Color Swatches for Filter Customization (100% CSP pure, zero inline styles) */
+.color-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.swatch {
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 2px solid var(--cf-border);
+  cursor: pointer;
+  transition: transform 120ms var(--cf-ease), border-color 120ms var(--cf-ease);
+}
+
+.swatch:hover {
+  transform: scale(1.1);
+}
+
+.swatch.is-selected {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px #38bdf8;
+}
+
+.sw-gold { background: #eab308; }
+.sw-cyan { background: #38bdf8; }
+.sw-emerald { background: #22c55e; }
+.sw-amber { background: #f97316; }
+.sw-violet { background: #a855f7; }
+.sw-crimson { background: #ef4444; }
+.sw-ink { background: #18181b; }
+.sw-paper { background: #fffdf8; }
+.sw-white { background: #ffffff; }
+.sw-dark { background: #0b0d10; }
+.sw-slate { background: #1e293b; }
 
 .knee-laser-line {
   stroke: rgba(245, 158, 11, 0.78);

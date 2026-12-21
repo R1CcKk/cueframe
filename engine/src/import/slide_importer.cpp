@@ -283,15 +283,112 @@ bool extract_zip_entries(std::span<const std::uint8_t> zip,
 
 struct ParsedOoxmlChart {
   std::string title;
+  std::string chart_kind{"line"}; // "bar_col" or "line"
+  std::string bg_color{"#FFFDF8"};
+  std::string grid_color{"#DBD3C2"};
+  std::string axis_color{"#55524B"};
+  std::string default_color{"#EAB308"};
+  double y_min{0.0};
+  double y_max{0.0};
+  double major_unit{0.0};
+  int gap_width{55};
   std::vector<std::string> x_categories;
   struct Series {
     std::string name;
+    std::string color;
+    std::map<std::size_t, std::string> point_colors;
     std::vector<double> values;
   };
   std::vector<Series> series;
 };
 
+std::string extract_xml_attr(std::string_view xml, std::string_view tag_prefix,
+                             std::string_view attr_name) {
+  const std::size_t pos = xml.find(tag_prefix);
+  if (pos == std::string_view::npos) {
+    return {};
+  }
+  const std::size_t gt = xml.find('>', pos);
+  if (gt == std::string_view::npos) {
+    return {};
+  }
+  const std::string_view tag_sv = xml.substr(pos, gt - pos);
+  const std::string key = std::string(attr_name) + "=\"";
+  const std::size_t kpos = tag_sv.find(key);
+  if (kpos == std::string_view::npos) {
+    return {};
+  }
+  const std::size_t vstart = kpos + key.size();
+  const std::size_t vend = tag_sv.find('"', vstart);
+  if (vend == std::string_view::npos) {
+    return {};
+  }
+  return std::string(tag_sv.substr(vstart, vend - vstart));
+}
+
+std::string extract_first_srgb_hex(std::string_view xml) {
+  const std::string val = extract_xml_attr(xml, "<a:srgbClr", "val");
+  if (val.size() == 6U) {
+    return "#" + val;
+  }
+  return {};
+}
+
 bool parse_ooxml_chart(std::string_view chart_xml, ParsedOoxmlChart& out) {
+  if (chart_xml.find("<c:barChart") != std::string_view::npos) {
+    out.chart_kind = "bar_col";
+  } else {
+    out.chart_kind = "line";
+  }
+
+  // Extract chart-level background color from </c:chart><c:spPr>...
+  const std::size_t after_chart = chart_xml.find("</c:chart>");
+  if (after_chart != std::string_view::npos) {
+    const std::string bg = extract_first_srgb_hex(chart_xml.substr(after_chart));
+    if (!bg.empty()) {
+      out.bg_color = bg;
+    }
+  }
+
+  // Extract gridline & axis label colors if present in <c:valAx> / <c:catAx>
+  const auto grid_blocks = extract_xml_blocks(chart_xml, "c:majorGridlines");
+  if (!grid_blocks.empty()) {
+    const std::string gc = extract_first_srgb_hex(grid_blocks.front());
+    if (!gc.empty()) {
+      out.grid_color = gc;
+    }
+  }
+  const auto val_ax_blocks = extract_xml_blocks(chart_xml, "c:valAx");
+  if (!val_ax_blocks.empty()) {
+    const std::string_view vax = val_ax_blocks.front();
+    const std::string ac = extract_first_srgb_hex(vax);
+    const auto tx_blocks = extract_xml_blocks(vax, "c:txPr");
+    if (!tx_blocks.empty()) {
+      const std::string tc = extract_first_srgb_hex(tx_blocks.front());
+      if (!tc.empty()) {
+        out.axis_color = tc;
+      }
+    } else if (!ac.empty() && ac != out.grid_color) {
+      out.axis_color = ac;
+    }
+    const std::string max_s = extract_xml_attr(vax, "<c:max", "val");
+    const std::string min_s = extract_xml_attr(vax, "<c:min", "val");
+    const std::string maj_s = extract_xml_attr(vax, "<c:majorUnit", "val");
+    try {
+      if (!max_s.empty()) out.y_max = std::stod(max_s);
+      if (!min_s.empty()) out.y_min = std::stod(min_s);
+      if (!maj_s.empty()) out.major_unit = std::stod(maj_s);
+    } catch (...) {
+    }
+  }
+  const std::string gap_s = extract_xml_attr(chart_xml, "<c:gapWidth", "val");
+  if (!gap_s.empty()) {
+    try {
+      out.gap_width = std::clamp(std::stoi(gap_s), 10, 200);
+    } catch (...) {
+    }
+  }
+
   const auto title_blocks = extract_xml_blocks(chart_xml, "c:title");
   if (!title_blocks.empty()) {
     const auto ts = extract_xml_tag_texts(title_blocks.front(), "a:t");
@@ -316,6 +413,34 @@ bool parse_ooxml_chart(std::string_view chart_xml, ParsedOoxmlChart& out) {
     }
     if (s.name.empty()) {
       s.name = "Series_" + std::to_string(ser_idx);
+    }
+
+    // Series default fill color (appears before <c:dPt>)
+    const std::size_t dpt_start = ser_xml.find("<c:dPt");
+    const std::string_view ser_head =
+        (dpt_start == std::string_view::npos) ? ser_xml : ser_xml.substr(0U, dpt_start);
+    const auto ser_sp = extract_xml_blocks(ser_head, "c:spPr");
+    if (!ser_sp.empty()) {
+      s.color = extract_first_srgb_hex(ser_sp.front());
+      if (ser_idx == 1 && !s.color.empty()) {
+        out.default_color = s.color;
+      }
+    }
+    if (s.color.empty()) {
+      s.color = out.default_color;
+    }
+
+    // Per-bar / per-point custom colors (<c:dPt><c:idx val="k"/>...<a:srgbClr val="..."/>)
+    const auto dpts = extract_xml_blocks(ser_xml, "c:dPt");
+    for (std::string_view dpt : dpts) {
+      const std::string idx_s = extract_xml_attr(dpt, "<c:idx", "val");
+      const std::string col = extract_first_srgb_hex(dpt);
+      if (!idx_s.empty() && !col.empty()) {
+        try {
+          s.point_colors[static_cast<std::size_t>(std::stoul(idx_s))] = col;
+        } catch (...) {
+        }
+      }
     }
 
     if (out.x_categories.empty()) {
@@ -356,6 +481,15 @@ bool parse_ooxml_chart(std::string_view chart_xml, ParsedOoxmlChart& out) {
     for (std::size_t i = out.x_categories.size(); i < n_pts; ++i) {
       out.x_categories.push_back(std::to_string(i + 1U));
     }
+  }
+  if (out.y_max <= out.y_min) {
+    double mx = 1.0;
+    for (const auto& s : out.series) {
+      for (double v : s.values) {
+        mx = std::max(mx, v);
+      }
+    }
+    out.y_max = mx * 1.12;
   }
   return n_pts >= 2U;
 }
@@ -548,31 +682,105 @@ ImportedAssetJsonResult build_csv_chart_element_json(std::string_view csv_text,
   oss << "],\"targets\":[";
 
   const std::string first_s = series_cols.front();
-  const std::size_t mid_idx = std::max<std::size_t>(1U, x_vals.size() / 2U);
-  const std::string x_start = x_vals.front();
-  const std::string x_mid = x_vals[std::min(mid_idx, x_vals.size() - 1U)];
-  const std::string x_end = x_vals.back();
-
-  // Target 1: Initial flow segment trace
-  oss << "{\"id\":\"" << ipc::json_escape(el_id) << "-flow\",\"label\":\""
-      << ipc::json_escape(x_start + "->" + x_mid + " Flow") << "\",\"triggers\":"
-      << json_string_array({"initial scaling", x_start + " to " + x_mid, "first regime"})
-      << ",\"transition\":{\"action\":\"trace_segment\",\"series\":\"" << ipc::json_escape(first_s)
-      << "\",\"x_range\":[\"" << ipc::json_escape(x_start) << "\",\"" << ipc::json_escape(x_mid)
-      << "\"],\"duration_ms\":520}}";
-
-  // Target 2: Saturation / second-half delta callout
-  if (x_vals.size() >= 3U) {
-    oss << ",{\"id\":\"" << ipc::json_escape(el_id) << "-knee\",\"label\":\""
-        << ipc::json_escape(x_mid + "->" + x_end + " Bottleneck") << "\",\"triggers\":"
-        << json_string_array({"saturation", "bottleneck", "efficiency drop", x_end})
-        << ",\"transition\":{\"action\":\"callout_delta\",\"series\":\""
-        << ipc::json_escape(first_s) << "\",\"x_range\":[\"" << ipc::json_escape(x_mid) << "\",\""
-        << ipc::json_escape(x_end) << "\"],\"callout_x\":\"" << ipc::json_escape(x_end)
-        << "\",\"duration_ms\":540}}";
+  std::vector<double> x_nums;
+  std::vector<double> y_nums;
+  bool all_x_numeric = true;
+  bool all_y_numeric = true;
+  const std::size_t first_s_col_idx = static_cast<std::size_t>(
+      std::find(headers.begin(), headers.end(), first_s) - headers.begin());
+  for (std::size_t r = 1U; r < lines.size(); ++r) {
+    const auto cols = split_csv(lines[r]);
+    if (cols.empty()) {
+      continue;
+    }
+    try {
+      x_nums.push_back(std::stod(cols[0]));
+    } catch (...) {
+      all_x_numeric = false;
+      x_nums.push_back(static_cast<double>(r));
+    }
+    if (first_s_col_idx < cols.size()) {
+      try {
+        y_nums.push_back(std::stod(cols[first_s_col_idx]));
+      } catch (...) {
+        all_y_numeric = false;
+        y_nums.push_back(0.0);
+      }
+    }
   }
 
-  // Target 3: Isolate second competing series if multi-series CSV
+  // Mathematical curve analyzer: automatically detect whether this chart is a peaked
+  // distribution or a scaling/growth curve with an inflection/saturation knee!
+  std::size_t split_idx = std::max<std::size_t>(1U, x_vals.size() / 2U);
+  std::size_t callout_idx = x_vals.size() - 1U;
+  bool is_peaked_dist = false;
+
+  if (all_y_numeric && y_nums.size() == x_vals.size() && y_nums.size() >= 3U) {
+    const auto max_it = std::max_element(y_nums.begin(), y_nums.end());
+    const std::size_t peak_i = static_cast<std::size_t>(max_it - y_nums.begin());
+    if (peak_i > 0U && peak_i + 1U < y_nums.size() && y_nums.back() < (*max_it) * 0.65) {
+      // Interior peak distribution (e.g. histogram / latency distribution)
+      is_peaked_dist = true;
+      split_idx = peak_i;
+      callout_idx = peak_i;
+    } else if (all_x_numeric && y_nums.size() >= 4U) {
+      // Scaling / throughput curve: find knee where marginal slope drops sharpest vs initial slope
+      const double dx0 = std::max(1e-6, std::abs(x_nums[1] - x_nums[0]));
+      const double init_slope = (y_nums[1] - y_nums[0]) / dx0;
+      double best_drop = -1.0;
+      std::size_t knee_i = split_idx;
+      if (init_slope > 1e-6) {
+        for (std::size_t i = 2U; i + 1U < y_nums.size(); ++i) {
+          const double dxi = std::max(1e-6, std::abs(x_nums[i] - x_nums[i - 1U]));
+          const double local_slope = (y_nums[i] - y_nums[i - 1U]) / dxi;
+          const double drop = (init_slope - local_slope) / init_slope;
+          if (drop > best_drop) {
+            best_drop = drop;
+            knee_i = i;
+          }
+        }
+      }
+      split_idx = std::clamp<std::size_t>(knee_i, 1U, x_vals.size() - 2U);
+      callout_idx = std::min<std::size_t>(x_vals.size() - 1U, split_idx + 1U);
+    }
+  }
+
+  const std::string x_start = x_vals.front();
+  const std::string x_mid = x_vals[std::min(split_idx, x_vals.size() - 1U)];
+  const std::string x_call = x_vals[std::min(callout_idx, x_vals.size() - 1U)];
+  const std::string x_end = x_vals.back();
+
+  // Target 1: First curve regime (linear climb or ramp to peak)
+  const std::string lbl1 = is_peaked_dist ? (x_start + "->" + x_mid + " Peak Climb")
+                                          : (x_start + "->" + x_mid + " Linear Scaling");
+  oss << "{\"id\":\"" << ipc::json_escape(el_id) << "-flow\",\"label\":\""
+      << ipc::json_escape(lbl1) << "\",\"triggers\":"
+      << json_string_array(is_peaked_dist
+                               ? std::vector<std::string>{"peak climb", x_start + " to " + x_mid,
+                                                          "rising curve"}
+                               : std::vector<std::string>{"linear scaling", x_start + " to " + x_mid,
+                                                          "initial climb"})
+      << ",\"transition\":{\"action\":\"trace_segment\",\"series\":\"" << ipc::json_escape(first_s)
+      << "\",\"x_range\":[\"" << ipc::json_escape(x_start) << "\",\"" << ipc::json_escape(x_mid)
+      << "\"],\"zoom\":1.65,\"duration_ms\":540}}";
+
+  // Target 2: Second curve regime (peak & tail drop OR saturation knee)
+  if (x_vals.size() >= 3U) {
+    const std::string lbl2 = is_peaked_dist ? ("Peak @" + x_call + " & Tail Drop")
+                                            : (x_mid + "->" + x_end + " Saturation Knee");
+    oss << ",{\"id\":\"" << ipc::json_escape(el_id) << "-knee\",\"label\":\""
+        << ipc::json_escape(lbl2) << "\",\"triggers\":"
+        << json_string_array(is_peaked_dist
+                                 ? std::vector<std::string>{"peak distribution", "tail drop", x_call}
+                                 : std::vector<std::string>{"saturation", "bottleneck",
+                                                            "efficiency drop", x_end})
+        << ",\"transition\":{\"action\":\"callout_delta\",\"series\":\""
+        << ipc::json_escape(first_s) << "\",\"x_range\":[\"" << ipc::json_escape(x_mid) << "\",\""
+        << ipc::json_escape(x_end) << "\"],\"callout_x\":\"" << ipc::json_escape(x_call)
+        << "\",\"zoom\":1.45,\"duration_ms\":560}}";
+  }
+
+  // Target 3: Isolate second competing series (or full overview sweep for single-series charts)
   if (series_cols.size() >= 2U) {
     const std::string second_s = series_cols[1];
     oss << ",{\"id\":\"" << ipc::json_escape(el_id) << "-compare\",\"label\":\""
@@ -580,7 +788,13 @@ ImportedAssetJsonResult build_csv_chart_element_json(std::string_view csv_text,
         << json_string_array({second_s, "optimized curve", "speedup gain"})
         << ",\"transition\":{\"action\":\"isolate_series\",\"series\":\""
         << ipc::json_escape(second_s) << "\",\"callout_x\":\"" << ipc::json_escape(x_end)
-        << "\",\"duration_ms\":480}}";
+        << "\",\"zoom\":1.0,\"duration_ms\":480}}";
+  } else if (x_vals.size() >= 3U) {
+    oss << ",{\"id\":\"" << ipc::json_escape(el_id) << "-full\",\"label\":\"Full Curve Sweep"
+        << "\",\"triggers\":" << json_string_array({"full curve", "overall trend", "complete chart"})
+        << ",\"transition\":{\"action\":\"trace_segment\",\"series\":\"" << ipc::json_escape(first_s)
+        << "\",\"x_range\":[\"" << ipc::json_escape(x_start) << "\",\"" << ipc::json_escape(x_end)
+        << "\"],\"zoom\":1.0,\"duration_ms\":620}}";
   }
 
   oss << "]}";
@@ -700,6 +914,269 @@ ImportedAssetJsonResult build_code_element_json(std::string_view source_text, st
       .extracted_charts = 0U,
       .extracted_slides = 0U,
   };
+}
+
+std::vector<ExtractedPptxSlideChart> extract_pptx_slide_charts(
+    std::span<const std::uint8_t> pptx_bytes, const std::filesystem::path& imports_abs_dir,
+    std::string_view imports_rel_prefix, std::string_view stem) {
+  std::vector<ExtractedPptxSlideChart> out;
+  std::unordered_map<std::string, std::string> zip_files;
+  std::string zip_err;
+  if (!extract_zip_entries(pptx_bytes, zip_files, zip_err)) {
+    return out;
+  }
+
+  // Read exact slide canvas size in EMUs from ppt/presentation.xml (default 16:9 widescreen).
+  double slide_cx = 12192000.0;
+  double slide_cy = 6858000.0;
+  if (const auto it_pres = zip_files.find("ppt/presentation.xml"); it_pres != zip_files.end()) {
+    const std::string cx_s = extract_xml_attr(it_pres->second, "<p:sldSz", "cx");
+    const std::string cy_s = extract_xml_attr(it_pres->second, "<p:sldSz", "cy");
+    try {
+      if (!cx_s.empty()) slide_cx = std::max(1.0, std::stod(cx_s));
+      if (!cy_s.empty()) slide_cy = std::max(1.0, std::stod(cy_s));
+    } catch (...) {
+    }
+  }
+
+  std::map<int, std::string> rels_by_slide;
+  for (const auto& [name, content] : zip_files) {
+    if (name.rfind("ppt/slides/_rels/slide", 0U) == 0U && name.size() > 31U &&
+        name.substr(name.size() - 9U) == ".xml.rels") {
+      const std::string num_str = name.substr(22U, name.size() - 31U);
+      try {
+        const int num = std::stoi(num_str);
+        if (num >= 1) {
+          rels_by_slide[num] = content;
+        }
+      } catch (...) {
+      }
+    }
+  }
+
+  std::error_code ec;
+  std::filesystem::create_directories(imports_abs_dir, ec);
+
+  for (const auto& [slide_num, rels_xml] : rels_by_slide) {
+    // Parse relationship map rId -> ppt/charts/chartK.xml
+    std::unordered_map<std::string, std::string> rid_to_chart;
+    std::size_t rp = 0U;
+    while (rp < rels_xml.size()) {
+      const std::size_t rtag = rels_xml.find("<Relationship ", rp);
+      if (rtag == std::string_view::npos) {
+        break;
+      }
+      const std::size_t rend = rels_xml.find('>', rtag);
+      if (rend == std::string_view::npos) {
+        break;
+      }
+      const std::string_view rel_tag = std::string_view(rels_xml).substr(rtag, rend - rtag + 1U);
+      const std::string rid = extract_xml_attr(rel_tag, "<Relationship", "Id");
+      const std::string target = extract_xml_attr(rel_tag, "<Relationship", "Target");
+      if (!rid.empty() && target.rfind("../charts/", 0U) == 0U) {
+        rid_to_chart[rid] = "ppt/charts/" + target.substr(10U);
+      }
+      rp = rend + 1U;
+    }
+    if (rid_to_chart.empty()) {
+      continue;
+    }
+
+    // Parse exact <p:graphicFrame> bounding boxes from ppt/slides/slideN.xml
+    struct NormRect {
+      double x{0.06};
+      double y{0.30};
+      double w{0.56};
+      double h{0.44};
+    };
+    std::unordered_map<std::string, NormRect> chart_path_to_rect;
+    const std::string slide_xml_path = "ppt/slides/slide" + std::to_string(slide_num) + ".xml";
+    if (const auto it_sxml = zip_files.find(slide_xml_path); it_sxml != zip_files.end()) {
+      const auto gframes = extract_xml_blocks(it_sxml->second, "p:graphicFrame");
+      for (std::string_view gf : gframes) {
+        const std::string rid = extract_xml_attr(gf, "<c:chart", "r:id");
+        if (rid.empty()) {
+          continue;
+        }
+        const auto it_c = rid_to_chart.find(rid);
+        if (it_c == rid_to_chart.end()) {
+          continue;
+        }
+        const std::string ox = extract_xml_attr(gf, "<a:off", "x");
+        const std::string oy = extract_xml_attr(gf, "<a:off", "y");
+        const std::string ecx = extract_xml_attr(gf, "<a:ext", "cx");
+        const std::string ecy = extract_xml_attr(gf, "<a:ext", "cy");
+        try {
+          if (!ox.empty() && !oy.empty() && !ecx.empty() && !ecy.empty()) {
+            chart_path_to_rect[it_c->second] = NormRect{
+                .x = std::clamp(std::stod(ox) / slide_cx, 0.0, 0.95),
+                .y = std::clamp(std::stod(oy) / slide_cy, 0.0, 0.95),
+                .w = std::clamp(std::stod(ecx) / slide_cx, 0.08, 1.0),
+                .h = std::clamp(std::stod(ecy) / slide_cy, 0.08, 1.0),
+            };
+          }
+        } catch (...) {
+        }
+      }
+    }
+
+    int local_chart_idx = 0;
+    for (const auto& [rid, chart_zip_path] : rid_to_chart) {
+      (void)rid;
+      const auto it_ch = zip_files.find(chart_zip_path);
+      if (it_ch == zip_files.end()) {
+        continue;
+      }
+      ParsedOoxmlChart parsed_chart;
+      if (!parse_ooxml_chart(it_ch->second, parsed_chart)) {
+        continue;
+      }
+      ++local_chart_idx;
+
+      const std::string csv_name = slugify_id(stem, "pptx") + "_s" + std::to_string(slide_num) +
+                                   "_chart" + std::to_string(local_chart_idx) + ".csv";
+      const std::filesystem::path csv_abs = imports_abs_dir / csv_name;
+      const std::string csv_content = build_csv_from_ooxml_chart(parsed_chart);
+      {
+        std::ofstream out_csv(csv_abs, std::ios::out | std::ios::binary);
+        out_csv << csv_content;
+      }
+      const std::string rel_csv = std::string(imports_rel_prefix) + "/" + csv_name;
+      const auto chart_res = build_csv_chart_element_json(
+          csv_content, rel_csv,
+          slugify_id(stem, "pptx") + "-s" + std::to_string(slide_num) + "-c" +
+              std::to_string(local_chart_idx));
+      if (!chart_res.ok) {
+        continue;
+      }
+
+      const NormRect box = chart_path_to_rect.contains(chart_zip_path)
+                               ? chart_path_to_rect[chart_zip_path]
+                               : NormRect{};
+      const auto& s0 = parsed_chart.series.front();
+      const std::size_t n_pts = s0.values.size();
+      const std::string ch_title =
+          !parsed_chart.title.empty() ? parsed_chart.title : s0.name;
+
+      // Build exact pixel-matched inline_chart JSON overlay spec!
+      std::ostringstream ic;
+      ic << "{\"kind\":\"" << ipc::json_escape(parsed_chart.chart_kind) << "\",\"title\":\""
+         << ipc::json_escape(ch_title) << "\",\"region\":{\"x\":" << box.x << ",\"y\":" << box.y
+         << ",\"w\":" << box.w << ",\"h\":" << box.h << "},\"bg_color\":\""
+         << ipc::json_escape(parsed_chart.bg_color) << "\",\"grid_color\":\""
+         << ipc::json_escape(parsed_chart.grid_color) << "\",\"axis_color\":\""
+         << ipc::json_escape(parsed_chart.axis_color) << "\",\"default_color\":\""
+         << ipc::json_escape(s0.color) << "\",\"y_min\":" << parsed_chart.y_min
+         << ",\"y_max\":" << parsed_chart.y_max << ",\"major_unit\":" << parsed_chart.major_unit
+         << ",\"gap_width\":" << parsed_chart.gap_width << ",\"categories\":[";
+      for (std::size_t i = 0U; i < n_pts; ++i) {
+        if (i > 0U) ic << ",";
+        const std::string& cat =
+            (i < parsed_chart.x_categories.size()) ? parsed_chart.x_categories[i]
+                                                   : std::to_string(i + 1U);
+        ic << "\"" << ipc::json_escape(cat) << "\"";
+      }
+      ic << "],\"values\":[";
+      for (std::size_t i = 0U; i < n_pts; ++i) {
+        if (i > 0U) ic << ",";
+        ic << s0.values[i];
+      }
+      ic << "],\"colors\":[";
+      for (std::size_t i = 0U; i < n_pts; ++i) {
+        if (i > 0U) ic << ",";
+        const auto it_pc = s0.point_colors.find(i);
+        const std::string& col = (it_pc != s0.point_colors.end()) ? it_pc->second : s0.color;
+        ic << "\"" << ipc::json_escape(col) << "\"";
+      }
+      ic << "]}";
+
+      // Build smart voice targets for animating the bars / curve directly on the original slide!
+      std::size_t peak_i = static_cast<std::size_t>(
+          std::max_element(s0.values.begin(), s0.values.end()) - s0.values.begin());
+      const bool is_peaked =
+          (n_pts >= 3U && peak_i > 0U && peak_i + 1U < n_pts &&
+           s0.values.back() < s0.values[peak_i] * 0.65);
+
+      const std::string id_pref =
+          "inchart-s" + std::to_string(slide_num) + "-c" + std::to_string(local_chart_idx);
+      std::ostringstream tgs;
+      tgs << "[";
+      if (is_peaked) {
+        // Distribution / histogram (e.g. Gini): Cue 1 rises ALL bars cleanly so the full
+        // distribution is shown, Cue 2 highlights the central peak bins while keeping tail bins
+        // visible (never erasing 0.3-0.4 / 0.4-0.5!).
+        const std::size_t lo = (peak_i > 0U && s0.values[peak_i - 1U] > s0.values[peak_i] * 0.5)
+                                   ? (peak_i - 1U)
+                                   : peak_i;
+        const std::size_t hi = (peak_i + 1U < n_pts && s0.values[peak_i + 1U] > s0.values[peak_i] * 0.5)
+                                   ? (peak_i + 1U)
+                                   : peak_i;
+        const std::string& x_lo = parsed_chart.x_categories[lo];
+        const std::string& x_hi = parsed_chart.x_categories[hi];
+        tgs << "{\"id\":\"" << id_pref << "-all\",\"label\":\"Rise Full Distribution\",\"triggers\":"
+            << json_string_array({"full distribution", "all bars", "gini distribution", "show chart"})
+            << ",\"transition\":{\"action\":\"isolate_series\",\"x_range\":[\""
+            << ipc::json_escape(parsed_chart.x_categories.front()) << "\",\""
+            << ipc::json_escape(parsed_chart.x_categories.back())
+            << "\"],\"zoom\":1.0,\"duration_ms\":700}},";
+        tgs << "{\"id\":\"" << id_pref << "-peak\",\"label\":\"Highlight Peak ("
+            << ipc::json_escape(x_lo + " .. " + x_hi) << ")\",\"triggers\":"
+            << json_string_array({"peak bars", "peak distribution", "highest bars", x_hi})
+            << ",\"transition\":{\"action\":\"callout_delta\",\"x_range\":[\""
+            << ipc::json_escape(x_lo) << "\",\"" << ipc::json_escape(x_hi)
+            << "\"],\"callout_x\":\"" << ipc::json_escape(parsed_chart.x_categories[peak_i])
+            << "\",\"zoom\":1.0,\"duration_ms\":620}}";
+      } else {
+        // Monotonic scaling / growth bars (e.g. 1..8 threads climb, then 16..28 peak speedup, then all)
+        const std::size_t mid = std::clamp<std::size_t>(n_pts / 2U, 1U, n_pts - 2U);
+        const std::string& x0 = parsed_chart.x_categories.front();
+        const std::string& xm = parsed_chart.x_categories[mid];
+        const std::string& xnext = parsed_chart.x_categories[std::min(mid + 1U, n_pts - 1U)];
+        const std::string& xn = parsed_chart.x_categories.back();
+        tgs << "{\"id\":\"" << id_pref << "-climb\",\"label\":\"Build "
+            << ipc::json_escape(x0 + " -> " + xm) << "\",\"triggers\":"
+            << json_string_array({"initial scaling", x0 + " to " + xm, xm + " threads",
+                                  "up to " + xm, "first bars"})
+            << ",\"transition\":{\"action\":\"trace_segment\",\"x_range\":[\""
+            << ipc::json_escape(x0) << "\",\"" << ipc::json_escape(xm)
+            << "\"],\"zoom\":1.0,\"duration_ms\":680}},";
+        tgs << "{\"id\":\"" << id_pref << "-peak\",\"label\":\"Highlight Peak ("
+            << ipc::json_escape(xnext + " -> " + xn) << ")\",\"triggers\":"
+            << json_string_array({"peak throughput", "speedup", xn + " threads", "up to " + xn,
+                                  "maximum"})
+            << ",\"transition\":{\"action\":\"callout_delta\",\"x_range\":[\""
+            << ipc::json_escape(xnext) << "\",\"" << ipc::json_escape(xn)
+            << "\"],\"callout_x\":\"" << ipc::json_escape(xn)
+            << "\",\"zoom\":1.0,\"duration_ms\":680}},";
+        tgs << "{\"id\":\"" << id_pref << "-all\",\"label\":\"Rise All Bars\",\"triggers\":"
+            << json_string_array({"full chart", "all bars", "overall scaling"})
+            << ",\"transition\":{\"action\":\"isolate_series\",\"x_range\":[\""
+            << ipc::json_escape(x0) << "\",\"" << ipc::json_escape(xn)
+            << "\"],\"zoom\":1.0,\"duration_ms\":780}}";
+      }
+      tgs << "]";
+
+      const std::size_t regimes = is_peaked ? 2U : 3U;
+      out.push_back(ExtractedPptxSlideChart{
+          .slide_number = slide_num,
+          .title = ch_title,
+          .csv_rel_path = rel_csv,
+          .element_json = chart_res.element_json,
+          .inline_chart_json = ic.str(),
+          .inline_targets_json = tgs.str(),
+          .frame_x = static_cast<float>(box.x),
+          .frame_y = static_cast<float>(box.y),
+          .frame_w = static_cast<float>(box.w),
+          .frame_h = static_cast<float>(box.h),
+          .grid_color = parsed_chart.grid_color,
+          .bg_color = parsed_chart.bg_color,
+          .series_count = parsed_chart.series.size(),
+          .points_count = n_pts,
+          .regimes_count = regimes,
+      });
+    }
+  }
+  return out;
 }
 
 ImportedAssetJsonResult import_pptx_bytes(std::span<const std::uint8_t> pptx_bytes,

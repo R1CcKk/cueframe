@@ -94,8 +94,15 @@
     }
     const tr = t.transition || {};
     const reg = tr.region ? `${tr.region.x},${tr.region.y},${tr.region.w},${tr.region.h}` : "";
+    const regs = Array.isArray(tr.regions) ? JSON.stringify(tr.regions) : "";
     const wps = Array.isArray(tr.waypoints) ? JSON.stringify(tr.waypoints) : "";
-    return `${t.id}|${tr.action}|${tr.zoom || 1}|${reg}|${wps}`;
+    const xr = Array.isArray(tr.x_range) ? tr.x_range.join("..") : "";
+    const sb = Array.isArray(tr.selected_bars) ? tr.selected_bars.join(",") : "";
+    return `${t.id}|${tr.action}|${tr.zoom || 1}|${tr.duration_ms || ""}|${tr.dim_opacity ?? ""}|${
+      tr.feather ?? ""
+    }|${tr.accent_color || ""}|${tr.mask_color || ""}|${tr.caption || ""}|${
+      tr.threshold_y ?? ""
+    }|${reg}|${regs}|${wps}|${xr}|${sb}|${tr.callout_x || ""}`;
   }
 
   window.CueframeCameraEngine = {
@@ -150,6 +157,7 @@
       });
 
       const maskId = `cf-spot-mask-${el.id}-${pageNum}`;
+      const blurId = `cf-spot-blur-${el.id}-${pageNum}`;
       const defs = svgEl("defs");
 
       const marker = svgEl("marker", {
@@ -164,7 +172,19 @@
       marker.appendChild(svgEl("path", { d: "M 0 1 L 10 5 L 0 9 z", class: "flow-arrow-head" }));
       defs.appendChild(marker);
 
-      // Spotlight SVG mask: dims everything OUTSIDE the active zoom region!
+      // Soft cinema feathering filter so spotlight melts smoothly with ZERO harsh color cut
+      const spotFilter = svgEl("filter", {
+        id: blurId,
+        x: "-25%",
+        y: "-25%",
+        width: "150%",
+        height: "150%",
+      });
+      const spotBlurNode = svgEl("feGaussianBlur", { stdDeviation: "22" });
+      spotFilter.appendChild(spotBlurNode);
+      defs.appendChild(spotFilter);
+
+      // Spotlight SVG mask: supports 1 primary cutout + extra cutouts for Multi-Focus Compare
       const spotMask = svgEl("mask", { id: maskId });
       spotMask.appendChild(
         svgEl("rect", { x: 0, y: 0, width: STAGE_W, height: STAGE_H, fill: "#ffffff" })
@@ -172,14 +192,505 @@
       const spotCutout = svgEl("rect", {
         x: 0,
         y: 0,
-        width: 0,
-        height: 0,
-        rx: 10,
+        width: STAGE_W,
+        height: STAGE_H,
+        rx: 28,
         fill: "#000000",
+        filter: `url(#${blurId})`,
       });
       spotMask.appendChild(spotCutout);
+      const extraCutoutsGroup = svgEl("g");
+      spotMask.appendChild(extraCutoutsGroup);
       defs.appendChild(spotMask);
       svg.appendChild(defs);
+
+      function easeOutCubic(t) {
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      function formatChartVal(v) {
+        const num = Number(v);
+        if (!Number.isFinite(num)) return "";
+        if (Math.abs(num) >= 1000) return Math.round(num).toLocaleString("en-US");
+        if (Math.abs(num - Math.round(num)) < 0.05) return String(Math.round(num));
+        return num.toFixed(1);
+      }
+
+      // In-Place Original-Slide Animated Chart Layer (pixel-locked to measured PDF plot_region:
+      // leaves original PowerPoint titles, Y-ticks, X-labels, and captions 100% untouched!)
+      let inlineChartCtrl = null;
+      if (el.inline_chart && el.inline_chart.region && Array.isArray(el.inline_chart.values)) {
+        const ic = el.inline_chart;
+        const reg = ic.region;
+        const hasMeasuredPlot = Boolean(ic.plot_region && ic.plot_region.w > 0.05 && ic.plot_region.h > 0.05);
+
+        const bx = reg.x * STAGE_W;
+        const by = reg.y * STAGE_H;
+        const bw = reg.w * STAGE_W;
+        const bh = reg.h * STAGE_H;
+
+        let plotX;
+        let plotY;
+        let plotW;
+        let plotH;
+        const gChart = svgEl("g", { class: "inline-chart-layer" });
+
+        if (hasMeasuredPlot) {
+          // Exact pixel-measured plot area directly from the rendered slide:
+          // mask ONLY the interior plot area so ALL original text around the chart stays untouched!
+          plotX = ic.plot_region.x * STAGE_W;
+          plotY = ic.plot_region.y * STAGE_H;
+          plotW = ic.plot_region.w * STAGE_W;
+          plotH = ic.plot_region.h * STAGE_H;
+          gChart.appendChild(
+            svgEl("rect", {
+              x: (plotX + 0.5).toFixed(1),
+              y: (plotY - 1.5).toFixed(1),
+              width: (plotW + 1).toFixed(1),
+              height: (plotH + 1.5).toFixed(1),
+              fill: ic.bg_color || "#FFFDF8",
+            })
+          );
+        } else {
+          // Fallback if plot_region wasn't measured
+          const topInset = Math.min(13, Math.max(8, bh * 0.045));
+          gChart.appendChild(
+            svgEl("rect", {
+              x: (bx - 1).toFixed(1),
+              y: (by + topInset).toFixed(1),
+              width: (bw + 2).toFixed(1),
+              height: Math.max(20, bh - topInset).toFixed(1),
+              fill: ic.bg_color || "#FFFDF8",
+            })
+          );
+          const padL = Math.max(36, Math.min(54, bw * 0.085));
+          plotX = bx + padL;
+          plotY = by + topInset + 7;
+          plotW = Math.max(40, bw - padL - 10);
+          plotH = Math.max(40, bh - (topInset + 7) - 22);
+        }
+
+        const yMin = Number(ic.y_min) || 0;
+        const yMax = Math.max(yMin + 1, Number(ic.y_max) || Math.max(...ic.values, 1));
+        const major = Number(ic.major_unit) > 0 ? Number(ic.major_unit) : (yMax - yMin) / 4;
+        const cats = ic.categories || ic.values.map((_, i) => String(i + 1));
+        const vals = ic.values.map((v) => Number(v) || 0);
+        const cols = ic.colors || vals.map(() => ic.default_color || "#EAB308");
+        const gridStroke = ic.grid_color || "#DBD3C2";
+        const axisFill = ic.axis_color || "#55524B";
+
+        // Redraw matching horizontal gridlines cleanly inside the plot area
+        const tickCount = Math.min(8, Math.max(2, Math.round((yMax - yMin) / major)));
+        for (let t = 0; t <= tickCount; t += 1) {
+          const val = yMin + t * ((yMax - yMin) / tickCount);
+          const frac = (val - yMin) / (yMax - yMin);
+          const ly = plotY + plotH * (1 - frac);
+          gChart.appendChild(
+            svgEl("line", {
+              x1: plotX.toFixed(1),
+              y1: ly.toFixed(1),
+              x2: (plotX + plotW).toFixed(1),
+              y2: ly.toFixed(1),
+              stroke: gridStroke,
+              "stroke-width": t === 0 ? "1.1" : "0.85",
+            })
+          );
+          if (!hasMeasuredPlot) {
+            const yLbl = svgEl("text", {
+              x: (plotX - 7).toFixed(1),
+              y: (ly + 3.5).toFixed(1),
+              "text-anchor": "end",
+              fill: axisFill,
+              class: "inline-chart-tick",
+            });
+            yLbl.textContent = String(Math.round(val));
+            gChart.appendChild(yLbl);
+          }
+        }
+        if (!hasMeasuredPlot) {
+          gChart.appendChild(
+            svgEl("line", {
+              x1: plotX.toFixed(1),
+              y1: plotY.toFixed(1),
+              x2: plotX.toFixed(1),
+              y2: (plotY + plotH).toFixed(1),
+              stroke: gridStroke,
+              "stroke-width": "0.85",
+            })
+          );
+        }
+
+        const n = vals.length;
+        const slotW = plotW / Math.max(1, n);
+        const gapRatio = Math.max(0.1, Math.min(2.0, (Number(ic.gap_width) || 55) / 100));
+        const barW = slotW / (1 + gapRatio);
+        const startEmpty = ic.start_empty !== false;
+
+        const barItems = vals.map((v, idx) => {
+          const frac = clamp((v - yMin) / (yMax - yMin), 0, 1);
+          const fullH = Math.max(1.5, frac * plotH);
+          const cx = plotX + (idx + 0.5) * slotW;
+          const x = cx - barW / 2;
+          const baseY = plotY + plotH;
+
+          const initH = startEmpty ? 0 : fullH;
+          const initOp = startEmpty ? 0 : 1;
+          const rect = svgEl("rect", {
+            x: x.toFixed(1),
+            y: (baseY - initH).toFixed(1),
+            width: barW.toFixed(1),
+            height: initH.toFixed(1),
+            fill: cols[idx] || ic.default_color || "#EAB308",
+            opacity: String(initOp),
+          });
+          gChart.appendChild(rect);
+
+          const vTxt = svgEl("text", {
+            x: cx.toFixed(1),
+            y: Math.max(plotY + 12, baseY - fullH - 6).toFixed(1),
+            "text-anchor": "middle",
+            fill: axisFill,
+            opacity: "0",
+            class: "inline-chart-val-label",
+          });
+          vTxt.textContent = formatChartVal(v);
+          gChart.appendChild(vTxt);
+
+          if (!hasMeasuredPlot) {
+            const xLbl = svgEl("text", {
+              x: cx.toFixed(1),
+              y: (baseY + 13).toFixed(1),
+              "text-anchor": "middle",
+              fill: axisFill,
+              class: "inline-chart-tick",
+            });
+            xLbl.textContent = String(cats[idx] || idx + 1);
+            gChart.appendChild(xLbl);
+          }
+
+          return { idx, cat: String(cats[idx]), val: v, fullH, baseY, rect, vTxt, curH: initH, curOp: initOp };
+        });
+
+        const chartOverlayG = svgEl("g", { class: "inline-chart-annot-layer" });
+        gChart.appendChild(chartOverlayG);
+        svg.appendChild(gChart);
+
+        let chartRaf = null;
+        inlineChartCtrl = {
+          region: reg,
+          animateForTarget(activeTarget) {
+            if (chartRaf !== null) {
+              cancelAnimationFrame(chartRaf);
+              chartRaf = null;
+            }
+            chartOverlayG.textContent = "";
+            const tr = activeTarget ? activeTarget.transition || {} : null;
+            const isChartCue =
+              tr &&
+              (tr.action === "trace_segment" ||
+                tr.action === "callout_delta" ||
+                tr.action === "isolate_series" ||
+                tr.action === "threshold_line" ||
+                tr.action === "delta_bracket");
+
+            if (!isChartCue) {
+              // Base case / Reset (0): return to user's chosen base state (empty axes OR full chart)
+              const t0 = performance.now();
+              const dur = 480;
+              const startState = barItems.map((b) => ({ h: b.curH, op: b.curOp }));
+              const isEmptyBase = ic.start_empty !== false;
+              const step = (now) => {
+                const rawT = Math.min(1, (now - t0) / dur);
+                const ez = easeOutCubic(rawT);
+                barItems.forEach((b, i) => {
+                  const dstH = isEmptyBase ? 0 : b.fullH;
+                  const dstOp = isEmptyBase ? 0 : 1;
+                  b.curH = startState[i].h + (dstH - startState[i].h) * ez;
+                  b.curOp = startState[i].op + (dstOp - startState[i].op) * ez;
+                  b.rect.setAttribute("y", (b.baseY - b.curH).toFixed(1));
+                  b.rect.setAttribute("height", Math.max(0, b.curH).toFixed(1));
+                  b.rect.setAttribute("opacity", b.curOp.toFixed(2));
+                  b.vTxt.setAttribute("opacity", "0");
+                });
+                if (rawT < 1) {
+                  chartRaf = requestAnimationFrame(step);
+                } else {
+                  chartRaf = null;
+                }
+              };
+              chartRaf = requestAnimationFrame(step);
+              return;
+            }
+
+            // Build exact selected bar set (supports custom bar chips `selected_bars` AND `x_range`)
+            const selectedSet = new Set();
+            if (tr.action === "isolate_series" || tr.action === "threshold_line") {
+              barItems.forEach((_, i) => selectedSet.add(i));
+            } else if (Array.isArray(tr.selected_bars) && tr.selected_bars.length > 0) {
+              const wanted = new Set(tr.selected_bars.map(String));
+              barItems.forEach((b, i) => {
+                if (wanted.has(b.cat)) selectedSet.add(i);
+              });
+            } else if (Array.isArray(tr.x_range) && tr.x_range.length === 2) {
+              let f0 = barItems.findIndex((b) => b.cat === String(tr.x_range[0]));
+              let f1 = barItems.findIndex((b) => b.cat === String(tr.x_range[1]));
+              if (f0 < 0) f0 = 0;
+              if (f1 < 0) f1 = n - 1;
+              if (f1 < f0) {
+                const tmp = f0;
+                f0 = f1;
+                f1 = tmp;
+              }
+              for (let k = f0; k <= f1; k += 1) selectedSet.add(k);
+            } else {
+              barItems.forEach((_, i) => selectedSet.add(i));
+            }
+            if (selectedSet.size === 0) {
+              barItems.forEach((_, i) => selectedSet.add(i));
+            }
+
+            const selectedIndices = Array.from(selectedSet).sort((a, b) => a - b);
+            const firstSel = selectedIndices[0];
+            const calloutIdx = tr.callout_x
+              ? barItems.findIndex((b) => b.cat === String(tr.callout_x))
+              : selectedIndices[selectedIndices.length - 1];
+
+            const isThreshold = tr.action === "threshold_line";
+            const isDelta = tr.action === "delta_bracket";
+            const isFullHighlight = tr.action === "callout_delta" || isDelta;
+            const isWaveAll = tr.action === "isolate_series";
+            const accentCol = tr.accent_color || (isThreshold ? "#EF4444" : "#EAB308");
+            const startState = barItems.map((b) => ({ h: b.curH, op: b.curOp }));
+            const t0 = performance.now();
+            const riseDur = clamp(Number(tr.duration_ms) || 680, 220, 1800);
+            const stagger = isWaveAll ? 85 : 90;
+            const totalDur = riseDur + Math.max(0, selectedIndices.length - 1) * stagger + 220;
+
+            // Prepare Threshold Line SVG overlay (sweeps smoothly left-to-right across plot_region)
+            let threshLine = null;
+            let threshBadge = null;
+            if (isThreshold) {
+              const rawThr = Number(tr.threshold_y);
+              const thrVal = Number.isFinite(rawThr) ? rawThr : (yMin + yMax) * 0.5;
+              const frac = clamp((thrVal - yMin) / (yMax - yMin), 0.02, 0.98);
+              const ty = plotY + plotH * (1 - frac);
+              threshLine = svgEl("line", {
+                x1: plotX.toFixed(1),
+                y1: ty.toFixed(1),
+                x2: plotX.toFixed(1),
+                y2: ty.toFixed(1),
+                stroke: accentCol,
+                "stroke-width": "2.2",
+                "stroke-dasharray": "7 5",
+              });
+              chartOverlayG.appendChild(threshLine);
+
+              const labelTxt = tr.caption || `Threshold: ${formatChartVal(thrVal)}`;
+              const bwBadge = Math.max(88, labelTxt.length * 7.2 + 18);
+              const bxBadge = plotX + plotW - bwBadge - 4;
+              const byBadge = Math.max(plotY + 2, ty - 24);
+              threshBadge = svgEl("g", { opacity: "0" });
+              threshBadge.appendChild(
+                svgEl("rect", {
+                  x: bxBadge.toFixed(1),
+                  y: byBadge.toFixed(1),
+                  width: bwBadge.toFixed(1),
+                  height: "20",
+                  rx: "4",
+                  fill: accentCol,
+                })
+              );
+              const bTxt = svgEl("text", {
+                x: (bxBadge + bwBadge / 2).toFixed(1),
+                y: (byBadge + 13.5).toFixed(1),
+                "text-anchor": "middle",
+                fill: "#ffffff",
+                class: "inline-chart-badge-txt",
+              });
+              bTxt.textContent = labelTxt;
+              threshBadge.appendChild(bTxt);
+              chartOverlayG.appendChild(threshBadge);
+            }
+
+            // Prepare Speedup / Delta Bracket overlay spanning two selected bars
+            let deltaG = null;
+            if (isDelta && barItems.length >= 2) {
+              const ia = selectedIndices[0];
+              const ib =
+                selectedIndices.length >= 2
+                  ? selectedIndices[selectedIndices.length - 1]
+                  : barItems.length - 1;
+              const ba = barItems[ia];
+              const bb = barItems[ib];
+              const xa = plotX + (ia + 0.5) * slotW;
+              const xb = plotX + (ib + 0.5) * slotW;
+              const topA = ba.baseY - ba.fullH;
+              const topB = bb.baseY - bb.fullH;
+              const yPeak = Math.max(plotY + 18, Math.min(topA, topB) - 18);
+
+              let autoCaption = tr.caption || "";
+              if (!autoCaption) {
+                if (ba.val > 1e-6 && bb.val > ba.val * 1.4) {
+                  autoCaption = `${(bb.val / ba.val).toFixed(1)}×`;
+                } else if (ba.val > 1e-6) {
+                  const pct = ((bb.val - ba.val) / ba.val) * 100;
+                  autoCaption = `${pct >= 0 ? "+" : ""}${pct.toFixed(0)}%`;
+                } else {
+                  autoCaption = `${formatChartVal(ba.val)} → ${formatChartVal(bb.val)}`;
+                }
+              }
+
+              deltaG = svgEl("g", { opacity: "0" });
+              deltaG.appendChild(
+                svgEl("path", {
+                  d: `M ${xa.toFixed(1)} ${(topA - 4).toFixed(1)} L ${xa.toFixed(1)} ${yPeak.toFixed(
+                    1
+                  )} L ${xb.toFixed(1)} ${yPeak.toFixed(1)} L ${xb.toFixed(1)} ${(
+                    topB - 4
+                  ).toFixed(1)}`,
+                  fill: "none",
+                  stroke: accentCol,
+                  "stroke-width": "2.2",
+                  "stroke-linecap": "round",
+                  "stroke-linejoin": "round",
+                })
+              );
+              const bwPill = Math.max(54, autoCaption.length * 8 + 18);
+              const midX = (xa + xb) / 2;
+              deltaG.appendChild(
+                svgEl("rect", {
+                  x: (midX - bwPill / 2).toFixed(1),
+                  y: (yPeak - 11).toFixed(1),
+                  width: bwPill.toFixed(1),
+                  height: "22",
+                  rx: "5",
+                  fill: accentCol,
+                })
+              );
+              const dTxt = svgEl("text", {
+                x: midX.toFixed(1),
+                y: (yPeak + 4).toFixed(1),
+                "text-anchor": "middle",
+                fill: "#ffffff",
+                class: "inline-chart-badge-txt",
+              });
+              dTxt.textContent = autoCaption;
+              deltaG.appendChild(dTxt);
+              chartOverlayG.appendChild(deltaG);
+            }
+
+            const step = (now) => {
+              const elapsed = now - t0;
+              barItems.forEach((b, i) => {
+                const selPos = selectedIndices.indexOf(i);
+                if (selPos >= 0) {
+                  const localT = clamp((elapsed - selPos * stagger) / riseDur, 0, 1);
+                  const ez = easeOutCubic(localT);
+                  const fromH =
+                    (isFullHighlight || isThreshold) && startState[i].h > b.fullH * 0.5
+                      ? startState[i].h
+                      : 0;
+                  b.curH = fromH + (b.fullH - fromH) * ez;
+                  b.curOp = localT > 0.01 ? Math.max(startState[i].op, ez) : startState[i].op;
+                  b.rect.setAttribute("y", (b.baseY - b.curH).toFixed(1));
+                  b.rect.setAttribute("height", Math.max(0, b.curH).toFixed(1));
+                  b.rect.setAttribute("opacity", Math.min(1, b.curOp).toFixed(2));
+                  const showVal =
+                    !isThreshold &&
+                    (isFullHighlight || i === calloutIdx || selectedIndices.length <= 2) &&
+                    localT > 0.65;
+                  b.vTxt.setAttribute(
+                    "opacity",
+                    showVal ? clamp((localT - 0.65) / 0.35, 0, 1).toFixed(2) : "0"
+                  );
+                } else if (isFullHighlight) {
+                  const ctxT = clamp(elapsed / 520, 0, 1);
+                  const ez = easeOutCubic(ctxT);
+                  b.curH = startState[i].h + (b.fullH - startState[i].h) * ez;
+                  b.curOp = startState[i].op + (0.28 - startState[i].op) * ez;
+                  b.rect.setAttribute("y", (b.baseY - b.curH).toFixed(1));
+                  b.rect.setAttribute("height", Math.max(0, b.curH).toFixed(1));
+                  b.rect.setAttribute("opacity", b.curOp.toFixed(2));
+                  b.vTxt.setAttribute("opacity", "0");
+                } else if (i < firstSel) {
+                  const ctxT = clamp(elapsed / 420, 0, 1);
+                  const ez = easeOutCubic(ctxT);
+                  b.curH = startState[i].h + (b.fullH - startState[i].h) * ez;
+                  b.curOp = startState[i].op + (0.36 - startState[i].op) * ez;
+                  b.rect.setAttribute("y", (b.baseY - b.curH).toFixed(1));
+                  b.rect.setAttribute("height", Math.max(0, b.curH).toFixed(1));
+                  b.rect.setAttribute("opacity", b.curOp.toFixed(2));
+                  b.vTxt.setAttribute("opacity", "0");
+                } else {
+                  const hideT = clamp(elapsed / 320, 0, 1);
+                  const ez = easeOutCubic(hideT);
+                  b.curH = startState[i].h * (1 - ez);
+                  b.curOp = startState[i].op * (1 - ez);
+                  b.rect.setAttribute("y", (b.baseY - b.curH).toFixed(1));
+                  b.rect.setAttribute("height", Math.max(0, b.curH).toFixed(1));
+                  b.rect.setAttribute("opacity", b.curOp.toFixed(2));
+                  b.vTxt.setAttribute("opacity", "0");
+                }
+              });
+
+              if (threshLine && threshBadge) {
+                const lt = clamp((elapsed - 140) / Math.max(420, riseDur), 0, 1);
+                const lez = easeInOutCubic(lt);
+                threshLine.setAttribute("x2", (plotX + plotW * lez).toFixed(1));
+                threshBadge.setAttribute("opacity", clamp((lt - 0.55) / 0.45, 0, 1).toFixed(2));
+              }
+              if (deltaG) {
+                const dt = clamp((elapsed - riseDur * 0.5) / 420, 0, 1);
+                deltaG.setAttribute("opacity", easeOutCubic(dt).toFixed(2));
+              }
+
+              if (elapsed < totalDur) {
+                chartRaf = requestAnimationFrame(step);
+              } else {
+                chartRaf = null;
+              }
+            };
+            chartRaf = requestAnimationFrame(step);
+          },
+        };
+      }
+
+      // Dedicated Zero-Spoiler Reveal Curtain layer (hides chosen regions until spoken!)
+      const curtainLayer = svgEl("g", { class: "curtain-layer" });
+      const curtainNodes = new Map(); // targetId -> { rect, editBadge }
+      const revealedCurtains = new Set();
+      (el.targets || []).forEach((t) => {
+        if (!t.transition || t.transition.action !== "reveal_curtain" || !t.transition.region) {
+          return;
+        }
+        const r = t.transition.region;
+        const g = svgEl("g", { "data-curtain-id": t.id });
+        const maskFill = t.transition.mask_color || "#FFFDF8";
+        const crect = svgEl("rect", {
+          x: (r.x * STAGE_W).toFixed(1),
+          y: (r.y * STAGE_H).toFixed(1),
+          width: (r.w * STAGE_W).toFixed(1),
+          height: (r.h * STAGE_H).toFixed(1),
+          rx: "4",
+          fill: maskFill,
+          opacity: "1",
+          class: "reveal-curtain-rect",
+        });
+        g.appendChild(crect);
+        // Edit-only dashed indicator so author sees where the hidden curtain sits
+        const ebadge = svgEl("rect", {
+          x: (r.x * STAGE_W).toFixed(1),
+          y: (r.y * STAGE_H).toFixed(1),
+          width: (r.w * STAGE_W).toFixed(1),
+          height: (r.h * STAGE_H).toFixed(1),
+          rx: "4",
+          class: "reveal-curtain-edit-frame",
+        });
+        g.appendChild(ebadge);
+        curtainLayer.appendChild(g);
+        curtainNodes.set(t.id, { group: g, rect: crect });
+      });
+      svg.appendChild(curtainLayer);
 
       const dimBackdrop = svgEl("rect", {
         x: 0,
@@ -187,43 +698,52 @@
         width: STAGE_W,
         height: STAGE_H,
         mask: `url(#${maskId})`,
+        fill: "#080b12",
+        opacity: "0",
         class: "spotlight-dim-backdrop",
       });
       svg.appendChild(dimBackdrop);
 
       (el.targets || []).forEach((t) => {
-        if (!t.transition || !t.transition.region) {
+        if (!t.transition) {
           return;
         }
-        const r = t.transition.region;
-        const g = svgEl("g");
-        const rect = svgEl("rect", {
-          x: Math.round(r.x * STAGE_W),
-          y: Math.round(r.y * STAGE_H),
-          width: Math.round(r.w * STAGE_W),
-          height: Math.round(r.h * STAGE_H),
-          rx: 8,
-          class: "hotspot-rect",
-          "data-target-el": t.id,
-        });
-        rect.addEventListener("click", () => options.onTargetClick(t.id));
+        const regs =
+          Array.isArray(t.transition.regions) && t.transition.regions.length > 0
+            ? t.transition.regions
+            : t.transition.region
+              ? [t.transition.region]
+              : [];
+        regs.forEach((r, rIdx) => {
+          const g = svgEl("g");
+          const rect = svgEl("rect", {
+            x: Math.round(r.x * STAGE_W),
+            y: Math.round(r.y * STAGE_H),
+            width: Math.round(r.w * STAGE_W),
+            height: Math.round(r.h * STAGE_H),
+            rx: 8,
+            class: "hotspot-rect",
+            "data-target-el": t.id,
+          });
+          rect.addEventListener("click", () => options.onTargetClick(t.id));
 
-        const lbl = svgEl("text", {
-          x: Math.round(r.x * STAGE_W) + 12,
-          y: Math.round(r.y * STAGE_H) + 22,
-          class: "hotspot-label",
-        });
-        lbl.textContent = t.label;
+          const lbl = svgEl("text", {
+            x: Math.round(r.x * STAGE_W) + 10,
+            y: Math.round(r.y * STAGE_H) + 20,
+            class: "hotspot-label",
+          });
+          lbl.textContent = regs.length > 1 ? `${t.label} (${rIdx + 1})` : t.label;
 
-        g.appendChild(rect);
-        g.appendChild(lbl);
-        svg.appendChild(g);
+          g.appendChild(rect);
+          g.appendChild(lbl);
+          svg.appendChild(g);
+        });
       });
 
       const flowLayer = svgEl("g", { class: "hotspot-flow-layer" });
       svg.appendChild(flowLayer);
 
-      // Interactive Studio EDIT drawing layer (Draw Box & Flow Path waypoints)
+      // Interactive Studio EDIT drawing layer (Draw Box, Multi-Focus, Flow Path waypoints)
       const draftLayer = svgEl("g", { class: "studio-draft-layer" });
       svg.appendChild(draftLayer);
 
@@ -231,6 +751,16 @@
       let draftRect = null;
       let draftWaypoints = [];
       let draftPolyline = null;
+      let draftRegions = [];
+
+      const BOX_TOOLS = new Set([
+        "draw-box",
+        "multi-focus",
+        "reveal-curtain",
+        "term-highlight",
+        "table-highlight",
+        "node-pulse",
+      ]);
 
       function clientToNormalized(ev) {
         const rect = svg.getBoundingClientRect();
@@ -245,10 +775,12 @@
 
       svg.addEventListener("pointerdown", (ev) => {
         const tool = options.getEditTool ? options.getEditTool() : "select";
-        if (tool === "draw-box") {
+        if (BOX_TOOLS.has(tool)) {
           ev.preventDefault();
           dragStart = clientToNormalized(ev);
-          draftLayer.textContent = "";
+          if (tool !== "multi-focus") {
+            draftLayer.textContent = "";
+          }
           draftRect = svgEl("rect", {
             x: (dragStart.x * STAGE_W).toFixed(1),
             y: (dragStart.y * STAGE_H).toFixed(1),
@@ -313,21 +845,44 @@
         if (!dragStart || !draftRect) {
           return;
         }
+        const tool = options.getEditTool ? options.getEditTool() : "select";
         const cur = clientToNormalized(ev);
         const rx = Math.min(dragStart.x, cur.x);
         const ry = Math.min(dragStart.y, cur.y);
         const rw = Math.abs(cur.x - dragStart.x);
         const rh = Math.abs(cur.y - dragStart.y);
         dragStart = null;
+        const finishedRect = draftRect;
         draftRect = null;
+
+        if (rw < 0.025 || rh < 0.02) {
+          finishedRect.remove();
+          return;
+        }
+        const regObj = {
+          x: Number(rx.toFixed(4)),
+          y: Number(ry.toFixed(4)),
+          w: Number(rw.toFixed(4)),
+          h: Number(rh.toFixed(4)),
+        };
+
+        if (tool === "multi-focus") {
+          draftRegions.push(regObj);
+          if (options.onMultiFocusProgress) {
+            options.onMultiFocusProgress(draftRegions.length);
+          }
+          if (draftRegions.length >= 3 && options.onCreateMultiFocus) {
+            const finalized = draftRegions.slice();
+            draftRegions = [];
+            draftLayer.textContent = "";
+            options.onCreateMultiFocus(el.id, finalized);
+          }
+          return;
+        }
+
         draftLayer.textContent = "";
-        if (rw >= 0.03 && rh >= 0.03 && options.onCreateBoxRegion) {
-          options.onCreateBoxRegion(el.id, {
-            x: Number(rx.toFixed(4)),
-            y: Number(ry.toFixed(4)),
-            w: Number(rw.toFixed(4)),
-            h: Number(rh.toFixed(4)),
-          });
+        if (options.onCreateBoxRegion) {
+          options.onCreateBoxRegion(el.id, regObj, tool);
         }
       });
 
@@ -350,6 +905,76 @@
       let currentTransform = "translate3d(0%, 0%, 0) scale(1)";
       let currentSig = "overview";
       let flowRafId = null;
+      let spotRafId = null;
+      let dimRafId = null;
+      let curDimOpacity = 0;
+      let currentSpotRect = { x: 0, y: 0, w: STAGE_W, h: STAGE_H, initialized: false };
+
+      function animateDimOpacityTo(targetOp, durationMs) {
+        if (dimRafId !== null) {
+          cancelAnimationFrame(dimRafId);
+          dimRafId = null;
+        }
+        const startOp = curDimOpacity;
+        const t0 = performance.now();
+        const dur = Math.max(180, durationMs);
+        const step = (now) => {
+          const rawT = Math.min(1, (now - t0) / dur);
+          curDimOpacity = startOp + (targetOp - startOp) * easeInOutCubic(rawT);
+          dimBackdrop.setAttribute("opacity", curDimOpacity.toFixed(3));
+          if (rawT < 1) {
+            dimRafId = requestAnimationFrame(step);
+          } else {
+            dimRafId = null;
+          }
+        };
+        dimRafId = requestAnimationFrame(step);
+      }
+
+      function applySpotRect(r) {
+        spotCutout.setAttribute("x", r.x.toFixed(1));
+        spotCutout.setAttribute("y", r.y.toFixed(1));
+        spotCutout.setAttribute("width", Math.max(1, r.w).toFixed(1));
+        spotCutout.setAttribute("height", Math.max(1, r.h).toFixed(1));
+      }
+
+      function animateSpotTo(targetRect, durationMs, padPx = 18) {
+        if (spotRafId !== null) {
+          cancelAnimationFrame(spotRafId);
+          spotRafId = null;
+        }
+        const dst = {
+          x: Math.max(-24, targetRect.x * STAGE_W - padPx),
+          y: Math.max(-24, targetRect.y * STAGE_H - padPx),
+          w: Math.min(STAGE_W + 48, targetRect.w * STAGE_W + padPx * 2),
+          h: Math.min(STAGE_H + 48, targetRect.h * STAGE_H + padPx * 2),
+        };
+        if (!currentSpotRect.initialized) {
+          currentSpotRect = { ...dst, initialized: true };
+          applySpotRect(currentSpotRect);
+          return;
+        }
+        const src = { ...currentSpotRect };
+        const t0 = performance.now();
+        const step = (now) => {
+          const rawT = Math.min(1, (now - t0) / durationMs);
+          const ez = easeInOutCubic(rawT);
+          currentSpotRect = {
+            x: src.x + (dst.x - src.x) * ez,
+            y: src.y + (dst.y - src.y) * ez,
+            w: src.w + (dst.w - src.w) * ez,
+            h: src.h + (dst.h - src.h) * ez,
+            initialized: true,
+          };
+          applySpotRect(currentSpotRect);
+          if (rawT < 1) {
+            spotRafId = requestAnimationFrame(step);
+          } else {
+            spotRafId = null;
+          }
+        };
+        spotRafId = requestAnimationFrame(step);
+      }
 
       function animateCameraTo(nextTransform, durationMs) {
         if (nextTransform === currentTransform) {
@@ -360,10 +985,25 @@
         if (typeof cameraRig.animate === "function") {
           cameraRig.animate([{ transform: prev }, { transform: nextTransform }], {
             duration: durationMs,
-            easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+            easing: "cubic-bezier(0.32, 0.0, 0.18, 1.0)",
             fill: "forwards",
           });
         }
+      }
+
+      function setCurtainState(targetId, revealed, durMs) {
+        const entry = curtainNodes.get(targetId);
+        if (!entry) return;
+        const targetOp = revealed ? "0" : "1";
+        if (typeof entry.group.animate === "function") {
+          const startOp = entry.group.getAttribute("opacity") || "1";
+          entry.group.animate([{ opacity: Number(startOp) }, { opacity: Number(targetOp) }], {
+            duration: durMs,
+            easing: "cubic-bezier(0.25, 0.1, 0.25, 1)",
+            fill: "forwards",
+          });
+        }
+        entry.group.setAttribute("opacity", targetOp);
       }
 
       function applyTransition(activeTarget) {
@@ -381,80 +1021,364 @@
           flowRafId = null;
         }
         flowLayer.textContent = "";
+        extraCutoutsGroup.textContent = "";
 
         if (!belongs) {
-          dimBackdrop.classList.remove("is-active");
-          spotCutout.setAttribute("width", "0");
-          spotCutout.setAttribute("height", "0");
-          animateCameraTo("translate3d(0%, 0%, 0) scale(1)", 620);
+          animateDimOpacityTo(0, 620);
+          currentSpotRect.initialized = false;
+          // Re-cover any reveal curtains when user resets to Overview (0)
+          revealedCurtains.clear();
+          curtainNodes.forEach((_, cid) => setCurtainState(cid, false, 420));
+          if (inlineChartCtrl) {
+            inlineChartCtrl.animateForTarget(null);
+          }
+          animateCameraTo("translate3d(0%, 0%, 0) scale(1)", 740);
           return;
         }
 
         const tr = activeTarget.transition || {};
-        const camDur = Math.max(520, Math.min(1000, (Number(tr.duration_ms) || 360) * 1.8));
+        const durMs = clamp(Number(tr.duration_ms) || 760, 220, 2000);
+        const dimStrength = clamp(
+          tr.dim_opacity !== undefined && tr.dim_opacity !== "" ? Number(tr.dim_opacity) : 0.36,
+          0,
+          0.78
+        );
+        const featherVal = clamp(
+          tr.feather !== undefined && tr.feather !== "" ? Number(tr.feather) : 22,
+          0,
+          36
+        );
+        spotBlurNode.setAttribute("stdDeviation", String(featherVal));
+        const accentCol = tr.accent_color || "#38BDF8";
 
-        // Mode A: Camera Zoom + Spotlight Vignette Mask
-        if (tr.region && tr.action !== "flow_path") {
-          const r = tr.region;
-          spotCutout.setAttribute("x", String(Math.round(r.x * STAGE_W)));
-          spotCutout.setAttribute("y", String(Math.round(r.y * STAGE_H)));
-          spotCutout.setAttribute("width", String(Math.round(r.w * STAGE_W)));
-          spotCutout.setAttribute("height", String(Math.round(r.h * STAGE_H)));
-          dimBackdrop.classList.add("is-active");
-
-          const requestedZoom = Number(tr.zoom) || 1.65;
-          animateCameraTo(computeClampedCameraTransform(r, requestedZoom), camDur);
-        } else {
-          dimBackdrop.classList.remove("is-active");
-          spotCutout.setAttribute("width", "0");
-          spotCutout.setAttribute("height", "0");
-          animateCameraTo("translate3d(0%, 0%, 0) scale(1)", 580);
+        // 1. In-Place Animated Chart filters
+        const isInlineChartCue =
+          inlineChartCtrl &&
+          (tr.action === "trace_segment" ||
+            tr.action === "callout_delta" ||
+            tr.action === "isolate_series" ||
+            tr.action === "threshold_line" ||
+            tr.action === "delta_bracket");
+        if (inlineChartCtrl) {
+          inlineChartCtrl.animateForTarget(isInlineChartCue ? activeTarget : null);
         }
 
-        // Mode B: Precision Hardware/Software Signal Bus Trace (`flow_path`)
-        // Minimal engineering aesthetic: zero giant numbered balls, zero distracting banners,
-        // calm deliberate draw followed by a subtle slow directional pulse along the trace.
+        if (isInlineChartCue) {
+          const requestedZoom = Number(tr.zoom) || 1.0;
+          if (requestedZoom > 1.05) {
+            animateSpotTo(inlineChartCtrl.region, durMs);
+            animateDimOpacityTo(dimStrength, durMs);
+            animateCameraTo(computeClampedCameraTransform(inlineChartCtrl.region, requestedZoom), durMs);
+          } else {
+            animateDimOpacityTo(0, 520);
+            currentSpotRect.initialized = false;
+            animateCameraTo("translate3d(0%, 0%, 0) scale(1)", 680);
+          }
+          return;
+        }
+
+        // 2. Reveal Curtain (zero-spoiler fade out of the covering mask!)
+        if (tr.action === "reveal_curtain") {
+          revealedCurtains.add(activeTarget.id);
+          setCurtainState(activeTarget.id, true, durMs);
+          animateDimOpacityTo(0, 420);
+          currentSpotRect.initialized = false;
+          const z = Number(tr.zoom) || 1.0;
+          if (tr.region && z > 1.05) {
+            animateCameraTo(computeClampedCameraTransform(tr.region, z), durMs);
+          } else {
+            animateCameraTo("translate3d(0%, 0%, 0) scale(1)", 620);
+          }
+          return;
+        }
+
+        // 3. Multi-Focus Compare (2-3 simultaneous spotlight cutouts!)
+        if (tr.action === "multi_focus") {
+          const regs =
+            Array.isArray(tr.regions) && tr.regions.length > 0
+              ? tr.regions
+              : tr.region
+                ? [tr.region]
+                : [];
+          if (regs.length > 0) {
+            animateSpotTo(regs[0], durMs, 14);
+            for (let i = 1; i < regs.length; i += 1) {
+              const r = regs[i];
+              extraCutoutsGroup.appendChild(
+                svgEl("rect", {
+                  x: Math.max(-24, r.x * STAGE_W - 14).toFixed(1),
+                  y: Math.max(-24, r.y * STAGE_H - 14).toFixed(1),
+                  width: Math.min(STAGE_W + 48, r.w * STAGE_W + 28).toFixed(1),
+                  height: Math.min(STAGE_H + 48, r.h * STAGE_H + 28).toFixed(1),
+                  rx: "22",
+                  fill: "#000000",
+                  filter: `url(#${blurId})`,
+                })
+              );
+            }
+            animateDimOpacityTo(dimStrength, durMs);
+          }
+          animateCameraTo("translate3d(0%, 0%, 0) scale(1)", durMs);
+          return;
+        }
+
+        // 4. Equation Term / Table Row-Column Highlighter (`term_highlight`)
+        if (tr.action === "term_highlight" && tr.region) {
+          const r = tr.region;
+          const rx = r.x * STAGE_W;
+          const ry = r.y * STAGE_H;
+          const rw = r.w * STAGE_W;
+          const rh = r.h * STAGE_H;
+          const col = tr.accent_color || "#EAB308";
+
+          animateSpotTo(r, durMs, 10);
+          animateDimOpacityTo(clamp(dimStrength * 0.72, 0, 0.55), durMs);
+
+          const z = Number(tr.zoom) || 1.0;
+          if (z > 1.05) {
+            animateCameraTo(computeClampedCameraTransform(r, z), durMs);
+          } else {
+            animateCameraTo("translate3d(0%, 0%, 0) scale(1)", durMs);
+          }
+
+          // Subtle translucent highlight wash + animated precision underline bar
+          const wash = svgEl("rect", {
+            x: rx.toFixed(1),
+            y: ry.toFixed(1),
+            width: rw.toFixed(1),
+            height: rh.toFixed(1),
+            rx: "5",
+            fill: col,
+            opacity: "0",
+          });
+          const uline = svgEl("line", {
+            x1: rx.toFixed(1),
+            y1: (ry + rh + 2).toFixed(1),
+            x2: rx.toFixed(1),
+            y2: (ry + rh + 2).toFixed(1),
+            stroke: col,
+            "stroke-width": "3",
+            "stroke-linecap": "round",
+          });
+          flowLayer.appendChild(wash);
+          flowLayer.appendChild(uline);
+
+          let capG = null;
+          if (tr.caption) {
+            const capW = Math.min(360, Math.max(90, tr.caption.length * 7.6 + 22));
+            const cx = clamp(rx + rw / 2, capW / 2 + 10, STAGE_W - capW / 2 - 10);
+            const cy = Math.min(STAGE_H - 30, ry + rh + 12);
+            capG = svgEl("g", { opacity: "0" });
+            capG.appendChild(
+              svgEl("rect", {
+                x: (cx - capW / 2).toFixed(1),
+                y: cy.toFixed(1),
+                width: capW.toFixed(1),
+                height: "24",
+                rx: "5",
+                fill: col,
+              })
+            );
+            const ct = svgEl("text", {
+              x: cx.toFixed(1),
+              y: (cy + 16).toFixed(1),
+              "text-anchor": "middle",
+              fill: "#ffffff",
+              class: "inline-chart-badge-txt",
+            });
+            ct.textContent = tr.caption;
+            capG.appendChild(ct);
+            flowLayer.appendChild(capG);
+          }
+
+          const t0 = performance.now();
+          const tick = (now) => {
+            const rawT = Math.min(1, (now - t0) / durMs);
+            const ez = easeInOutCubic(rawT);
+            wash.setAttribute("opacity", (0.14 * ez).toFixed(3));
+            uline.setAttribute("x2", (rx + rw * ez).toFixed(1));
+            if (capG) {
+              capG.setAttribute("opacity", clamp((rawT - 0.35) / 0.65, 0, 1).toFixed(2));
+            }
+            if (rawT < 1) {
+              flowRafId = requestAnimationFrame(tick);
+            } else {
+              flowRafId = null;
+            }
+          };
+          flowRafId = requestAnimationFrame(tick);
+          return;
+        }
+
+        // 5. Architecture Node Perimeter Pulse (`node_pulse`)
+        if (tr.action === "node_pulse" && tr.region) {
+          const r = tr.region;
+          const rx = r.x * STAGE_W;
+          const ry = r.y * STAGE_H;
+          const rw = r.w * STAGE_W;
+          const rh = r.h * STAGE_H;
+          const perim = 2 * (rw + rh);
+
+          animateDimOpacityTo(0, 480);
+          currentSpotRect.initialized = false;
+          const z = Number(tr.zoom) || 1.0;
+          if (z > 1.05) {
+            animateCameraTo(computeClampedCameraTransform(r, z), durMs);
+          } else {
+            animateCameraTo("translate3d(0%, 0%, 0) scale(1)", 680);
+          }
+
+          const glowBox = svgEl("rect", {
+            x: rx.toFixed(1),
+            y: ry.toFixed(1),
+            width: rw.toFixed(1),
+            height: rh.toFixed(1),
+            rx: "8",
+            fill: "none",
+            stroke: accentCol,
+            "stroke-width": "8",
+            opacity: "0.22",
+            "stroke-dasharray": perim.toFixed(1),
+            "stroke-dashoffset": perim.toFixed(1),
+          });
+          const crispBox = svgEl("rect", {
+            x: rx.toFixed(1),
+            y: ry.toFixed(1),
+            width: rw.toFixed(1),
+            height: rh.toFixed(1),
+            rx: "8",
+            fill: "none",
+            stroke: accentCol,
+            "stroke-width": "2.6",
+            "stroke-dasharray": perim.toFixed(1),
+            "stroke-dashoffset": perim.toFixed(1),
+          });
+          flowLayer.appendChild(glowBox);
+          flowLayer.appendChild(crispBox);
+
+          const t0 = performance.now();
+          const tick = (now) => {
+            const elapsed = now - t0;
+            const rawT = Math.min(1, elapsed / durMs);
+            const off = perim * (1 - easeInOutCubic(rawT));
+            glowBox.setAttribute("stroke-dashoffset", off.toFixed(1));
+            crispBox.setAttribute("stroke-dashoffset", off.toFixed(1));
+            if (rawT >= 1) {
+              const pulse = 0.16 + 0.14 * (0.5 + 0.5 * Math.sin((elapsed - durMs) / 420));
+              glowBox.setAttribute("opacity", pulse.toFixed(3));
+            }
+            flowRafId = requestAnimationFrame(tick);
+          };
+          flowRafId = requestAnimationFrame(tick);
+          return;
+        }
+
+        // 6. Standard Cinema Camera Zoom + Soft Feathered Spotlight Vignette (`zoom`)
+        if (tr.region && tr.action !== "flow_path") {
+          const r = tr.region;
+          animateSpotTo(r, durMs);
+          animateDimOpacityTo(dimStrength, durMs);
+
+          const requestedZoom = Number(tr.zoom) || 1.65;
+          animateCameraTo(computeClampedCameraTransform(r, requestedZoom), durMs);
+        } else {
+          animateDimOpacityTo(0, 560);
+          currentSpotRect.initialized = false;
+          animateCameraTo("translate3d(0%, 0%, 0) scale(1)", 720);
+        }
+
+        // 7. Precision Signal / Dataflow Bus Trace (`flow_path`)
         if (tr.action === "flow_path" && Array.isArray(tr.waypoints) && tr.waypoints.length >= 2) {
           const pts = tr.waypoints.map((pair) => ({
             px: pair[0] * STAGE_W,
             py: pair[1] * STAGE_H,
           }));
+          const arrowPath = marker.querySelector("path");
+          if (arrowPath) {
+            arrowPath.setAttribute("fill", accentCol);
+          }
 
-          // Subtle dashed guide track showing the bus route
-          flowLayer.appendChild(svgEl("path", { d: buildPathD(pts), class: "flow-guide-track" }));
+          flowLayer.appendChild(
+            svgEl("path", {
+              d: buildPathD(pts),
+              fill: "none",
+              stroke: accentCol,
+              opacity: "0.22",
+              "stroke-width": "1.5",
+              "stroke-dasharray": "4 6",
+            })
+          );
 
-          // Soft glow + crisp 3px signal line ending in a clean directional arrowhead
-          const glowTrack = svgEl("path", { d: "", class: "flow-path-glow" });
+          const glowTrack = svgEl("path", {
+            d: "",
+            fill: "none",
+            stroke: accentCol,
+            opacity: "0.22",
+            "stroke-width": "8",
+            "stroke-linecap": "round",
+            "stroke-linejoin": "round",
+          });
           const mainPath = svgEl("path", {
             d: "",
+            fill: "none",
+            stroke: accentCol,
+            "stroke-width": "2.8",
+            "stroke-linecap": "round",
+            "stroke-linejoin": "round",
             "marker-end": `url(#cf-flow-arrow-${el.id})`,
-            class: "flow-path-line",
           });
           flowLayer.appendChild(glowTrack);
           flowLayer.appendChild(mainPath);
 
-          // Tiny precision solder-pad anchor at origin point only
           flowLayer.appendChild(
             svgEl("circle", {
               cx: pts[0].px.toFixed(1),
               cy: pts[0].py.toFixed(1),
               r: "4",
-              class: "flow-origin-pin",
+              fill: "#0b0d10",
+              stroke: accentCol,
+              "stroke-width": "2.2",
             })
           );
 
-          // Small calm traveling signal pulse (no giant pulsing orb)
           const pulseDot = svgEl("circle", {
             cx: pts[0].px.toFixed(1),
             cy: pts[0].py.toFixed(1),
             r: "4.2",
-            class: "flow-packet-cursor",
+            fill: "#ffffff",
+            stroke: accentCol,
+            "stroke-width": "1.8",
           });
           flowLayer.appendChild(pulseDot);
 
+          // Optional clean wire caption pill at midpoint (e.g. "PCIe Gen5 · 63 GB/s")
+          if (tr.caption) {
+            const { tip: mid } = sliceWaypointsAtProgress(pts, 0.5);
+            const cw = Math.min(280, Math.max(80, tr.caption.length * 7.4 + 20));
+            flowLayer.appendChild(
+              svgEl("rect", {
+                x: (mid.px - cw / 2).toFixed(1),
+                y: (mid.py - 26).toFixed(1),
+                width: cw.toFixed(1),
+                height: "20",
+                rx: "5",
+                fill: accentCol,
+              })
+            );
+            const ct = svgEl("text", {
+              x: mid.px.toFixed(1),
+              y: (mid.py - 12.5).toFixed(1),
+              "text-anchor": "middle",
+              fill: "#ffffff",
+              class: "inline-chart-badge-txt",
+            });
+            ct.textContent = tr.caption;
+            flowLayer.appendChild(ct);
+          }
+
           const fullPathD = buildPathD(pts);
           const t0 = performance.now();
-          const drawDur = 1750;
+          const drawDur = Math.max(600, durMs * 1.8);
           const pulseLoopDur = 2600;
 
           const tick = (now) => {
@@ -476,7 +1400,6 @@
               const { tip } = sliceWaypointsAtProgress(pts, easeInOutCubic(loopT));
               pulseDot.setAttribute("cx", tip.px.toFixed(1));
               pulseDot.setAttribute("cy", tip.py.toFixed(1));
-              // Fade gently at both ends of the bus for calm continuity
               const edgeFade = Math.min(1, loopT * 6, (1 - loopT) * 6);
               pulseDot.setAttribute("opacity", (edgeFade * 0.85).toFixed(2));
             }
@@ -516,6 +1439,31 @@
         });
       }
 
+      function clearDrafts() {
+        dragStart = null;
+        draftRect = null;
+        draftWaypoints = [];
+        draftPolyline = null;
+        draftRegions = [];
+        draftLayer.textContent = "";
+      }
+
+      function finishDraftTool() {
+        if (draftWaypoints.length >= 2 && options.onCreateFlowPath) {
+          const finalized = draftWaypoints.slice();
+          clearDrafts();
+          options.onCreateFlowPath(el.id, finalized);
+          return true;
+        }
+        if (draftRegions.length >= 2 && options.onCreateMultiFocus) {
+          const finalized = draftRegions.slice();
+          clearDrafts();
+          options.onCreateMultiFocus(el.id, finalized);
+          return true;
+        }
+        return false;
+      }
+
       return {
         card,
         controller: {
@@ -524,6 +1472,8 @@
           },
           applyTransition,
           setProposedRegions,
+          clearDrafts,
+          finishDraftFlowPath: finishDraftTool,
         },
       };
     },

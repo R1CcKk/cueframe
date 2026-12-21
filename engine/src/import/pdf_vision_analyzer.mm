@@ -251,6 +251,176 @@ std::vector<std::uint8_t> render_pdf_page_to_png(const std::filesystem::path& pd
   return png_out;
 }
 
+namespace {
+
+bool parse_hex_rgb(std::string_view hex, int& r, int& g, int& b) {
+  if (!hex.empty() && hex.front() == '#') {
+    hex.remove_prefix(1U);
+  }
+  if (hex.size() != 6U) {
+    return false;
+  }
+  auto hex_byte = [](char hi, char lo) -> int {
+    auto d = [](char c) -> int {
+      if (c >= '0' && c <= '9') return c - '0';
+      if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+      if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+      return -1;
+    };
+    const int a = d(hi);
+    const int c = d(lo);
+    return (a >= 0 && c >= 0) ? ((a << 4) | c) : -1;
+  };
+  r = hex_byte(hex[0], hex[1]);
+  g = hex_byte(hex[2], hex[3]);
+  b = hex_byte(hex[4], hex[5]);
+  return r >= 0 && g >= 0 && b >= 0;
+}
+
+} // namespace
+
+ChartPlotAreaNorm detect_pdf_chart_plot_area(const std::filesystem::path& pdf_path,
+                                             int page_number_1based, float frame_x, float frame_y,
+                                             float frame_w, float frame_h,
+                                             std::string_view grid_hex, std::string_view bg_hex) {
+  ChartPlotAreaNorm out;
+  @autoreleasepool {
+    NSString* path_ns = [NSString stringWithUTF8String:pdf_path.c_str()];
+    if (path_ns == nil) {
+      return out;
+    }
+    NSURL* url = [NSURL fileURLWithPath:path_ns];
+    PDFDocument* doc = [[PDFDocument alloc] initWithURL:url];
+    if (doc == nil || doc.pageCount == 0U) {
+      return out;
+    }
+    const int total = static_cast<int>(doc.pageCount);
+    const NSUInteger page_idx =
+        static_cast<NSUInteger>(std::clamp(page_number_1based - 1, 0, total - 1));
+    PDFPage* page = [doc pageAtIndex:page_idx];
+    if (page == nil) {
+      return out;
+    }
+
+    const CGRect bounds = [page boundsForBox:kPDFDisplayBoxMediaBox];
+    const double page_w = std::max(1.0, static_cast<double>(bounds.size.width));
+    const double page_h = std::max(1.0, static_cast<double>(bounds.size.height));
+    const std::size_t img_w = 1280U;
+    const std::size_t img_h =
+        static_cast<std::size_t>(std::clamp(1280.0 * (page_h / page_w), 360.0, 1280.0));
+
+    std::vector<std::uint8_t> rgba(img_w * img_h * 4U, 255U);
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(rgba.data(), img_w, img_h, 8U, img_w * 4U, cs,
+                                             kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    if (ctx == nullptr) {
+      return out;
+    }
+    CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);
+    CGContextFillRect(ctx, CGRectMake(0.0, 0.0, static_cast<CGFloat>(img_w),
+                                      static_cast<CGFloat>(img_h)));
+    CGContextScaleCTM(ctx, static_cast<CGFloat>(img_w) / static_cast<CGFloat>(page_w),
+                      static_cast<CGFloat>(img_h) / static_cast<CGFloat>(page_h));
+    CGContextTranslateCTM(ctx, -bounds.origin.x, -bounds.origin.y);
+    [page drawWithBox:kPDFDisplayBoxMediaBox toContext:ctx];
+    CGContextRelease(ctx);
+
+    (void)grid_hex;
+    int br = 255, bg = 253, bb = 248;
+    (void)parse_hex_rgb(bg_hex, br, bg, bb);
+
+    const int fx0 = std::clamp(static_cast<int>(frame_x * static_cast<float>(img_w)), 0,
+                               static_cast<int>(img_w) - 1);
+    const int fx1 = std::clamp(static_cast<int>((frame_x + frame_w) * static_cast<float>(img_w)),
+                               fx0 + 10, static_cast<int>(img_w) - 1);
+    const int fy0 = std::clamp(
+        static_cast<int>((frame_y - 0.01F) * static_cast<float>(img_h)), 0,
+        static_cast<int>(img_h) - 1);
+    const int fy1 = std::clamp(
+        static_cast<int>((frame_y + frame_h + 0.02F) * static_cast<float>(img_h)), fy0 + 10,
+        static_cast<int>(img_h) - 1);
+    const int frame_px_w = std::max(1, fx1 - fx0);
+
+    // Find every row that contains a continuous horizontal line (gridline or 0-axis baseline)
+    // spanning >= 55% of the chart frame width without gaps. Using longest contiguous non-bg run
+    // automatically excludes Y-axis numbers (separated by background margin) and works on ANY
+    // anti-aliased gridline stroke weight or color!
+    struct GridRow {
+      int y;
+      int run_start;
+      int run_end;
+      int run_len;
+    };
+    std::vector<GridRow> grid_rows;
+
+    for (int py = fy0; py <= fy1; ++py) {
+      int best_start = fx0;
+      int best_end = fx0;
+      int best_len = 0;
+
+      int cur_start = -1;
+      int gap = 0;
+      for (int px = fx0; px <= fx1; ++px) {
+        const std::size_t off =
+            (static_cast<std::size_t>(py) * img_w + static_cast<std::size_t>(px)) * 4U;
+        const int bg_dist = std::abs(static_cast<int>(rgba[off]) - br) +
+                            std::abs(static_cast<int>(rgba[off + 1U]) - bg) +
+                            std::abs(static_cast<int>(rgba[off + 2U]) - bb);
+        if (bg_dist > 6) {
+          if (cur_start < 0) {
+            cur_start = px;
+          }
+          gap = 0;
+          const int cur_len = px - cur_start + 1;
+          if (cur_len > best_len) {
+            best_len = cur_len;
+            best_start = cur_start;
+            best_end = px;
+          }
+        } else if (cur_start >= 0) {
+          ++gap;
+          if (gap > 2) {
+            cur_start = -1;
+          }
+        }
+      }
+
+      if (best_len >= static_cast<int>(0.55 * static_cast<double>(frame_px_w))) {
+        grid_rows.push_back(
+            GridRow{.y = py, .run_start = best_start, .run_end = best_end, .run_len = best_len});
+      }
+    }
+
+    if (grid_rows.size() >= 2U) {
+      const int top_y = grid_rows.front().y;
+      const int bot_y = grid_rows.back().y;
+
+      std::vector<int> lefts;
+      std::vector<int> rights;
+      lefts.reserve(grid_rows.size());
+      rights.reserve(grid_rows.size());
+      for (const auto& r : grid_rows) {
+        lefts.push_back(r.run_start);
+        rights.push_back(r.run_end);
+      }
+      std::sort(lefts.begin(), lefts.end());
+      std::sort(rights.begin(), rights.end());
+      const int left_x = lefts[lefts.size() / 2U];
+      const int right_x = rights[rights.size() / 2U];
+
+      if ((bot_y - top_y) >= 30 && (right_x - left_x) >= 40) {
+        out.detected = true;
+        out.x = static_cast<float>(left_x) / static_cast<float>(img_w);
+        out.y = static_cast<float>(top_y) / static_cast<float>(img_h);
+        out.w = static_cast<float>(right_x - left_x) / static_cast<float>(img_w);
+        out.h = static_cast<float>(bot_y - top_y) / static_cast<float>(img_h);
+      }
+    }
+  }
+  return out;
+}
+
 PdfPageVisionResult analyze_pdf_page_vision(const std::filesystem::path& pdf_path,
                                             int page_number_1based) {
   PdfPageVisionResult res;

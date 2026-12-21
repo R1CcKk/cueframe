@@ -19,8 +19,32 @@ struct ImportedAssetJsonResult {
   std::size_t extracted_slides{0U};
 };
 
+struct ExtractedPptxSlideChart {
+  int slide_number{1}; // 1-based slide index in PPTX
+  std::string title;
+  std::string csv_rel_path;
+  std::string element_json;
+  std::string inline_chart_json; // Exact in-place overlay spec (box, colors, bars/line, axis)
+  std::string inline_targets_json; // Ready-to-attach voice cues for animating bars/curves in-place
+  float frame_x{0.06F};
+  float frame_y{0.30F};
+  float frame_w{0.56F};
+  float frame_h{0.44F};
+  std::string grid_color{"#DBD3C2"};
+  std::string bg_color{"#FFFDF8"};
+  std::size_t series_count{0U};
+  std::size_t points_count{0U};
+  std::size_t regimes_count{0U};
+};
+
 // Sanitizes a user-supplied filename into a safe ASCII slug (no slashes, no "..").
 [[nodiscard]] std::string sanitize_import_filename(std::string_view raw_name);
+
+// Extracts embedded OOXML charts from a .pptx archive (without touching slide visuals),
+// writes each chart's real numeric table to CSV, and auto-analyzes curve regimes/paths.
+[[nodiscard]] std::vector<ExtractedPptxSlideChart> extract_pptx_slide_charts(
+    std::span<const std::uint8_t> pptx_bytes, const std::filesystem::path& imports_abs_dir,
+    std::string_view imports_rel_prefix, std::string_view stem);
 
 // Parses a .pptx (OOXML ZIP container) purely in memory using zlib (no subprocesses, zip-bomb
 // capped), extracting slides, code blocks, and embedded XML charts converted into real CSV files

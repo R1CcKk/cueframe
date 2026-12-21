@@ -279,6 +279,26 @@ bool phonetic_trig_matches(std::string_view phonetic_cand, std::string_view phon
   return false;
 }
 
+// Extracts contiguous digit sequences ("8 threads" -> {"8"}, "l2 cache" -> {"2"}).
+// Fuzzy/phonetic matching must NEVER confuse distinct numbers ("8 threads" != "28 threads",
+// "16 gpus" != "128 gpus", "l1 cache" != "l2 cache").
+std::vector<std::string> extract_digit_runs(std::string_view sv) {
+  std::vector<std::string> nums;
+  std::string cur;
+  for (const char c : sv) {
+    if (c >= '0' && c <= '9') {
+      cur.push_back(c);
+    } else if (!cur.empty()) {
+      nums.push_back(std::move(cur));
+      cur.clear();
+    }
+  }
+  if (!cur.empty()) {
+    nums.push_back(std::move(cur));
+  }
+  return nums;
+}
+
 float best_phrase_lexical_score(std::string_view normalized_window,
                                 const std::vector<std::string>& window_words,
                                 std::string_view normalized_trigger,
@@ -306,6 +326,7 @@ float best_phrase_lexical_score(std::string_view normalized_window,
   }
 
   const std::string compact_trigger = strip_spaces(normalized_trigger);
+  const std::vector<std::string> trig_nums = extract_digit_runs(normalized_trigger);
   float best = 0.0F;
 
   // Check spans from max(1, span_len - 1) up to (span_len + 2) so both split words ("true put"
@@ -328,6 +349,14 @@ float best_phrase_lexical_score(std::string_view normalized_window,
         }
         candidate += window_words[i + j];
         compact_candidate += window_words[i + j];
+      }
+
+      // Strict numeric integrity guard: if the trigger contains numbers (or candidate does),
+      // never allow fuzzy edit distance or phonetic matching to confuse different numbers
+      // (e.g. "8 threads" vs "28 threads", "l1 cache" vs "l2 cache", "16 gpus" vs "64 gpus").
+      const std::vector<std::string> cand_nums = extract_digit_runs(candidate);
+      if ((!trig_nums.empty() || !cand_nums.empty()) && cand_nums != trig_nums) {
+        continue;
       }
 
       if (k == span_len) {
