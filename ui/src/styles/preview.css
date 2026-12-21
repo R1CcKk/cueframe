@@ -6,9 +6,9 @@
 }
 
 .topbar {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
   height: 50px;
   padding: 0 18px;
   background: var(--cf-bg-panel);
@@ -16,12 +16,22 @@
   user-select: none;
 }
 
-.brand-group,
-.mode-tabs,
+.brand-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-self: start;
+}
+
+.mode-tabs {
+  justify-self: center;
+}
+
 .telemetry-group {
   display: flex;
   align-items: center;
   gap: 12px;
+  justify-self: end;
 }
 
 .brand {

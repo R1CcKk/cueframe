@@ -1135,7 +1135,9 @@
         });
       });
 
-      importBtnEl.addEventListener("click", () => importInputEl.click());
+      if (importBtnEl && importInputEl) {
+        importBtnEl.addEventListener("click", () => importInputEl.click());
+      }
       importInputEl.addEventListener("change", () => {
         if (importInputEl.files && importInputEl.files[0]) {
           uploadFile(importInputEl.files[0]);
@@ -1159,38 +1161,40 @@
         }
       });
 
-      addSlideBtnEl.addEventListener("click", () => {
-        const deck = ctx.getDeck();
-        const existingIds = new Set(deck.slides.map((s) => s.id));
-        const sid = makeUniqueId("slide-custom", existingIds);
-        deck.slides.push({
-          id: sid,
-          title: `New Engineering Slide ${deck.slides.length + 1}`,
-          layout: "single",
-          hotwords: [],
-          elements: [
-            {
-              id: `code-${deck.slides.length + 1}`,
-              type: "code",
-              lang: "cpp",
-              source:
-                "// Drop a .pdf, .pptx, .csv or .cpp file onto this stage\n" +
-                "void kernel_stage() {\n  // Ready for voice-directed highlights\n}",
-              targets: [
-                {
-                  id: `t-init-${deck.slides.length + 1}`,
-                  label: "Kernel Entry",
-                  triggers: ["kernel stage", "entry point"],
-                  transition: { action: "spotlight", lines: [2, 3], zoom: 1.12 },
-                },
-              ],
-            },
-          ],
+      if (addSlideBtnEl) {
+        addSlideBtnEl.addEventListener("click", () => {
+          const deck = ctx.getDeck();
+          const existingIds = new Set(deck.slides.map((s) => s.id));
+          const sid = makeUniqueId("slide-custom", existingIds);
+          deck.slides.push({
+            id: sid,
+            title: `New Engineering Slide ${deck.slides.length + 1}`,
+            layout: "single",
+            hotwords: [],
+            elements: [
+              {
+                id: `code-${deck.slides.length + 1}`,
+                type: "code",
+                lang: "cpp",
+                source:
+                  "// Drop a .pdf, .pptx, .csv or .cpp file onto this stage\n" +
+                  "void kernel_stage() {\n  // Ready for voice-directed highlights\n}",
+                targets: [
+                  {
+                    id: `t-init-${deck.slides.length + 1}`,
+                    label: "Kernel Entry",
+                    triggers: ["kernel stage", "entry point"],
+                    transition: { action: "spotlight", lines: [2, 3], zoom: 1.12 },
+                  },
+                ],
+              },
+            ],
+          });
+          markDirty(true);
+          ctx.selectSlide(sid);
+          setStatus("Created new slide — drop a PDF, PPTX, CSV or code file here");
         });
-        markDirty(true);
-        ctx.selectSlide(sid);
-        setStatus("Created new slide — drop a PDF, PPTX, CSV or code file here");
-      });
+      }
 
       detectPdfBtnEl.addEventListener("click", () => {
         closeEffectsMenu();

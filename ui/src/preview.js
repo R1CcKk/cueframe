@@ -409,7 +409,9 @@ function friendlyActionLabel(action) {
 
 function rebuildSlideDom() {
   const slide = getActiveSlide();
-  deckLabelEl.textContent = deck.title || deck.id;
+  if (deckLabelEl) {
+    deckLabelEl.textContent = deck.title || deck.id;
+  }
   deckFooterEl.textContent = deck.title.toUpperCase();
   slideTitleEl.textContent = slide.title;
 
