@@ -1,5 +1,6 @@
 #include "cueframe/asr/apple_speech_asr.hpp"
 #include "cueframe/asr/transcript_buffer.hpp"
+#include "cueframe/asr/whisper_asr.hpp"
 #include "cueframe/audio/audio_capture.hpp"
 #include "cueframe/audio/vad_gate.hpp"
 #include "cueframe/audio/wav_reader.hpp"
@@ -22,6 +23,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #ifdef __APPLE__
@@ -30,6 +32,10 @@
 
 #ifndef CUEFRAME_DEFAULT_UI_DIR
 #define CUEFRAME_DEFAULT_UI_DIR "ui"
+#endif
+
+#ifndef CUEFRAME_DEFAULT_WHISPER_MODEL
+#define CUEFRAME_DEFAULT_WHISPER_MODEL "models/ggml-base.bin"
 #endif
 
 namespace {
@@ -80,11 +86,35 @@ std::string format_transition_summary(const cueframe::deck::Slide& slide,
       << std::setprecision(2) << dt->transition.zoom << "x";
   if (dt->transition.lines.has_value()) {
     oss << " L" << dt->transition.lines->start_line << "-" << dt->transition.lines->end_line;
+  } else if (dt->transition.x_range.has_value()) {
+    oss << " x=[" << dt->transition.x_range->start_x << ".." << dt->transition.x_range->end_x
+        << "]";
+    if (!dt->transition.series.empty()) {
+      oss << " series=" << dt->transition.series;
+    }
+    if (!dt->transition.callout_x.empty()) {
+      oss << " @x=" << dt->transition.callout_x;
+    }
   } else if (!dt->transition.series.empty()) {
     oss << " series=" << dt->transition.series;
+    if (!dt->transition.callout_x.empty()) {
+      oss << " @x=" << dt->transition.callout_x;
+    }
+  } else if (!dt->transition.waypoints.empty()) {
+    oss << " flow(" << dt->transition.waypoints.size() << " pts)";
   } else if (dt->transition.region.has_value()) {
     const auto& r = *dt->transition.region;
     oss << " pdf_rect(" << r.x << "," << r.y << "," << r.w << "," << r.h << ")";
+  }
+  if (!dt->transition.linked_targets.empty()) {
+    oss << " +link[";
+    for (std::size_t i = 0U; i < dt->transition.linked_targets.size(); ++i) {
+      if (i > 0U) {
+        oss << ",";
+      }
+      oss << dt->transition.linked_targets[i];
+    }
+    oss << "]";
   }
   return oss.str();
 }
@@ -106,18 +136,32 @@ std::string default_locale_for_deck(const cueframe::deck::Deck& deck) {
   return "en-US";
 }
 
+std::filesystem::path resolve_whisper_model_path(const std::filesystem::path& override_path) {
+  if (!override_path.empty()) {
+    return override_path;
+  }
+  if (std::filesystem::exists("models/ggml-base.bin")) {
+    return std::filesystem::current_path() / "models/ggml-base.bin";
+  }
+  if (std::filesystem::exists("models/ggml-base.en.bin")) {
+    return std::filesystem::current_path() / "models/ggml-base.en.bin";
+  }
+  return std::filesystem::path(CUEFRAME_DEFAULT_WHISPER_MODEL);
+}
+
 // Builds JSON messages adhering strictly to Cueframe IPC v1.
 std::string build_deck_sync_json(std::string_view raw_deck_json, std::string_view active_slide_id,
                                  std::string_view active_target_id, bool frozen,
                                  int readiness_score, std::size_t diag_count,
-                                 std::int64_t ts_ms) {
+                                 std::string_view asr_engine_label, std::int64_t ts_ms) {
   std::ostringstream oss;
   oss << "{\"v\":1,\"type\":\"deck_sync\",\"ts_ms\":" << ts_ms << ",\"slide_id\":\""
       << cueframe::ipc::json_escape(active_slide_id) << "\",\"target_id\":\""
       << cueframe::ipc::json_escape(active_target_id)
       << "\",\"frozen\":" << (frozen ? "true" : "false")
       << ",\"readiness_score\":" << readiness_score << ",\"diagnostics_count\":" << diag_count
-      << ",\"deck\":" << raw_deck_json << "}";
+      << ",\"asr_engine\":\"" << cueframe::ipc::json_escape(asr_engine_label)
+      << "\",\"deck\":" << raw_deck_json << "}";
   return oss.str();
 }
 
@@ -156,6 +200,42 @@ std::string build_focus_json(std::string_view target_id, float conf, std::int64_
       << std::setprecision(3) << conf << ",\"latency_us\":" << latency_us << ",\"source\":\""
       << cueframe::ipc::json_escape(source) << "\"}";
   return oss.str();
+}
+
+std::string build_calibration_json(std::string_view type, std::string_view target_id,
+                                   std::string_view phrase, std::int64_t ts_ms) {
+  std::ostringstream oss;
+  oss << "{\"v\":1,\"type\":\"" << cueframe::ipc::json_escape(type) << "\",\"ts_ms\":" << ts_ms
+      << ",\"target_id\":\"" << cueframe::ipc::json_escape(target_id) << "\",\"phrase\":\""
+      << cueframe::ipc::json_escape(phrase) << "\"}";
+  return oss.str();
+}
+
+// Keeps only the last max_words whitespace-separated words of an N-best ASR hypothesis.
+std::string tail_words(std::string_view text, std::size_t max_words) {
+  std::vector<std::string_view> words;
+  std::size_t i = 0U;
+  while (i < text.size()) {
+    while (i < text.size() && text[i] == ' ') {
+      ++i;
+    }
+    const std::size_t start = i;
+    while (i < text.size() && text[i] != ' ') {
+      ++i;
+    }
+    if (i > start) {
+      words.push_back(text.substr(start, i - start));
+    }
+  }
+  const std::size_t first = (words.size() > max_words) ? (words.size() - max_words) : 0U;
+  std::string out;
+  for (std::size_t w = first; w < words.size(); ++w) {
+    if (!out.empty()) {
+      out.push_back(' ');
+    }
+    out.append(words[w]);
+  }
+  return out;
 }
 
 int run_preflight_on_deck(const cueframe::deck::Deck& deck) {
@@ -259,7 +339,7 @@ int run_interactive_on_deck(const cueframe::deck::Deck& deck,
   const cueframe::nlp::SlidePreAnalyzer analyzer(embedder);
   cueframe::nlp::HybridSlideMatcher matcher(embedder);
   cueframe::state::PresentationStateMachine fsm;
-  cueframe::asr::IncrementalTranscriptBuffer transcript_buf(5U, 18U);
+  cueframe::asr::IncrementalTranscriptBuffer transcript_buf(8U, 20U);
 
   auto activate_slide = [&](std::size_t idx) {
     slide_idx = idx;
@@ -286,7 +366,8 @@ int run_interactive_on_deck(const cueframe::deck::Deck& deck,
     const auto report = analyzer.analyze(s.collect_target_specs());
     const std::string msg =
         build_deck_sync_json(raw_deck_json, s.id, fsm.active_target_id(), fsm.is_frozen(),
-                             report.readiness_score, report.diagnostics.size(), virtual_clock_ms);
+                             report.readiness_score, report.diagnostics.size(), "INTERACTIVE CLI",
+                             virtual_clock_ms);
     if (client_id > 0) {
       bridge.send_to_client(client_id, msg);
     } else {
@@ -436,28 +517,84 @@ int run_interactive_on_deck(const cueframe::deck::Deck& deck,
 #ifdef __APPLE__
 int run_live_microphone_on_deck(const cueframe::deck::Deck& deck,
                                 const std::filesystem::path& deck_file_path,
-                                const std::string& locale_id, std::uint16_t port) {
+                                const std::string& locale_id, std::uint16_t port,
+                                const std::string& asr_choice,
+                                const std::filesystem::path& whisper_model_override) {
   std::size_t slide_idx = 0U;
   const cueframe::nlp::HashedNgramEmbedder embedder(256U);
   const cueframe::nlp::SlidePreAnalyzer analyzer(embedder);
   cueframe::nlp::HybridSlideMatcher matcher(embedder);
   cueframe::state::PresentationStateMachine fsm;
-  cueframe::asr::IncrementalTranscriptBuffer transcript_buf(5U, 18U);
+  cueframe::asr::IncrementalTranscriptBuffer transcript_buf(8U, 20U);
 
-  cueframe::asr::AppleSpeechAsr asr(locale_id, /*require_on_device=*/true);
-  const std::string asr_err = asr.start();
-  if (!asr_err.empty()) {
-    std::cerr << "ASR START ERROR: " << asr_err << "\n";
-    return 3;
+  const std::filesystem::path whisper_model = resolve_whisper_model_path(whisper_model_override);
+  const bool want_whisper =
+      (asr_choice == "whisper") ||
+      (asr_choice == "auto" && cueframe::asr::WhisperStreamingAsr::is_backend_compiled() &&
+       std::filesystem::exists(whisper_model));
+
+  std::unique_ptr<cueframe::asr::AppleSpeechAsr> apple_asr;
+  std::unique_ptr<cueframe::asr::WhisperStreamingAsr> whisper_asr;
+  cueframe::asr::IStreamingAsr* asr = nullptr;
+  std::string asr_banner;
+  std::string asr_short_label;
+
+  if (want_whisper) {
+    std::cout << "Loading Whisper GGML model onto Apple M2 Metal GPU ("
+              << whisper_model.filename().string() << ")..." << std::flush;
+    whisper_asr = std::make_unique<cueframe::asr::WhisperStreamingAsr>(whisper_model, locale_id,
+                                                                       /*use_gpu=*/true);
+    const std::string w_err = whisper_asr->start();
+    if (!w_err.empty()) {
+      std::cout << "\n";
+      std::cerr << "WHISPER START ERROR: " << w_err << "\n";
+      return 3;
+    }
+    std::cout << " ready.\n";
+    asr = whisper_asr.get();
+    asr_banner = "WHISPER M2 METAL GPU | " + locale_id + " | " + whisper_model.filename().string();
+    asr_short_label = "WHISPER METAL";
+  } else {
+    apple_asr = std::make_unique<cueframe::asr::AppleSpeechAsr>(locale_id, /*require_on_device=*/true);
+    const std::string a_err = apple_asr->start();
+    if (!a_err.empty()) {
+      std::cerr << "ASR START ERROR: " << a_err << "\n";
+      return 3;
+    }
+    asr = apple_asr.get();
+    asr_banner = "APPLE M2 NEURAL ENGINE | " + locale_id;
+    asr_short_label = "APPLE NEURAL";
   }
+
+  auto stop_asr = [&]() {
+    if (whisper_asr) {
+      whisper_asr->stop();
+    }
+    if (apple_asr) {
+      apple_asr->stop();
+    }
+  };
+
+  // Voice calibration state: phrases learned from the speaker's real accent survive slide changes.
+  std::unordered_map<std::string, std::vector<std::string>> learned_phrases;
+  std::string calib_target_id;
+  std::string calib_latest_partial;
+  std::int64_t calib_armed_ms = 0;
 
   auto activate_slide = [&](std::size_t idx) {
     slide_idx = idx;
     const auto& s = deck.slides[slide_idx];
     matcher.index_slide(s.collect_target_specs());
+    for (const auto& [tid, phrases] : learned_phrases) {
+      for (const std::string& p : phrases) {
+        matcher.record_rehearsal_positive(tid, p);
+      }
+    }
     fsm.load_slide_targets(s.collect_ordered_target_ids());
-    asr.set_slide_hotwords(build_slide_contextual_hotwords(s));
+    asr->set_slide_hotwords(build_slide_contextual_hotwords(s));
     transcript_buf.clear();
+    calib_target_id.clear();
+    calib_latest_partial.clear();
   };
   activate_slide(0U);
 
@@ -473,11 +610,25 @@ int run_live_microphone_on_deck(const cueframe::deck::Deck& deck,
     std::cerr << "BRIDGE WARNING: " << bridge_err << " (continuing CLI-only)\n";
   }
 
+  auto finish_calibration = [&](const std::string& phrase, std::int64_t now_ms) {
+    matcher.record_rehearsal_positive(calib_target_id, phrase);
+    learned_phrases[calib_target_id].push_back(phrase);
+    (void)fsm.manual_focus(calib_target_id, now_ms);
+    bridge.broadcast_json(
+        build_calibration_json("calibration_learned", calib_target_id, phrase, now_ms));
+    bridge.broadcast_json(build_focus_json(calib_target_id, 1.0F, 0, "manual", now_ms));
+    std::cout << "\r                                                                              \r"
+              << ">>> [VOICE CALIBRATED] " << calib_target_id << "  <==  \"" << phrase << "\"\n"
+              << std::flush;
+    calib_target_id.clear();
+    calib_latest_partial.clear();
+  };
+
   cueframe::audio::CoreAudioCapture mic(16000U * 5U, 640U);
   const std::string mic_err = mic.start();
   if (!mic_err.empty()) {
     bridge.stop();
-    asr.stop();
+    stop_asr();
     std::cerr << "MICROPHONE START ERROR: " << mic_err << "\n";
     return 4;
   }
@@ -497,7 +648,8 @@ int run_live_microphone_on_deck(const cueframe::deck::Deck& deck,
     const auto report = analyzer.analyze(s.collect_target_specs());
     const std::string msg =
         build_deck_sync_json(raw_deck_json, s.id, fsm.active_target_id(), fsm.is_frozen(),
-                             report.readiness_score, report.diagnostics.size(), current_ms());
+                             report.readiness_score, report.diagnostics.size(), asr_short_label,
+                             current_ms());
     if (client_id > 0) {
       bridge.send_to_client(client_id, msg);
     } else {
@@ -533,13 +685,25 @@ int run_live_microphone_on_deck(const cueframe::deck::Deck& deck,
           break;
         }
       }
+    } else if (cmd.type == "calibrate_target") {
+      if (deck.slides[slide_idx].find_target(cmd.target_id) != nullptr) {
+        calib_target_id = cmd.target_id;
+        calib_latest_partial.clear();
+        calib_armed_ms = now_ms;
+        transcript_buf.clear();
+        bridge.broadcast_json(
+            build_calibration_json("calibration_armed", calib_target_id, "", now_ms));
+        std::cout << "\r                                                                              \r"
+                  << "[CALIBRATING] Say your natural phrase for '" << calib_target_id << "' now...\n"
+                  << std::flush;
+      }
     }
   });
 
   const auto& slide0 = deck.slides[slide_idx];
   const auto ordered_ids = slide0.collect_ordered_target_ids();
   std::cout << "============================================================================\n";
-  std::cout << "CUEFRAME LIVE ENGINE   [● ON-DEVICE M2 NEURAL ENGINE | " << locale_id << "]\n";
+  std::cout << "CUEFRAME LIVE ENGINE   [● " << asr_banner << "]\n";
   std::cout << "INPUT MIC   " << mic.device_name() << "\n";
   if (bridge_err.empty()) {
     std::cout << "OPEN UI     " << bridge.launch_url() << "\n";
@@ -576,10 +740,10 @@ int run_live_microphone_on_deck(const cueframe::deck::Deck& deck,
       did_work = true;
       const std::span<const float> slice(pcm_chunk.data(), n);
       (void)vad.process_chunk(slice);
-      asr.push_audio(slice, now_ms);
+      asr->push_audio(slice, now_ms);
     }
 
-    const auto tokens = asr.poll_tokens();
+    const auto tokens = asr->poll_tokens();
     for (const auto& tok : tokens) {
       did_work = true;
       transcript_buf.ingest(tok);
@@ -588,8 +752,28 @@ int run_live_microphone_on_deck(const cueframe::deck::Deck& deck,
       const std::string med_win = transcript_buf.medium_window();
       latest_short_win = short_win;
 
+      // Calibration mode: capture what the ASR actually hears for this speaker, no matching.
+      if (!calib_target_id.empty()) {
+        calib_latest_partial = short_win;
+        bridge.broadcast_json(build_transcript_json(short_win, "", 0.0F, 0, tok.is_stable, now_ms));
+        if (tok.is_stable && !short_win.empty()) {
+          finish_calibration(short_win, now_ms);
+        }
+        continue;
+      }
+
       const auto m0 = std::chrono::steady_clock::now();
-      const auto decision = matcher.evaluate(short_win, med_win);
+      auto decision = matcher.evaluate(short_win, med_win);
+      // N-best rescue: if the top-1 transcript is rejected, try Apple's alternative hypotheses.
+      if (decision.target_id.empty()) {
+        for (const std::string& alt : tok.alternatives) {
+          auto alt_dec = matcher.evaluate(tail_words(alt, 8U), "");
+          if (!alt_dec.target_id.empty() && alt_dec.confidence * 0.95F > decision.confidence) {
+            alt_dec.confidence *= 0.95F;
+            decision = alt_dec;
+          }
+        }
+      }
       const auto update = fsm.on_voice_match(decision, now_ms);
       const auto m1 = std::chrono::steady_clock::now();
       const auto match_us =
@@ -627,6 +811,16 @@ int run_live_microphone_on_deck(const cueframe::deck::Deck& deck,
       }
     }
 
+    if (!calib_target_id.empty() && (now_ms - calib_armed_ms) >= 6000) {
+      if (!calib_latest_partial.empty()) {
+        finish_calibration(calib_latest_partial, now_ms);
+      } else {
+        bridge.broadcast_json(
+            build_calibration_json("calibration_cancelled", calib_target_id, "", now_ms));
+        calib_target_id.clear();
+      }
+    }
+
     if ((now_ms - last_meter_print_ms) >= 120) {
       last_meter_print_ms = now_ms;
       bridge.broadcast_json(build_status_json(fsm.is_frozen(), deck.slides[slide_idx].id,
@@ -647,7 +841,7 @@ int run_live_microphone_on_deck(const cueframe::deck::Deck& deck,
   }
 
   mic.stop();
-  asr.stop();
+  stop_asr();
   bridge.stop();
   std::cout << "\nStopped cleanly. Dropped audio samples: " << mic.dropped_samples() << "\n";
   return 0;
@@ -660,6 +854,8 @@ int main(int argc, char** argv) {
   std::string_view mode = "--simulate";
   std::filesystem::path deck_path = "examples/gpu_bottleneck.deck.json";
   std::string locale_override;
+  std::string asr_choice = "auto"; // "auto" (prefers Whisper Metal if model present), "whisper", "apple"
+  std::filesystem::path whisper_model_override;
   std::uint16_t port = 9070U;
 
   for (int i = 1; i < argc; ++i) {
@@ -668,6 +864,10 @@ int main(int argc, char** argv) {
       mode = arg;
     } else if (arg == "--lang" && (i + 1) < argc) {
       locale_override = argv[++i];
+    } else if (arg == "--asr" && (i + 1) < argc) {
+      asr_choice = argv[++i];
+    } else if (arg == "--model" && (i + 1) < argc) {
+      whisper_model_override = argv[++i];
     } else if (arg == "--port" && (i + 1) < argc) {
       const int p = std::stoi(argv[++i]);
       if (p > 0 && p <= 65535) {
@@ -697,11 +897,13 @@ int main(int argc, char** argv) {
   if (mode == "--live") {
     const std::string loc =
         locale_override.empty() ? default_locale_for_deck(*loaded.deck) : locale_override;
-    return run_live_microphone_on_deck(*loaded.deck, deck_path, loc, port);
+    return run_live_microphone_on_deck(*loaded.deck, deck_path, loc, port, asr_choice,
+                                       whisper_model_override);
   }
 #endif
 
   std::cerr << "Usage: cueframe_cli [--preflight | --simulate | --interactive | --live] "
-               "[path/to/deck.json] [--lang en-US|it-IT] [--port 9070]\n";
+               "[path/to/deck.json] [--asr auto|whisper|apple] [--model models/ggml-base.bin] "
+               "[--lang en|it|auto|en-US|it-IT] [--port 9070]\n";
   return 1;
 }

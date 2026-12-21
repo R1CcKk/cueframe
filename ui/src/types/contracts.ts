@@ -4,11 +4,16 @@ export type DeckTheme = "studio-dark" | "paper-crisp";
 export type DeckLanguage = "en" | "it" | "mixed";
 export type SlideLayout = "single" | "split-2" | "grid";
 export type ElementType = "code" | "chart" | "people" | "diagram_hotspot" | "pdf_hotspot";
+export type ChartKind = "bar" | "line_scaling";
+export type SeriesTone = "accent" | "ok" | "warn" | "muted";
 export type ConfirmMode = "auto" | "soft_confirm";
 export type TransitionAction =
   | "spotlight"
   | "zoom"
   | "isolate_series"
+  | "trace_segment"
+  | "callout_delta"
+  | "flow_path"
   | "callout"
   | "next_slide"
   | "reset";
@@ -20,10 +25,20 @@ export interface NormalizedRegion {
   readonly h: number;
 }
 
+export interface ChartSeriesColumn {
+  readonly id: string;
+  readonly label: string;
+  readonly tone?: SeriesTone;
+}
+
 export interface TargetTransition {
   readonly action: TransitionAction;
   readonly lines?: readonly [number, number];
   readonly series?: string;
+  readonly x_range?: readonly [string, string];
+  readonly callout_x?: string;
+  readonly linked_targets?: readonly string[];
+  readonly waypoints?: readonly (readonly [number, number])[];
   readonly zoom?: number;
   readonly dim_others?: number;
   readonly duration_ms?: number;
@@ -47,6 +62,12 @@ export interface SlideElement {
   readonly source?: string;
   readonly asset_path?: string;
   readonly auto_ast?: boolean;
+  readonly chart_kind?: ChartKind;
+  readonly x_column?: string;
+  readonly x_label?: string;
+  readonly y_label?: string;
+  readonly ideal_column?: string;
+  readonly series_columns?: readonly ChartSeriesColumn[];
   readonly targets: readonly SlideTarget[];
 }
 

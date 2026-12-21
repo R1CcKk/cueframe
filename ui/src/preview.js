@@ -1,65 +1,106 @@
 // Cueframe UI Controller — works both standalone (file://) and live via C++20 127.0.0.1 WebSocket.
+// Orchestrates CueframeChartEngine (dynamic scaling curves & bars), CueframeCameraEngine (GPU pan/zoom
+// & hardware dataflow arrows), and Linked Cross-Highlights (Code <-> Chart).
 // Strictly uses safe DOM creation (textContent / createElementNS) with zero inline styles for CSP.
 
 const FALLBACK_DECK = {
   schema_version: "1.0",
-  id: "gpu-reduction-kernel",
-  title: "CUDA Shared-Memory Reduction Bottlenecks",
+  id: "hpc-allreduce-scaling",
+  title: "Multi-Node GPU Strong Scaling & AllReduce Overlap",
   theme: "studio-dark",
   language: "en",
   slides: [
     {
-      id: "slide-02-barrier",
-      title: "Shared Memory Synchronization & P99 Latency",
+      id: "slide-01-scaling",
+      title: "Strong Scaling Efficiency (1 to 128 A100 GPUs)",
       layout: "split-2",
       elements: [
         {
-          id: "code-reduction",
+          id: "code-nccl-step",
           type: "code",
           lang: "cpp",
           source:
-            "__global__ void reduce_sum(const float* __restrict__ in, float* out) {\n" +
-            "  __shared__ float sdata[256];\n" +
-            "  unsigned int tid = threadIdx.x;\n" +
-            "  sdata[tid] = in[blockIdx.x * blockDim.x + tid];\n\n" +
-            "  __syncthreads();\n\n" +
-            "  for (unsigned int s = blockDim.x / 2; s > 0; s >>= 1) {\n" +
-            "    if (tid < s) {\n" +
-            "      sdata[tid] += sdata[tid + s];\n" +
-            "    }\n" +
-            "    __syncthreads();\n" +
+            "void train_step_distributed(Tensor& grad, ncclComm_t comm) {\n" +
+            "  // 1. Local FP16 Tensor Core GEMM inside NVLink node\n" +
+            "  launch_fp16_gemm_buckets(grad, compute_stream);\n\n" +
+            "  // 2. Blocking global ring barrier stalls across InfiniBand\n" +
+            "  ncclAllReduce(grad.ptr, grad.ptr, grad.n, ncclHalf, ncclSum, comm, compute_stream);\n" +
+            "  cudaStreamSynchronize(compute_stream);\n\n" +
+            "  // 3. Async bucketed overlap hides IB latency behind backward pass\n" +
+            "  for (auto& b : grad.buckets()) {\n" +
+            "    ncclAllReduce(b.ptr, b.ptr, b.n, ncclHalf, ncclSum, comm, comm_stream);\n" +
             "  }\n" +
             "}",
           targets: [
             {
-              id: "code-shmem-load",
-              label: "Shared Load",
-              triggers: ["shared load", "sdata", "coalesced read", "global memory"],
-              transition: { action: "spotlight", lines: [2, 4], zoom: 1.1 },
+              id: "code-nvlink-gemm",
+              label: "Local NVLink GEMM",
+              triggers: ["tensor core gemm", "nvlink node", "local compute"],
+              transition: { action: "spotlight", lines: [2, 3], zoom: 1.08 },
             },
             {
-              id: "code-sync-barrier",
-              label: "Thread Barrier",
-              triggers: ["syncthreads", "barrier", "synchronization"],
-              transition: { action: "spotlight", lines: [6, 6], zoom: 1.16 },
+              id: "code-blocking-barrier",
+              label: "Blocking Ring Barrier",
+              triggers: ["blocking ring", "cudaStreamSynchronize", "stalls across infiniband"],
+              transition: { action: "spotlight", lines: [5, 7], zoom: 1.12 },
             },
             {
-              id: "code-tree-loop",
-              label: "Tree Reduction",
-              triggers: ["tree reduction", "stride loop"],
-              transition: { action: "spotlight", lines: [8, 13], zoom: 1.12 },
+              id: "code-async-overlap",
+              label: "Async Stream Overlap",
+              triggers: ["async bucketed", "comm_stream", "overlap hides"],
+              transition: { action: "spotlight", lines: [9, 12], zoom: 1.12 },
             },
           ],
         },
         {
-          id: "chart-p99",
+          id: "chart-strong-scaling",
           type: "chart",
+          chart_kind: "line_scaling",
+          x_column: "gpus",
+          x_label: "A100 GPUs (8x per NVLink Node)",
+          y_label: "Throughput (TFLOP/s)",
+          ideal_column: "ideal_tflops",
+          series_columns: [
+            { id: "blocking_allreduce", label: "Blocking Ring", tone: "accent" },
+            { id: "overlap_pipelined", label: "Async Pipelined", tone: "ok" },
+          ],
           targets: [
             {
-              id: "chart-a100-spike",
-              label: "A100 P99 Spike",
-              triggers: ["A100", "latency spike", "tail latency"],
-              transition: { action: "isolate_series", series: "A100", zoom: 1.15 },
+              id: "chart-linear-flow",
+              label: "1->16 Linear Flow",
+              triggers: ["up to sixteen gpus", "linear scaling regime"],
+              transition: {
+                action: "trace_segment",
+                series: "blocking_allreduce",
+                x_range: ["1", "16"],
+                linked_targets: ["code-nvlink-gemm"],
+                duration_ms: 480,
+              },
+            },
+            {
+              id: "chart-ib-knee",
+              label: "32->128 IB Saturation Knee",
+              triggers: ["infiniband knee", "sixty four gpus bottleneck", "scaling drops"],
+              transition: {
+                action: "callout_delta",
+                series: "blocking_allreduce",
+                x_range: ["16", "128"],
+                callout_x: "64",
+                linked_targets: ["code-blocking-barrier"],
+                duration_ms: 520,
+              },
+            },
+            {
+              id: "chart-overlap-recovery",
+              label: "128-GPU Async Gain",
+              triggers: ["pipelined overlap recovery", "one hundred twenty eight gpus"],
+              transition: {
+                action: "isolate_series",
+                series: "overlap_pipelined",
+                callout_x: "128",
+                linked_targets: ["code-async-overlap"],
+                duration_ms: 420,
+              },
             },
           ],
         },
@@ -67,14 +108,6 @@ const FALLBACK_DECK = {
     },
   ],
 };
-
-const DEFAULT_CHART_ROWS = [
-  { label: "Block 128", value: 14.2, unit: "us", isSpike: false },
-  { label: "Block 256", value: 21.8, unit: "us", isSpike: false },
-  { label: "A100 Block 1024", value: 41.6, unit: "us", isSpike: true },
-];
-
-const SVG_NS = "http://www.w3.org/2000/svg";
 
 let deck = FALLBACK_DECK;
 let activeSlideId = FALLBACK_DECK.slides[0].id;
@@ -85,7 +118,8 @@ let currentMode = "edit";
 let stageTheme = "studio-dark";
 let ws = null;
 let isConnected = false;
-const csvCache = new Map();
+const csvTableCache = new Map();
+let elementControllers = [];
 
 // DOM references
 const workspaceEl = document.getElementById("workspace");
@@ -110,6 +144,48 @@ const inspTranscriptEl = document.getElementById("insp-transcript");
 const activeFooterEl = document.getElementById("active-footer");
 const preflightScoreEl = document.getElementById("preflight-score");
 const preflightDiagEl = document.getElementById("preflight-diag");
+const asrEngineLabelEl = document.getElementById("asr-engine-label");
+const calibrateBtnEl = document.getElementById("calibrate-btn");
+let calibState = "idle"; // "idle" | "armed" | "learned"
+let calibResetTimer = null;
+
+function refreshCalibrateButton(label) {
+  calibrateBtnEl.classList.remove("is-armed", "is-learned", "is-disabled");
+  if (calibState === "armed") {
+    calibrateBtnEl.classList.add("is-armed");
+    calibrateBtnEl.textContent = "LISTENING — SAY YOUR PHRASE";
+    return;
+  }
+  if (calibState === "learned") {
+    calibrateBtnEl.classList.add("is-learned");
+    calibrateBtnEl.textContent = label || "LEARNED";
+    return;
+  }
+  if (!isConnected || !activeTargetId) {
+    calibrateBtnEl.classList.add("is-disabled");
+  }
+  calibrateBtnEl.textContent = "CALIBRATE VOICE FOR TARGET (C)";
+}
+
+function startCalibration() {
+  if (!isConnected || !activeTargetId || calibState === "armed") {
+    return;
+  }
+  sendCommand({ type: "calibrate_target", target_id: activeTargetId });
+}
+
+function settleCalibration(nextState, label) {
+  calibState = nextState;
+  refreshCalibrateButton(label);
+  if (calibResetTimer !== null) {
+    clearTimeout(calibResetTimer);
+  }
+  calibResetTimer = setTimeout(() => {
+    calibState = "idle";
+    calibResetTimer = null;
+    refreshCalibrateButton();
+  }, 2600);
+}
 
 function getActiveSlide() {
   return deck.slides.find((s) => s.id === activeSlideId) || deck.slides[0];
@@ -136,17 +212,31 @@ function formatVu(rms) {
 }
 
 function formatScope(t) {
-  if (t.transition.lines) {
-    return `Lines ${t.transition.lines[0]} – ${t.transition.lines[1]}`;
+  const tr = t.transition || {};
+  const base = [];
+  if (tr.lines) {
+    base.push(`Lines ${tr.lines[0]}–${tr.lines[1]}`);
   }
-  if (t.transition.series) {
-    return `Series ${t.transition.series}`;
+  if (tr.x_range) {
+    base.push(`Domain [${tr.x_range[0]} -> ${tr.x_range[1]}]`);
   }
-  if (t.transition.region) {
-    const r = t.transition.region;
-    return `PDF Rect (${r.x.toFixed(2)}, ${r.y.toFixed(2)}, ${r.w.toFixed(2)}, ${r.h.toFixed(2)})`;
+  if (tr.series) {
+    base.push(`Series ${tr.series}`);
   }
-  return "Element";
+  if (tr.callout_x) {
+    base.push(`Knee @${tr.callout_x}`);
+  }
+  if (Array.isArray(tr.waypoints) && tr.waypoints.length >= 2) {
+    base.push(`Dataflow (${tr.waypoints.length} pts)`);
+  }
+  if (tr.region) {
+    const r = tr.region;
+    base.push(`Rect (${r.x.toFixed(2)}, ${r.y.toFixed(2)}, ${r.w.toFixed(2)}, ${r.h.toFixed(2)})`);
+  }
+  if (Array.isArray(tr.linked_targets) && tr.linked_targets.length > 0) {
+    base.push(`+Link[${tr.linked_targets.join(", ")}]`);
+  }
+  return base.length > 0 ? base.join(" · ") : "Element";
 }
 
 function sendCommand(payload) {
@@ -155,13 +245,35 @@ function sendCommand(payload) {
   }
 }
 
+function fetchCsvTable(assetPath, callback) {
+  if (!assetPath || !isConnected) {
+    return;
+  }
+  if (csvTableCache.has(assetPath)) {
+    callback(csvTableCache.get(assetPath));
+    return;
+  }
+  fetch(`/deck-asset/${assetPath}`)
+    .then((r) => (r.ok ? r.text() : Promise.reject()))
+    .then((txt) => {
+      const parsed = window.CueframeChartEngine.parseCsvTable(txt);
+      if (parsed) {
+        csvTableCache.set(assetPath, parsed);
+        callback(parsed);
+        updateFocusClasses();
+      }
+    })
+    .catch(() => {});
+}
+
 function buildCodeCard(el) {
   const card = document.createElement("div");
   card.className = "code-card";
+  card.setAttribute("data-element-card", el.id);
 
   const tag = document.createElement("div");
   tag.className = "card-tag";
-  tag.textContent = el.lang ? `CODE (${el.lang.toUpperCase()})` : "SOURCE CODE";
+  tag.textContent = el.lang ? `CODE · ${el.lang.toUpperCase()}` : "SOURCE CODE";
   card.appendChild(tag);
 
   const lines = (el.source || "").split("\n");
@@ -170,7 +282,11 @@ function buildCodeCard(el) {
   let lineNo = 1;
   while (lineNo <= lines.length) {
     const matchingTarget = targets.find(
-      (t) => t.transition.lines && lineNo >= t.transition.lines[0] && lineNo <= t.transition.lines[1]
+      (t) =>
+        t.transition &&
+        t.transition.lines &&
+        lineNo >= t.transition.lines[0] &&
+        lineNo <= t.transition.lines[1]
     );
 
     const group = document.createElement("div");
@@ -206,174 +322,21 @@ function buildCodeCard(el) {
   return card;
 }
 
-function createSvgBar(ratio, isAccent) {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 1000 10");
-  svg.setAttribute("preserveAspectRatio", "none");
-  svg.setAttribute("class", "bar-svg");
-
-  const bg = document.createElementNS(SVG_NS, "rect");
-  bg.setAttribute("x", "0");
-  bg.setAttribute("y", "0");
-  bg.setAttribute("width", "1000");
-  bg.setAttribute("height", "10");
-  bg.setAttribute("class", "bar-bg-rect");
-  svg.appendChild(bg);
-
-  const fg = document.createElementNS(SVG_NS, "rect");
-  fg.setAttribute("x", "0");
-  fg.setAttribute("y", "0");
-  fg.setAttribute("width", String(Math.max(20, Math.round(ratio * 1000))));
-  fg.setAttribute("height", "10");
-  fg.setAttribute("class", isAccent ? "bar-fg-rect is-accent" : "bar-fg-rect");
-  svg.appendChild(fg);
-
-  return svg;
-}
-
-function parseCsvRows(csvText) {
-  const lines = csvText.trim().split(/\r?\n/);
-  if (lines.length < 2) {
-    return DEFAULT_CHART_ROWS;
+function switchSlideByOffset(delta) {
+  if (!deck.slides || deck.slides.length <= 1) {
+    return;
   }
-  const rows = [];
-  for (let i = 1; i < lines.length; i += 1) {
-    const cols = lines[i].split(",");
-    if (cols.length >= 4) {
-      const val = parseFloat(cols[3]);
-      if (!Number.isNaN(val)) {
-        rows.push({
-          label: `${cols[1]} Block ${cols[0]}`,
-          value: val,
-          unit: "us",
-          isSpike: i === lines.length - 1,
-        });
-      }
-    }
-  }
-  return rows.length > 0 ? rows : DEFAULT_CHART_ROWS;
-}
-
-function buildChartCard(el) {
-  const card = document.createElement("div");
-  card.className = "chart-card";
-
-  const tag = document.createElement("div");
-  tag.className = "card-tag";
-  tag.textContent = el.asset_path ? `BENCHMARK (${el.asset_path})` : "DYNAMIC METRICS";
-  card.appendChild(tag);
-
-  const barsWrap = document.createElement("div");
-  barsWrap.className = "chart-bars";
-  card.appendChild(barsWrap);
-
-  const primaryTarget = (el.targets || [])[0] || null;
-
-  const populateBars = (rows) => {
-    barsWrap.textContent = "";
-    const maxVal = Math.max(...rows.map((r) => r.value), 1);
-    rows.forEach((r, idx) => {
-      const rowEl = document.createElement("div");
-      rowEl.className = "bar-row";
-      if (primaryTarget && (r.isSpike || idx === rows.length - 1)) {
-        rowEl.setAttribute("data-target-el", primaryTarget.id);
-        rowEl.addEventListener("click", () => triggerManualFocus(primaryTarget.id));
-      }
-
-      const meta = document.createElement("div");
-      meta.className = "bar-meta";
-      const left = document.createElement("span");
-      left.textContent = r.label;
-      const right = document.createElement("span");
-      right.textContent = `${r.value} ${r.unit}`;
-      meta.appendChild(left);
-      meta.appendChild(right);
-
-      rowEl.appendChild(meta);
-      rowEl.appendChild(createSvgBar(r.value / maxVal, r.isSpike));
-      barsWrap.appendChild(rowEl);
-    });
-    updateFocusClasses();
-  };
-
-  if (isConnected && el.asset_path) {
-    if (csvCache.has(el.asset_path)) {
-      populateBars(csvCache.get(el.asset_path));
-    } else {
-      populateBars(DEFAULT_CHART_ROWS);
-      fetch(`/deck-asset/${el.asset_path}`)
-        .then((r) => (r.ok ? r.text() : Promise.reject()))
-        .then((txt) => {
-          const parsed = parseCsvRows(txt);
-          csvCache.set(el.asset_path, parsed);
-          populateBars(parsed);
-        })
-        .catch(() => {});
-    }
-  } else {
-    populateBars(DEFAULT_CHART_ROWS);
-  }
-
-  return card;
-}
-
-function buildPdfHotspotCard(el) {
-  const card = document.createElement("div");
-  card.className = "pdf-card";
-
-  const tag = document.createElement("div");
-  tag.className = "card-tag";
-  tag.textContent = el.asset_path ? `PDF SLIDE (${el.asset_path})` : "PDF HOTSPOT STAGE";
-  card.appendChild(tag);
-
-  const stageWrap = document.createElement("div");
-  stageWrap.className = "pdf-stage-wrap";
-
-  if (el.asset_path) {
-    const obj = document.createElement("object");
-    obj.setAttribute("type", "application/pdf");
-    const pdfSrc = isConnected ? `/deck-asset/${el.asset_path}` : `../examples/${el.asset_path}`;
-    obj.setAttribute("data", `${pdfSrc}#toolbar=0&navpanes=0&scrollbar=0&view=Fit`);
-    obj.className = "pdf-embed";
-    stageWrap.appendChild(obj);
-  }
-
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 1000 562");
-  svg.setAttribute("preserveAspectRatio", "none");
-  svg.setAttribute("class", "hotspot-overlay-svg");
-
-  (el.targets || []).forEach((t) => {
-    if (!t.transition.region) {
-      return;
-    }
-    const r = t.transition.region;
-    const g = document.createElementNS(SVG_NS, "g");
-
-    const rect = document.createElementNS(SVG_NS, "rect");
-    rect.setAttribute("x", String(Math.round(r.x * 1000)));
-    rect.setAttribute("y", String(Math.round(r.y * 562)));
-    rect.setAttribute("width", String(Math.round(r.w * 1000)));
-    rect.setAttribute("height", String(Math.round(r.h * 562)));
-    rect.setAttribute("rx", "8");
-    rect.setAttribute("class", "hotspot-rect");
-    rect.setAttribute("data-target-el", t.id);
-    rect.addEventListener("click", () => triggerManualFocus(t.id));
-
-    const lbl = document.createElementNS(SVG_NS, "text");
-    lbl.setAttribute("x", String(Math.round(r.x * 1000) + 14));
-    lbl.setAttribute("y", String(Math.round(r.y * 562) + 26));
-    lbl.setAttribute("class", "hotspot-label");
-    lbl.textContent = t.label;
-
-    g.appendChild(rect);
-    g.appendChild(lbl);
-    svg.appendChild(g);
-  });
-
-  stageWrap.appendChild(svg);
-  card.appendChild(stageWrap);
-  return card;
+  const curIdx = Math.max(
+    0,
+    deck.slides.findIndex((s) => s.id === activeSlideId)
+  );
+  const nextIdx = (curIdx + delta + deck.slides.length) % deck.slides.length;
+  const nextSlide = deck.slides[nextIdx];
+  activeSlideId = nextSlide.id;
+  activeTargetId = null;
+  activeConfidence = null;
+  rebuildSlideDom();
+  sendCommand({ type: "load_slide", slide_id: nextSlide.id });
 }
 
 function rebuildSlideDom() {
@@ -403,21 +366,33 @@ function rebuildSlideDom() {
     btn.addEventListener("click", () => {
       activeSlideId = s.id;
       activeTargetId = null;
+      activeConfidence = null;
       rebuildSlideDom();
       sendCommand({ type: "load_slide", slide_id: s.id });
     });
     slidesListEl.appendChild(btn);
   });
 
-  // Rebuild center elements
+  // Rebuild center elements & bind dynamic visual engines
   slideGridEl.textContent = "";
+  elementControllers = [];
   slide.elements.forEach((el) => {
     if (el.type === "code") {
       slideGridEl.appendChild(buildCodeCard(el));
     } else if (el.type === "chart") {
-      slideGridEl.appendChild(buildChartCard(el));
+      const built = window.CueframeChartEngine.buildChartElement(el, {
+        onTargetClick: triggerManualFocus,
+        fetchCsvTable,
+      });
+      slideGridEl.appendChild(built.card);
+      elementControllers.push(built.controller);
     } else if (el.type === "pdf_hotspot" || el.type === "diagram_hotspot") {
-      slideGridEl.appendChild(buildPdfHotspotCard(el));
+      const built = window.CueframeCameraEngine.buildPdfStageElement(el, {
+        isConnected,
+        onTargetClick: triggerManualFocus,
+      });
+      slideGridEl.appendChild(built.card);
+      elementControllers.push(built.controller);
     }
   });
 
@@ -459,28 +434,70 @@ function updateFocusClasses() {
   statusTextEl.textContent = isFrozen ? "FROZEN" : "LIVE";
   slideFrameEl.classList.toggle("has-focus", activeTargetId !== null);
 
-  document.querySelectorAll("[data-target-el]").forEach((el) => {
-    el.classList.toggle("is-focused", el.getAttribute("data-target-el") === activeTargetId);
-  });
-
-  document.querySelectorAll("[data-pill]").forEach((pill) => {
-    pill.classList.toggle("is-active", pill.getAttribute("data-pill") === activeTargetId);
-  });
-
   const slide = getActiveSlide();
   const flat = getSlideTargetsFlat(slide);
   const found = flat.find((e) => e.target.id === activeTargetId);
+  const activeTargetObj = found ? found.target : null;
+  const linkedSet = new Set(
+    activeTargetObj &&
+      activeTargetObj.transition &&
+      Array.isArray(activeTargetObj.transition.linked_targets)
+      ? activeTargetObj.transition.linked_targets
+      : []
+  );
 
-  if (found) {
-    const t = found.target;
-    inspIdEl.textContent = t.id;
-    inspRangeEl.textContent = formatScope(t);
-    inspTriggersEl.textContent = (t.triggers || []).join(", ");
-    inspTransitionEl.textContent = `${t.transition.action} ${(t.transition.zoom || 1.12).toFixed(
-      2
-    )}x`;
+  // Handle Next Slide transition action automatically if triggered by voice
+  if (activeTargetObj && activeTargetObj.transition.action === "next_slide") {
+    switchSlideByOffset(1);
+    return;
+  }
+
+  // Stage card choreography: elevate active card, coordinate linked card, softly recede unrelated cards
+  const focusedElementId = found ? found.element.id : null;
+  const linkedElementIds = new Set();
+  flat.forEach((entry) => {
+    if (linkedSet.has(entry.target.id)) {
+      linkedElementIds.add(entry.element.id);
+    }
+  });
+
+  document.querySelectorAll("[data-element-card]").forEach((cardNode) => {
+    const cid = cardNode.getAttribute("data-element-card");
+    const isPrimary = activeTargetObj !== null && cid === focusedElementId;
+    const isLinkedCard = activeTargetObj !== null && !isPrimary && linkedElementIds.has(cid);
+    const isReceded = activeTargetObj !== null && !isPrimary && !isLinkedCard;
+    cardNode.classList.toggle("is-card-focused", isPrimary);
+    cardNode.classList.toggle("is-card-linked", isLinkedCard);
+    cardNode.classList.toggle("is-card-receded", isReceded);
+  });
+
+  document.querySelectorAll("[data-target-el]").forEach((node) => {
+    const tid = node.getAttribute("data-target-el");
+    node.classList.toggle("is-focused", tid === activeTargetId);
+    node.classList.toggle("is-linked-focus", linkedSet.has(tid));
+  });
+
+  document.querySelectorAll("[data-pill]").forEach((pill) => {
+    const tid = pill.getAttribute("data-pill");
+    pill.classList.toggle("is-active", tid === activeTargetId);
+    pill.classList.toggle("is-linked", linkedSet.has(tid));
+  });
+
+  // Dispatch active target to SVG Chart Engine & GPU Camera Engine
+  elementControllers.forEach((ctrl) => {
+    ctrl.applyTransition(activeTargetObj);
+  });
+
+  if (activeTargetObj) {
+    inspIdEl.textContent = activeTargetObj.id;
+    inspRangeEl.textContent = formatScope(activeTargetObj);
+    inspTriggersEl.textContent = (activeTargetObj.triggers || []).join(", ");
+    inspTransitionEl.textContent = `${activeTargetObj.transition.action} ${(
+      activeTargetObj.transition.zoom || 1.12
+    ).toFixed(2)}x`;
     const confStr = activeConfidence !== null ? ` (${Number(activeConfidence).toFixed(2)})` : "";
-    activeFooterEl.textContent = `FOCUS: ${t.id}${confStr}`;
+    const linkStr = linkedSet.size > 0 ? ` + LINKED` : "";
+    activeFooterEl.textContent = `FOCUS: ${activeTargetObj.id}${confStr}${linkStr}`;
   } else {
     inspIdEl.textContent = "overview (none)";
     inspRangeEl.textContent = "Full Slide";
@@ -488,6 +505,7 @@ function updateFocusClasses() {
     inspTransitionEl.textContent = "Overview 1.00x";
     activeFooterEl.textContent = "FOCUS: OVERVIEW";
   }
+  refreshCalibrateButton();
 }
 
 function triggerManualFocus(targetId) {
@@ -556,17 +574,24 @@ function initLiveBridge() {
       preflightScoreEl.textContent = `${score}% READY`;
       preflightScoreEl.className = score >= 85 ? "score-ok" : "score-warn";
       preflightDiagEl.textContent = `${msg.diagnostics_count || 0} warnings`;
+      if (asrEngineLabelEl && msg.asr_engine) {
+        asrEngineLabelEl.textContent = msg.asr_engine;
+      }
 
       rebuildSlideDom();
       return;
     }
 
     if (msg.type === "engine_status") {
-      isFrozen = Boolean(msg.frozen);
       if (typeof msg.rms === "number") {
         vuMeterEl.textContent = formatVu(msg.rms);
       }
-      updateFocusClasses();
+      const nextFrozen = Boolean(msg.frozen);
+      if (nextFrozen !== isFrozen) {
+        isFrozen = nextFrozen;
+        statusDotEl.classList.toggle("is-frozen", isFrozen);
+        statusTextEl.textContent = isFrozen ? "FROZEN" : "LIVE";
+      }
       return;
     }
 
@@ -588,6 +613,31 @@ function initLiveBridge() {
       return;
     }
 
+    if (msg.type === "calibration_armed") {
+      calibState = "armed";
+      refreshCalibrateButton();
+      inspTranscriptEl.textContent = "Calibrating — speak naturally...";
+      return;
+    }
+
+    if (msg.type === "calibration_learned") {
+      if (msg.target_id && msg.phrase) {
+        const flat = getSlideTargetsFlat(getActiveSlide());
+        const hit = flat.find((e) => e.target.id === msg.target_id);
+        if (hit && Array.isArray(hit.target.triggers) && !hit.target.triggers.includes(msg.phrase)) {
+          hit.target.triggers.push(msg.phrase);
+          updateFocusClasses();
+        }
+      }
+      settleCalibration("learned", `LEARNED "${(msg.phrase || "").slice(0, 28)}"`);
+      return;
+    }
+
+    if (msg.type === "calibration_cancelled") {
+      settleCalibration("learned", "NO SPEECH HEARD — TRY AGAIN");
+      return;
+    }
+
     if (msg.type === "reset_focus") {
       activeTargetId = null;
       activeConfidence = null;
@@ -596,9 +646,13 @@ function initLiveBridge() {
   });
 
   socket.addEventListener("close", () => {
+    const wasConnected = isConnected;
     isConnected = false;
-    connBadgeEl.textContent = "DISCONNECTED";
+    connBadgeEl.textContent = wasConnected ? "DISCONNECTED" : "TOKEN EXPIRED";
     connBadgeEl.classList.remove("is-connected");
+    inspTranscriptEl.textContent = wasConnected
+      ? "Engine stopped — restart CLI and Cmd+Click the new OPEN UI link."
+      : "Old session token — Cmd+Click the latest OPEN UI link printed in terminal!";
   });
 }
 
@@ -611,6 +665,7 @@ document.querySelectorAll("[data-mode-btn]").forEach((btn) => {
 });
 
 document.getElementById("freeze-toggle").addEventListener("click", toggleFreeze);
+calibrateBtnEl.addEventListener("click", startCalibration);
 
 document.getElementById("theme-toggle").addEventListener("click", () => {
   stageTheme = stageTheme === "studio-dark" ? "paper-crisp" : "studio-dark";
@@ -621,6 +676,20 @@ window.addEventListener("keydown", (ev) => {
   if (ev.code === "Space") {
     ev.preventDefault();
     toggleFreeze();
+    return;
+  }
+  if (ev.key === "c" || ev.key === "C") {
+    startCalibration();
+    return;
+  }
+  if (ev.key === "ArrowRight") {
+    ev.preventDefault();
+    switchSlideByOffset(1);
+    return;
+  }
+  if (ev.key === "ArrowLeft") {
+    ev.preventDefault();
+    switchSlideByOffset(-1);
     return;
   }
   if (ev.key === "Escape" || ev.key === "0") {

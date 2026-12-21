@@ -1,0 +1,505 @@
+#include "cueframe/asr/whisper_asr.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+#ifdef CUEFRAME_HAS_WHISPER
+#include <ggml-backend.h>
+#include <whisper.h>
+#endif
+
+namespace cueframe::asr {
+
+namespace {
+
+constexpr std::size_t kSampleRateHz = 16000U;
+constexpr std::size_t kMaxWindowSamples = kSampleRateHz * 4U; // 4.0 s rolling speech buffer
+constexpr std::size_t kPreRollSamples = kSampleRateHz / 8U;   // 125 ms pre-roll to preserve first syllable
+constexpr std::size_t kMinDecodeSamples = kSampleRateHz / 2U; // 0.5 s minimum speech to decode
+constexpr float kVoiceRmsThreshold = 0.010F;
+constexpr float kMinWindowRms = 0.0075F;
+constexpr int kMinConsecutiveVoiceChunks = 2;
+constexpr std::int64_t kDecodeStepMs = 260;
+constexpr std::int64_t kUtterancePauseMs = 560;
+
+float compute_rms(std::span<const float> pcm) noexcept {
+  if (pcm.empty()) {
+    return 0.0F;
+  }
+  double sum_sq = 0.0;
+  for (const float x : pcm) {
+    sum_sq += static_cast<double>(x) * static_cast<double>(x);
+  }
+  return static_cast<float>(std::sqrt(sum_sq / static_cast<double>(pcm.size())));
+}
+
+std::string normalize_whisper_lang(std::string_view locale_or_lang) {
+  if (locale_or_lang.empty() || locale_or_lang == "auto" || locale_or_lang == "mixed") {
+    return "auto";
+  }
+  const std::size_t dash = locale_or_lang.find_first_of("-_");
+  const std::string_view prefix =
+      (dash == std::string_view::npos) ? locale_or_lang : locale_or_lang.substr(0U, dash);
+  std::string out;
+  out.reserve(prefix.size());
+  for (const char c : prefix) {
+    out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+  }
+  return out.empty() ? std::string("auto") : out;
+}
+
+// Strips bracketed non-speech artifacts ("[BLANK_AUDIO]", "(music)", "[silence]") and trims.
+std::string sanitize_whisper_text(std::string_view raw) {
+  std::string cleaned;
+  cleaned.reserve(raw.size());
+  int bracket_depth = 0;
+  int paren_depth = 0;
+  for (const char c : raw) {
+    if (c == '[') {
+      ++bracket_depth;
+      continue;
+    }
+    if (c == ']') {
+      if (bracket_depth > 0) {
+        --bracket_depth;
+      }
+      continue;
+    }
+    if (c == '(') {
+      ++paren_depth;
+      continue;
+    }
+    if (c == ')') {
+      if (paren_depth > 0) {
+        --paren_depth;
+      }
+      continue;
+    }
+    if (bracket_depth == 0 && paren_depth == 0) {
+      cleaned.push_back(c);
+    }
+  }
+
+  // Collapse whitespace and trim edges.
+  std::string out;
+  out.reserve(cleaned.size());
+  bool prev_space = true;
+  for (const char c : cleaned) {
+    if (std::isspace(static_cast<unsigned char>(c)) != 0) {
+      if (!prev_space) {
+        out.push_back(' ');
+        prev_space = true;
+      }
+    } else {
+      out.push_back(c);
+      prev_space = false;
+    }
+  }
+  if (!out.empty() && out.back() == ' ') {
+    out.pop_back();
+  }
+  return out;
+}
+
+// Filters Whisper's well-known YouTube-outro silence hallucinations ("Thank you.", "Thanks for
+// watching.", "You", "Bye.", "Grazie.") when they constitute the entire decoded utterance.
+bool is_whisper_silence_hallucination(std::string_view text) {
+  std::string norm;
+  norm.reserve(text.size());
+  bool prev_space = true;
+  for (const char c : text) {
+    const auto uc = static_cast<unsigned char>(c);
+    if (std::isalnum(uc) != 0) {
+      norm.push_back(static_cast<char>(std::tolower(uc)));
+      prev_space = false;
+    } else if (!prev_space) {
+      norm.push_back(' ');
+      prev_space = true;
+    }
+  }
+  if (!norm.empty() && norm.back() == ' ') {
+    norm.pop_back();
+  }
+  if (norm.empty()) {
+    return true;
+  }
+
+  static constexpr std::string_view kHallucinations[] = {
+      "thank you",
+      "thank you very much",
+      "thank you so much",
+      "thanks",
+      "thanks for watching",
+      "thank you for watching",
+      "thank you for listening",
+      "you",
+      "bye",
+      "bye bye",
+      "goodbye",
+      "see you next time",
+      "subscribe",
+      "mbc",
+      "grazie",
+      "grazie mille",
+      "grazie a tutti",
+      "grazie per la visione",
+      "arrivederci",
+  };
+  for (const std::string_view h : kHallucinations) {
+    if (norm == h) {
+      return true;
+    }
+  }
+  if (norm.rfind("subtitles by", 0U) == 0U || norm.rfind("sottotitoli", 0U) == 0U) {
+    return true;
+  }
+  return false;
+}
+
+#ifdef CUEFRAME_HAS_WHISPER
+void silent_ggml_log(enum ggml_log_level /*level*/, const char* /*text*/,
+                     void* /*user_data*/) noexcept {}
+#endif
+
+} // namespace
+
+struct WhisperStreamingAsr::Impl {
+  std::filesystem::path model_path;
+  std::string language;
+  bool use_gpu{true};
+
+#ifdef CUEFRAME_HAS_WHISPER
+  whisper_context* ctx{nullptr};
+#endif
+
+  std::atomic<bool> running{false};
+  std::mutex mtx;
+  std::condition_variable cv;
+  std::thread worker;
+
+  std::vector<float> pre_roll;
+  std::vector<float> audio_window;
+  std::string prompt_text;
+  std::string last_emitted_text;
+  std::vector<StreamingToken> pending_tokens;
+
+  std::int64_t latest_audio_ms{0};
+  std::int64_t last_voice_ms{0};
+  std::int64_t last_decode_ms{0};
+  int voice_onset_streak{0};
+  bool speech_active{false};
+  bool dirty{false};
+
+  Impl(std::filesystem::path mp, std::string lang, bool gpu)
+      : model_path(std::move(mp)), language(normalize_whisper_lang(lang)), use_gpu(gpu) {
+    pre_roll.reserve(kPreRollSamples + 1024U);
+    audio_window.reserve(kMaxWindowSamples);
+  }
+
+#ifdef CUEFRAME_HAS_WHISPER
+  std::string run_whisper_decode(std::span<const float> pcm, const std::string& prompt) const {
+    if (ctx == nullptr || pcm.empty()) {
+      return {};
+    }
+    whisper_full_params wparams = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
+    wparams.n_threads = 4;
+    wparams.translate = false;
+    wparams.no_context = true;
+    wparams.no_timestamps = true;
+    wparams.single_segment = true;
+    wparams.print_special = false;
+    wparams.print_progress = false;
+    wparams.print_realtime = false;
+    wparams.print_timestamps = false;
+    wparams.suppress_blank = true;
+    wparams.suppress_nst = true;
+    wparams.temperature = 0.0F;
+    wparams.logprob_thold = -1.0F;
+    wparams.no_speech_thold = 0.50F;
+    wparams.language = language.c_str();
+    if (!prompt.empty()) {
+      wparams.initial_prompt = prompt.c_str();
+      wparams.carry_initial_prompt = true;
+    }
+
+    if (whisper_full(ctx, wparams, pcm.data(), static_cast<int>(pcm.size())) != 0) {
+      return {};
+    }
+
+    const int n_seg = whisper_full_n_segments(ctx);
+    std::string combined;
+    for (int s = 0; s < n_seg; ++s) {
+      if (whisper_full_get_segment_no_speech_prob(ctx, s) > 0.45F) {
+        continue;
+      }
+      const char* seg_txt = whisper_full_get_segment_text(ctx, s);
+      if (seg_txt != nullptr) {
+        combined.append(seg_txt);
+      }
+    }
+    std::string cleaned = sanitize_whisper_text(combined);
+    if (is_whisper_silence_hallucination(cleaned)) {
+      return {};
+    }
+    return cleaned;
+  }
+
+  void worker_loop() {
+    while (running.load(std::memory_order_acquire)) {
+      std::vector<float> pcm_copy;
+      std::string prompt_copy;
+      std::int64_t ts_copy = 0;
+      bool finalize_utterance = false;
+
+      {
+        std::unique_lock<std::mutex> lock(mtx);
+        cv.wait_for(lock, std::chrono::milliseconds(80), [&]() {
+          return !running.load(std::memory_order_acquire) || dirty;
+        });
+        if (!running.load(std::memory_order_acquire)) {
+          break;
+        }
+        if (!speech_active || audio_window.size() < kMinDecodeSamples) {
+          dirty = false;
+          continue;
+        }
+
+        const std::int64_t silence_ms = latest_audio_ms - last_voice_ms;
+        const bool pause_reached = (silence_ms >= kUtterancePauseMs);
+        const bool step_ready = ((latest_audio_ms - last_decode_ms) >= kDecodeStepMs);
+
+        if (!pause_reached && !step_ready) {
+          dirty = false;
+          continue;
+        }
+
+        pcm_copy = audio_window;
+        prompt_copy = prompt_text;
+        ts_copy = latest_audio_ms;
+        finalize_utterance = pause_reached;
+        last_decode_ms = latest_audio_ms;
+        dirty = false;
+
+        if (finalize_utterance) {
+          audio_window.clear();
+          speech_active = false;
+        }
+      }
+
+      if (compute_rms(pcm_copy) < kMinWindowRms) {
+        if (finalize_utterance) {
+          std::lock_guard<std::mutex> lock(mtx);
+          last_emitted_text.clear();
+        }
+        continue;
+      }
+
+      std::string text = run_whisper_decode(pcm_copy, prompt_copy);
+      if (!text.empty()) {
+        std::lock_guard<std::mutex> lock(mtx);
+        if (text != last_emitted_text || finalize_utterance) {
+          last_emitted_text = finalize_utterance ? std::string() : text;
+          pending_tokens.push_back(StreamingToken{
+              .text = std::move(text),
+              .alternatives = {},
+              .timestamp_ms = ts_copy,
+              .acoustic_confidence = 0.94F,
+              .is_stable = finalize_utterance,
+              .is_full_utterance_snapshot = true,
+          });
+        }
+      } else if (finalize_utterance) {
+        std::lock_guard<std::mutex> lock(mtx);
+        last_emitted_text.clear();
+      }
+    }
+  }
+#endif
+};
+
+WhisperStreamingAsr::WhisperStreamingAsr(std::filesystem::path model_path, std::string language,
+                                         bool use_gpu)
+    : impl_(std::make_unique<Impl>(std::move(model_path), std::move(language), use_gpu)) {}
+
+WhisperStreamingAsr::~WhisperStreamingAsr() { stop(); }
+
+bool WhisperStreamingAsr::is_backend_compiled() noexcept {
+#ifdef CUEFRAME_HAS_WHISPER
+  return true;
+#else
+  return false;
+#endif
+}
+
+std::string WhisperStreamingAsr::start() {
+#ifndef CUEFRAME_HAS_WHISPER
+  return "Whisper backend not compiled. Run scripts/setup_whisper_m2.sh and rebuild Cueframe.";
+#else
+  if (impl_->running.load(std::memory_order_acquire)) {
+    return {};
+  }
+  if (!std::filesystem::exists(impl_->model_path)) {
+    return "Whisper model file not found: " + impl_->model_path.string() +
+           " (run scripts/setup_whisper_m2.sh to download ggml-base.bin)";
+  }
+
+  whisper_log_set(&silent_ggml_log, nullptr);
+  ggml_log_set(&silent_ggml_log, nullptr);
+
+  // Load dynamic GGML backends (Apple M2 Metal GPU + M2/M3 CPU + Accelerate BLAS) once per process.
+  static std::once_flag ggml_init_flag;
+  std::call_once(ggml_init_flag, []() {
+    ggml_backend_load_all();
+    if (ggml_backend_dev_count() == 0U &&
+        std::filesystem::exists("/opt/homebrew/opt/ggml/libexec")) {
+      ggml_backend_load_all_from_path("/opt/homebrew/opt/ggml/libexec");
+    }
+  });
+
+  whisper_context_params cparams = whisper_context_default_params();
+  cparams.use_gpu = impl_->use_gpu;
+  cparams.flash_attn = impl_->use_gpu;
+
+  impl_->ctx = whisper_init_from_file_with_params(impl_->model_path.c_str(), cparams);
+  if (impl_->ctx == nullptr) {
+    return "Failed to initialize whisper_context from " + impl_->model_path.string();
+  }
+
+  impl_->running.store(true, std::memory_order_release);
+  impl_->worker = std::thread([this]() { impl_->worker_loop(); });
+  return {};
+#endif
+}
+
+void WhisperStreamingAsr::stop() noexcept {
+  if (!impl_) {
+    return;
+  }
+  impl_->running.store(false, std::memory_order_release);
+  impl_->cv.notify_all();
+  if (impl_->worker.joinable()) {
+    impl_->worker.join();
+  }
+#ifdef CUEFRAME_HAS_WHISPER
+  if (impl_->ctx != nullptr) {
+    whisper_free(impl_->ctx);
+    impl_->ctx = nullptr;
+  }
+#endif
+}
+
+void WhisperStreamingAsr::set_slide_hotwords(std::span<const std::string> hotwords) {
+  std::string prompt = "Engineering presentation terms: ";
+  std::size_t added = 0U;
+  for (const std::string& hw : hotwords) {
+    if (hw.empty() || prompt.size() > 360U) {
+      continue;
+    }
+    if (added > 0U) {
+      prompt += ", ";
+    }
+    prompt += hw;
+    ++added;
+  }
+  prompt.push_back('.');
+  std::lock_guard<std::mutex> lock(impl_->mtx);
+  impl_->prompt_text = (added > 0U) ? std::move(prompt) : std::string();
+}
+
+void WhisperStreamingAsr::push_audio(std::span<const float> pcm_16khz, std::int64_t now_ms) {
+  if (!impl_->running.load(std::memory_order_acquire) || pcm_16khz.empty()) {
+    return;
+  }
+  const float rms = compute_rms(pcm_16khz);
+  bool should_notify = false;
+  {
+    std::lock_guard<std::mutex> lock(impl_->mtx);
+    impl_->latest_audio_ms = now_ms;
+    if (rms >= kVoiceRmsThreshold) {
+      ++impl_->voice_onset_streak;
+      impl_->last_voice_ms = now_ms;
+      if (!impl_->speech_active && impl_->voice_onset_streak >= kMinConsecutiveVoiceChunks) {
+        impl_->speech_active = true;
+        // Prepend short pre-roll so the opening consonant of the utterance is never clipped.
+        impl_->audio_window.insert(impl_->audio_window.end(), impl_->pre_roll.begin(),
+                                   impl_->pre_roll.end());
+        impl_->pre_roll.clear();
+      }
+    } else {
+      impl_->voice_onset_streak = 0;
+    }
+
+    if (!impl_->speech_active) {
+      impl_->pre_roll.insert(impl_->pre_roll.end(), pcm_16khz.begin(), pcm_16khz.end());
+      if (impl_->pre_roll.size() > kPreRollSamples) {
+        const std::size_t excess = impl_->pre_roll.size() - kPreRollSamples;
+        impl_->pre_roll.erase(impl_->pre_roll.begin(),
+                              impl_->pre_roll.begin() + static_cast<std::ptrdiff_t>(excess));
+      }
+    } else {
+      impl_->audio_window.insert(impl_->audio_window.end(), pcm_16khz.begin(), pcm_16khz.end());
+      if (impl_->audio_window.size() > kMaxWindowSamples) {
+        const std::size_t excess = impl_->audio_window.size() - kMaxWindowSamples;
+        impl_->audio_window.erase(impl_->audio_window.begin(),
+                                  impl_->audio_window.begin() + static_cast<std::ptrdiff_t>(excess));
+      }
+      if ((now_ms - impl_->last_decode_ms) >= kDecodeStepMs ||
+          (now_ms - impl_->last_voice_ms) >= kUtterancePauseMs) {
+        impl_->dirty = true;
+        should_notify = true;
+      }
+    }
+  }
+  if (should_notify) {
+    impl_->cv.notify_one();
+  }
+}
+
+std::vector<StreamingToken> WhisperStreamingAsr::poll_tokens() {
+  std::lock_guard<std::mutex> lock(impl_->mtx);
+  std::vector<StreamingToken> out;
+  out.swap(impl_->pending_tokens);
+  return out;
+}
+
+void WhisperStreamingAsr::reset() {
+  std::lock_guard<std::mutex> lock(impl_->mtx);
+  impl_->pre_roll.clear();
+  impl_->audio_window.clear();
+  impl_->pending_tokens.clear();
+  impl_->last_emitted_text.clear();
+  impl_->voice_onset_streak = 0;
+  impl_->speech_active = false;
+  impl_->dirty = false;
+}
+
+std::string WhisperStreamingAsr::transcribe_buffer_sync(std::span<const float> pcm_16khz) {
+#ifndef CUEFRAME_HAS_WHISPER
+  (void)pcm_16khz;
+  return {};
+#else
+  std::string prompt_copy;
+  {
+    std::lock_guard<std::mutex> lock(impl_->mtx);
+    prompt_copy = impl_->prompt_text;
+  }
+  return impl_->run_whisper_decode(pcm_16khz, prompt_copy);
+#endif
+}
+
+bool WhisperStreamingAsr::is_running() const noexcept {
+  return impl_ && impl_->running.load(std::memory_order_acquire);
+}
+
+const std::filesystem::path& WhisperStreamingAsr::model_path() const noexcept {
+  return impl_->model_path;
+}
+
+} // namespace cueframe::asr

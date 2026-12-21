@@ -114,6 +114,16 @@ std::optional<ElementType> parse_element_type(std::string_view s) noexcept {
   return std::nullopt;
 }
 
+std::optional<ChartKind> parse_chart_kind(std::string_view s) noexcept {
+  if (s == "bar") {
+    return ChartKind::kBar;
+  }
+  if (s == "line_scaling") {
+    return ChartKind::kLineScaling;
+  }
+  return std::nullopt;
+}
+
 std::optional<ConfirmMode> parse_confirm_mode(std::string_view s) noexcept {
   if (s == "auto") {
     return ConfirmMode::kAuto;
@@ -133,6 +143,15 @@ std::optional<TransitionAction> parse_transition_action(std::string_view s) noex
   }
   if (s == "isolate_series") {
     return TransitionAction::kIsolateSeries;
+  }
+  if (s == "trace_segment") {
+    return TransitionAction::kTraceSegment;
+  }
+  if (s == "callout_delta") {
+    return TransitionAction::kCalloutDelta;
+  }
+  if (s == "flow_path") {
+    return TransitionAction::kFlowPath;
   }
   if (s == "callout") {
     return TransitionAction::kCallout;
@@ -159,6 +178,53 @@ bool parse_transition(simdjson::dom::object trans_obj, TargetTransition& out, st
   }
   out.action = *action;
   out.series = get_optional_string(trans_obj, "series");
+  out.callout_x = get_optional_string(trans_obj, "callout_x");
+
+  if (!read_string_array(trans_obj, "linked_targets", out.linked_targets, false)) {
+    err_msg = "Transition 'linked_targets' must be an array of non-empty target id strings";
+    return false;
+  }
+  if (out.linked_targets.size() > 6U) {
+    err_msg = "Transition 'linked_targets' exceeds maximum of 6 targets";
+    return false;
+  }
+
+  simdjson::dom::array xrange_arr;
+  if (trans_obj["x_range"].get(xrange_arr) == simdjson::SUCCESS) {
+    if (xrange_arr.size() != 2U) {
+      err_msg = "Transition 'x_range' must be a 2-element [start_x, end_x] string array";
+      return false;
+    }
+    std::string_view x0;
+    std::string_view x1;
+    if (xrange_arr.at(0).get(x0) != simdjson::SUCCESS ||
+        xrange_arr.at(1).get(x1) != simdjson::SUCCESS || x0.empty() || x1.empty()) {
+      err_msg = "Transition 'x_range' entries must be non-empty strings";
+      return false;
+    }
+    out.x_range = DomainRange{.start_x = std::string(x0), .end_x = std::string(x1)};
+  }
+
+  simdjson::dom::array wp_arr;
+  if (trans_obj["waypoints"].get(wp_arr) == simdjson::SUCCESS) {
+    if (wp_arr.size() < 2U || wp_arr.size() > 8U) {
+      err_msg = "Transition 'waypoints' must contain between 2 and 8 [x, y] pairs";
+      return false;
+    }
+    for (simdjson::dom::element pt_elem : wp_arr) {
+      simdjson::dom::array pt_arr;
+      double px = 0.0;
+      double py = 0.0;
+      if (pt_elem.get(pt_arr) != simdjson::SUCCESS || pt_arr.size() != 2U ||
+          pt_arr.at(0).get(px) != simdjson::SUCCESS || pt_arr.at(1).get(py) != simdjson::SUCCESS ||
+          px < 0.0 || px > 1.0 || py < 0.0 || py > 1.0) {
+        err_msg = "Transition 'waypoints' entries must be normalized [x, y] pairs in [0.0, 1.0]";
+        return false;
+      }
+      out.waypoints.push_back(
+          NormalizedPoint{.x = static_cast<float>(px), .y = static_cast<float>(py)});
+    }
+  }
 
   double zoom_d = 0.0;
   if (trans_obj["zoom"].get(zoom_d) == simdjson::SUCCESS) {
@@ -391,6 +457,57 @@ DeckLoadResult load_deck_from_string(std::string_view json_payload,
       element.lang = get_optional_string(el_obj, "lang");
       element.source = get_optional_string(el_obj, "source");
       element.asset_path = get_optional_string(el_obj, "asset_path");
+      element.x_column = get_optional_string(el_obj, "x_column");
+      element.x_label = get_optional_string(el_obj, "x_label");
+      element.y_label = get_optional_string(el_obj, "y_label");
+      element.ideal_column = get_optional_string(el_obj, "ideal_column");
+
+      const std::string ck_str = get_optional_string(el_obj, "chart_kind");
+      if (!ck_str.empty()) {
+        const auto ck = parse_chart_kind(ck_str);
+        if (!ck.has_value()) {
+          return make_error(DeckErrorCode::kInvalidField, "Unknown chart_kind: " + ck_str);
+        }
+        element.chart_kind = *ck;
+      }
+
+      simdjson::dom::element scol_elem;
+      const auto scol_err = el_obj["series_columns"].get(scol_elem);
+      if (scol_err == simdjson::SUCCESS) {
+        simdjson::dom::array scol_arr;
+        if (scol_elem.get(scol_arr) != simdjson::SUCCESS) {
+          return make_error(DeckErrorCode::kInvalidField,
+                            "Element 'series_columns' must be an array");
+        }
+        for (simdjson::dom::element sc_item : scol_arr) {
+          simdjson::dom::object sc_obj;
+          if (sc_item.get(sc_obj) != simdjson::SUCCESS) {
+            return make_error(DeckErrorCode::kInvalidField,
+                              "series_columns entry must be an object");
+          }
+          const auto sc_id = get_required_string(sc_obj, "id");
+          const auto sc_lbl = get_required_string(sc_obj, "label");
+          if (!sc_id.has_value() || !sc_lbl.has_value()) {
+            return make_error(DeckErrorCode::kInvalidField,
+                              "series_columns entry requires 'id' and 'label'");
+          }
+          std::string sc_tone = get_optional_string(sc_obj, "tone");
+          if (sc_tone.empty()) {
+            sc_tone = "accent";
+          } else if (sc_tone != "accent" && sc_tone != "ok" && sc_tone != "warn" &&
+                     sc_tone != "muted") {
+            return make_error(DeckErrorCode::kInvalidField,
+                              "Invalid series_columns tone: " + sc_tone);
+          }
+          element.series_columns.push_back(ChartSeriesColumn{
+              .id = *sc_id,
+              .label = *sc_lbl,
+              .tone = std::move(sc_tone),
+          });
+        }
+      } else if (scol_err != simdjson::NO_SUCH_FIELD) {
+        return make_error(DeckErrorCode::kInvalidField, "Malformed 'series_columns' field");
+      }
 
       bool auto_ast_val = true;
       if (el_obj["auto_ast"].get(auto_ast_val) == simdjson::SUCCESS) {
@@ -474,6 +591,19 @@ DeckLoadResult load_deck_from_string(std::string_view json_payload,
       slide.elements.push_back(std::move(element));
     }
 
+    // Cross-validate linked_targets within the slide so typos fail fast at load time.
+    for (const SlideElement& el : slide.elements) {
+      for (const DeckTarget& dt : el.targets) {
+        for (const std::string& linked_id : dt.transition.linked_targets) {
+          if (linked_id == dt.spec.id || target_ids_in_slide.find(linked_id) == target_ids_in_slide.end()) {
+            return make_error(DeckErrorCode::kInvalidField,
+                              "Target '" + dt.spec.id + "' references invalid linked_target '" +
+                                  linked_id + "'");
+          }
+        }
+      }
+    }
+
     out_deck.slides.push_back(std::move(slide));
   }
 
@@ -492,6 +622,12 @@ std::string_view to_string(TransitionAction action) noexcept {
     return "zoom";
   case TransitionAction::kIsolateSeries:
     return "isolate_series";
+  case TransitionAction::kTraceSegment:
+    return "trace_segment";
+  case TransitionAction::kCalloutDelta:
+    return "callout_delta";
+  case TransitionAction::kFlowPath:
+    return "flow_path";
   case TransitionAction::kCallout:
     return "callout";
   case TransitionAction::kNextSlide:

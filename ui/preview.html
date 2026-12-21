@@ -85,6 +85,9 @@
               <span class="field-key">VOICE STREAM</span>
               <span class="field-val voice-box" id="insp-transcript">Waiting for voice cue...</span>
             </div>
+            <button class="calibrate-btn mono" id="calibrate-btn" type="button">
+              CALIBRATE VOICE FOR TARGET (C)
+            </button>
           </div>
 
           <div class="preflight-box">
@@ -94,13 +97,15 @@
             </div>
             <div class="preflight-row">
               <span class="metric" id="preflight-diag">0 warnings</span>
-              <span class="metric">127.0.0.1</span>
+              <span class="metric" id="asr-engine-label">127.0.0.1</span>
             </div>
-            <div class="kbd-hint">Keys: 1–9 Focus · 0 Reset · Space Freeze</div>
+            <div class="kbd-hint">1–9 Focus · C Calibrate · ←/→ Slide · 0 Reset · Space Freeze</div>
           </div>
         </aside>
       </main>
     </div>
+    <script src="./src/chart_engine.js"></script>
+    <script src="./src/camera_engine.js"></script>
     <script src="./src/preview.js"></script>
   </body>
 </html>

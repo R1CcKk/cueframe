@@ -1,0 +1,221 @@
+{
+  "schema_version": "1.0",
+  "id": "hpc-allreduce-scaling",
+  "title": "Multi-Node GPU Strong Scaling & AllReduce Overlap",
+  "theme": "studio-dark",
+  "language": "en",
+  "slides": [
+    {
+      "id": "slide-01-scaling",
+      "title": "Strong Scaling Efficiency (1 to 128 A100 GPUs)",
+      "layout": "split-2",
+      "hotwords": [
+        "AllReduce",
+        "NVLink",
+        "InfiniBand",
+        "ncclAllReduce",
+        "cudaStreamSynchronize",
+        "pipelined",
+        "16 GPUs",
+        "64 GPUs",
+        "128 GPUs"
+      ],
+      "elements": [
+        {
+          "id": "code-nccl-step",
+          "type": "code",
+          "lang": "cpp",
+          "source": "void train_step_distributed(Tensor& grad, ncclComm_t comm) {\n  // 1. Local FP16 Tensor Core GEMM inside NVLink node\n  launch_fp16_gemm_buckets(grad, compute_stream);\n\n  // 2. Blocking global ring barrier stalls across InfiniBand\n  ncclAllReduce(grad.ptr, grad.ptr, grad.n, ncclHalf, ncclSum, comm, compute_stream);\n  cudaStreamSynchronize(compute_stream);\n\n  // 3. Async bucketed overlap hides IB latency behind backward pass\n  for (auto& b : grad.buckets()) {\n    ncclAllReduce(b.ptr, b.ptr, b.n, ncclHalf, ncclSum, comm, comm_stream);\n  }\n}",
+          "targets": [
+            {
+              "id": "code-nvlink-gemm",
+              "label": "Local NVLink GEMM",
+              "triggers": ["tensor core", "local compute", "fp16", "gemm", "matrix multiply"],
+              "paraphrases": [
+                "inside each node local matrix multiplication saturates tensor cores"
+              ],
+              "transition": {
+                "action": "spotlight",
+                "lines": [2, 3],
+                "zoom": 1.1
+              }
+            },
+            {
+              "id": "code-blocking-barrier",
+              "label": "Blocking Ring Barrier",
+              "triggers": [
+                "blocking barrier",
+                "ring barrier",
+                "stream synchronize",
+                "cudaStreamSynchronize",
+                "synchronous allreduce"
+              ],
+              "paraphrases": [
+                "waiting synchronously on the compute stream stalls every gpu worker"
+              ],
+              "transition": {
+                "action": "spotlight",
+                "lines": [5, 7],
+                "zoom": 1.14
+              }
+            },
+            {
+              "id": "code-async-overlap",
+              "label": "Async Stream Overlap",
+              "triggers": ["comm stream", "async overlap", "bucketed", "communication stream"],
+              "paraphrases": [
+                "dispatching gradient buckets asynchronously hides network transfer behind backpropagation"
+              ],
+              "transition": {
+                "action": "spotlight",
+                "lines": [9, 12],
+                "zoom": 1.12
+              }
+            }
+          ]
+        },
+        {
+          "id": "chart-strong-scaling",
+          "type": "chart",
+          "asset_path": "benchmarks/allreduce_scaling.csv",
+          "chart_kind": "line_scaling",
+          "x_column": "gpus",
+          "x_label": "A100 GPUs (8x per NVLink Node)",
+          "y_label": "Throughput (TFLOP/s)",
+          "ideal_column": "ideal_tflops",
+          "series_columns": [
+            { "id": "blocking_allreduce", "label": "Blocking Ring", "tone": "accent" },
+            { "id": "overlap_pipelined", "label": "Async Pipelined", "tone": "ok" }
+          ],
+          "targets": [
+            {
+              "id": "chart-linear-flow",
+              "label": "1->16 Linear Flow",
+              "triggers": [
+                "16 gpus",
+                "linear slope",
+                "1 to 16",
+                "ideal line",
+                "first two nodes"
+              ],
+              "paraphrases": [
+                "inside the initial sixteen accelerators performance climbs along the diagonal reference"
+              ],
+              "transition": {
+                "action": "trace_segment",
+                "series": "blocking_allreduce",
+                "x_range": ["1", "16"],
+                "linked_targets": ["code-nvlink-gemm"],
+                "duration_ms": 520
+              }
+            },
+            {
+              "id": "chart-ib-knee",
+              "label": "32->128 IB Saturation Knee",
+              "triggers": [
+                "64 gpus",
+                "infiniband",
+                "saturation",
+                "bottleneck",
+                "bandwidth wall"
+              ],
+              "paraphrases": [
+                "crossing thirty two workers inter node network contention flattens the curve"
+              ],
+              "transition": {
+                "action": "callout_delta",
+                "series": "blocking_allreduce",
+                "x_range": ["16", "128"],
+                "callout_x": "64",
+                "linked_targets": ["code-blocking-barrier"],
+                "duration_ms": 540
+              }
+            },
+            {
+              "id": "chart-overlap-recovery",
+              "label": "Pipelined Cluster Gain",
+              "triggers": [
+                "pipelined",
+                "cluster 128",
+                "128 nodes",
+                "recover throughput",
+                "full cluster"
+              ],
+              "paraphrases": [
+                "overlapping asynchronous transfers restores high compute utilization at maximum scale"
+              ],
+              "transition": {
+                "action": "isolate_series",
+                "series": "overlap_pipelined",
+                "callout_x": "128",
+                "linked_targets": ["code-async-overlap"],
+                "duration_ms": 480
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "slide-02-dataflow",
+      "title": "Zero-Copy PCIe Gen5 to Tensor Core Dataflow",
+      "layout": "single",
+      "hotwords": ["PCIe", "DMA", "Ring Buffer", "Tensor Core", "zero copy"],
+      "elements": [
+        {
+          "id": "pdf-soc-stage",
+          "type": "pdf_hotspot",
+          "asset_path": "slides/canva_system_arch.pdf",
+          "targets": [
+            {
+              "id": "arch-dma-zoom",
+              "label": "PCIe Gen5 DMA Engine",
+              "triggers": ["dma engine", "pcie", "direct memory", "gen5 ingress"],
+              "paraphrases": [
+                "incoming network packets enter through direct memory hardware without cpu interrupts"
+              ],
+              "transition": {
+                "action": "zoom",
+                "region": { "x": 0.08, "y": 0.22, "w": 0.26, "h": 0.28 },
+                "zoom": 1.65,
+                "duration_ms": 380
+              }
+            },
+            {
+              "id": "arch-zerocopy-flow",
+              "label": "End-to-End Zero-Copy Path",
+              "triggers": ["zero copy", "dataflow", "end to end", "ring buffer", "flusso dati"],
+              "paraphrases": [
+                "follow the full packet trajectory across shared cache directly into matrix units"
+              ],
+              "transition": {
+                "action": "flow_path",
+                "waypoints": [
+                  [0.21, 0.36],
+                  [0.50, 0.36],
+                  [0.81, 0.36],
+                  [0.81, 0.69]
+                ],
+                "duration_ms": 540
+              }
+            },
+            {
+              "id": "arch-tensor-zoom",
+              "label": "FP16 Tensor Core Array",
+              "triggers": ["tensor core", "systolic array", "matrix units", "compute array"],
+              "paraphrases": [
+                "finally the systolic array consumes tiles at maximum arithmetic intensity"
+              ],
+              "transition": {
+                "action": "zoom",
+                "region": { "x": 0.68, "y": 0.54, "w": 0.26, "h": 0.32 },
+                "zoom": 1.65,
+                "duration_ms": 380
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

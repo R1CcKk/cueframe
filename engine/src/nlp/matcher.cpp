@@ -4,10 +4,130 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 
 namespace cueframe::nlp {
 
 namespace {
+
+std::vector<std::string> split_words(std::string_view normalized) {
+  std::vector<std::string> words;
+  std::size_t start = 0U;
+  while (start < normalized.size()) {
+    const std::size_t space = normalized.find(' ', start);
+    if (space == std::string_view::npos) {
+      words.emplace_back(normalized.substr(start));
+      break;
+    }
+    if (space > start) {
+      words.emplace_back(normalized.substr(start, space - start));
+    }
+    start = space + 1U;
+  }
+  return words;
+}
+
+std::optional<int> lookup_number_word(std::string_view w) noexcept {
+  struct Entry {
+    std::string_view word;
+    int value;
+  };
+  static constexpr Entry kTable[] = {
+      {"zero", 0},         {"one", 1},          {"uno", 1},          {"una", 1},
+      {"two", 2},          {"due", 2},          {"three", 3},        {"tre", 3},
+      {"four", 4},         {"quattro", 4},      {"five", 5},         {"cinque", 5},
+      {"six", 6},          {"sei", 6},          {"seven", 7},        {"sette", 7},
+      {"eight", 8},        {"otto", 8},         {"nine", 9},         {"nove", 9},
+      {"ten", 10},         {"dieci", 10},       {"eleven", 11},      {"undici", 11},
+      {"twelve", 12},      {"dodici", 12},      {"thirteen", 13},    {"tredici", 13},
+      {"fourteen", 14},    {"quattordici", 14}, {"fifteen", 15},     {"quindici", 15},
+      {"sixteen", 16},     {"sedici", 16},      {"seventeen", 17},   {"diciassette", 17},
+      {"eighteen", 18},    {"diciotto", 18},    {"nineteen", 19},    {"diciannove", 19},
+      {"twenty", 20},      {"venti", 20},       {"thirty", 30},      {"trenta", 30},
+      {"forty", 40},       {"quaranta", 40},    {"fifty", 50},       {"cinquanta", 50},
+      {"sixty", 60},       {"sessanta", 60},    {"seventy", 70},     {"settanta", 70},
+      {"eighty", 80},      {"ottanta", 80},     {"ninety", 90},      {"novanta", 90},
+      {"ventiquattro", 24},{"trentadue", 32},   {"quarantotto", 48}, {"sessantaquattro", 64},
+      {"cento", 100},      {"centoventotto", 128}, {"duecentocinquantasei", 256},
+      {"cinquecentododici", 512}, {"mille", 1000}, {"milleventiquattro", 1024},
+  };
+  for (const auto& e : kTable) {
+    if (e.word == w) {
+      return e.value;
+    }
+  }
+  return std::nullopt;
+}
+
+bool is_scale_word(std::string_view w, int& scale_out) noexcept {
+  if (w == "hundred") {
+    scale_out = 100;
+    return true;
+  }
+  if (w == "thousand") {
+    scale_out = 1000;
+    return true;
+  }
+  return false;
+}
+
+// Canonicalizes spoken English/Italian numbers ("sixteen", "sixty four", "one hundred twenty eight",
+// "sessantaquattro") into digits ("16", "64", "128") so live ASR digit formatting always matches.
+std::string canonicalize_spoken_numbers(std::string_view basic_norm) {
+  const std::vector<std::string> tokens = split_words(basic_norm);
+  if (tokens.empty()) {
+    return {};
+  }
+
+  std::string out;
+  out.reserve(basic_norm.size());
+  auto append_tok = [&](std::string_view t) {
+    if (!out.empty()) {
+      out.push_back(' ');
+    }
+    out.append(t);
+  };
+
+  std::size_t i = 0U;
+  while (i < tokens.size()) {
+    int scale = 0;
+    const auto v0 = lookup_number_word(tokens[i]);
+    const bool s0 = is_scale_word(tokens[i], scale);
+    if (!v0.has_value() && !s0) {
+      append_tok(tokens[i]);
+      ++i;
+      continue;
+    }
+
+    int total = 0;
+    int current = 0;
+    std::size_t j = i;
+    while (j < tokens.size()) {
+      const std::string_view w = tokens[j];
+      int sc = 0;
+      if (const auto val = lookup_number_word(w); val.has_value()) {
+        current += *val;
+        ++j;
+      } else if (is_scale_word(w, sc)) {
+        current = (current == 0 ? 1 : current) * sc;
+        if (sc >= 1000) {
+          total += current;
+          current = 0;
+        }
+        ++j;
+      } else if ((w == "and" || w == "e") && (j + 1U) < tokens.size() &&
+                 (lookup_number_word(tokens[j + 1U]).has_value() ||
+                  is_scale_word(tokens[j + 1U], sc))) {
+        ++j;
+      } else {
+        break;
+      }
+    }
+    append_tok(std::to_string(total + current));
+    i = j;
+  }
+  return out;
+}
 
 std::string normalize_text(std::string_view raw) {
   std::string out;
@@ -26,24 +146,7 @@ std::string normalize_text(std::string_view raw) {
   if (!out.empty() && out.back() == ' ') {
     out.pop_back();
   }
-  return out;
-}
-
-std::vector<std::string> split_words(std::string_view normalized) {
-  std::vector<std::string> words;
-  std::size_t start = 0U;
-  while (start < normalized.size()) {
-    const std::size_t space = normalized.find(' ', start);
-    if (space == std::string_view::npos) {
-      words.emplace_back(normalized.substr(start));
-      break;
-    }
-    if (space > start) {
-      words.emplace_back(normalized.substr(start, space - start));
-    }
-    start = space + 1U;
-  }
-  return words;
+  return canonicalize_spoken_numbers(out);
 }
 
 std::uint64_t fnv1a_64(std::string_view token) noexcept {
@@ -66,9 +169,120 @@ std::string strip_spaces(std::string_view s) {
   return out;
 }
 
+bool is_ascii_vowel(char c) noexcept {
+  return c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' || c == 'y';
+}
+
+// Encodes compact lowercase alphanumeric text into a pronunciation-invariant consonant/digit
+// skeleton ("throughput" -> "trpt", "trueput" -> "trpt", "gemm" -> "jm", "jam" -> "jm",
+// "nvlink" -> "nvlnk", "envylink" -> "nvlnk", "syncthreads" -> "snktrds", "sinkthreads" -> "snktrds").
+std::string build_phonetic_skeleton_compact(std::string_view compact) {
+  std::string skel;
+  skel.reserve(compact.size());
+  auto push_dedup = [&](char sym) {
+    if (skel.empty() || skel.back() != sym) {
+      skel.push_back(sym);
+    }
+  };
+
+  for (std::size_t i = 0U; i < compact.size(); ++i) {
+    const char c = compact[i];
+    const char next = (i + 1U < compact.size()) ? compact[i + 1U] : '\0';
+
+    if (std::isdigit(static_cast<unsigned char>(c)) != 0) {
+      skel.push_back(c);
+      continue;
+    }
+    if (is_ascii_vowel(c) || c == 'h') {
+      continue;
+    }
+    if (c == 't' && next == 'h') {
+      push_dedup('t');
+      ++i;
+      continue;
+    }
+    if (c == 'p' && next == 'h') {
+      push_dedup('f');
+      ++i;
+      continue;
+    }
+    if (c == 'g' && next == 'h') {
+      // Silent 'gh' after vowels ("through", "high", "weight"); initial "ghost" -> 'k'
+      if (i == 0U) {
+        push_dedup('k');
+      }
+      ++i;
+      continue;
+    }
+    if (c == 'c' && next == 'k') {
+      push_dedup('k');
+      ++i;
+      continue;
+    }
+    if (c == 'c') {
+      push_dedup((next == 'e' || next == 'i' || next == 'y') ? 's' : 'k');
+      continue;
+    }
+    if (c == 'g') {
+      push_dedup((next == 'e' || next == 'i' || next == 'y') ? 'j' : 'k');
+      continue;
+    }
+    if (c == 'q') {
+      push_dedup('k');
+      continue;
+    }
+    if (c == 'z') {
+      push_dedup('s');
+      continue;
+    }
+    if (c == 'w') {
+      push_dedup('v');
+      continue;
+    }
+    if (c == 'x') {
+      push_dedup('k');
+      push_dedup('s');
+      continue;
+    }
+    push_dedup(c);
+  }
+  return skel;
+}
+
+bool phonetic_trig_matches(std::string_view phonetic_cand, std::string_view phonetic_trig,
+                           std::size_t raw_cand_len, std::size_t raw_trig_len, float& best_inout) {
+  if (phonetic_cand.empty() || phonetic_trig.empty()) {
+    return false;
+  }
+  if (phonetic_trig.size() >= 4U) {
+    if (phonetic_cand == phonetic_trig) {
+      best_inout = std::max(best_inout, 0.92F);
+      return true;
+    }
+    const float p_sim = normalized_edit_similarity(phonetic_cand, phonetic_trig);
+    if (p_sim >= 0.85F) {
+      best_inout = std::max(best_inout, p_sim * 0.92F);
+      return true;
+    }
+    return false;
+  }
+  // Short 2-3 consonant technical terms ("gemm" -> "jm" == "jam" -> "jm"): require exact phonetic
+  // match and raw length within +-1 char to prevent false alarms on unrelated words.
+  if (phonetic_trig.size() >= 2U && raw_trig_len >= 3U && phonetic_cand == phonetic_trig) {
+    const std::size_t diff =
+        (raw_cand_len > raw_trig_len) ? (raw_cand_len - raw_trig_len) : (raw_trig_len - raw_cand_len);
+    if (diff <= 1U) {
+      best_inout = std::max(best_inout, 0.90F);
+      return true;
+    }
+  }
+  return false;
+}
+
 float best_phrase_lexical_score(std::string_view normalized_window,
                                 const std::vector<std::string>& window_words,
-                                std::string_view normalized_trigger) {
+                                std::string_view normalized_trigger,
+                                std::string_view phonetic_trigger) {
   if (normalized_trigger.empty() || normalized_window.empty()) {
     return 0.0F;
   }
@@ -94,10 +308,11 @@ float best_phrase_lexical_score(std::string_view normalized_window,
   const std::string compact_trigger = strip_spaces(normalized_trigger);
   float best = 0.0F;
 
-  // Check spans of length span_len AND (span_len + 1), comparing both spaced and space-collapsed
-  // forms so live ASR splits like "sync threads" -> "syncthreads", "a 100" -> "a100",
-  // or "s data" -> "sdata" score 1.00 immediately.
-  const std::size_t min_k = std::min(span_len, window_words.size());
+  // Check spans from max(1, span_len - 1) up to (span_len + 2) so both split words ("true put"
+  // for "throughput") and merged words ("allreduce" for "all reduce") match orthographically and
+  // phonetically.
+  const std::size_t min_k =
+      std::min((span_len > 1U) ? (span_len - 1U) : 1U, window_words.size());
   const std::size_t max_k = std::min(span_len + 2U, window_words.size());
 
   for (std::size_t k = min_k; k <= max_k; ++k) {
@@ -123,6 +338,14 @@ float best_phrase_lexical_score(std::string_view normalized_window,
           return 1.0F;
         }
         best = std::max(best, normalized_edit_similarity(compact_candidate, compact_trigger));
+
+        // Phonetic accent-invariant matching ("true put" == "throughput", "jam" == "gemm",
+        // "envy link" == "nvlink", "infinite band" ~= "infiniband").
+        if (!phonetic_trigger.empty()) {
+          const std::string phonetic_cand = build_phonetic_skeleton_compact(compact_candidate);
+          (void)phonetic_trig_matches(phonetic_cand, phonetic_trigger, compact_candidate.size(),
+                                      compact_trigger.size(), best);
+        }
       }
     }
   }
@@ -169,6 +392,11 @@ float normalized_edit_similarity(std::string_view a, std::string_view b) {
   return std::max(0.0F, 1.0F - (dist / static_cast<float>(max_len)));
 }
 
+std::string encode_technical_phonetic(std::string_view text) {
+  const std::string norm = normalize_text(text);
+  return build_phonetic_skeleton_compact(strip_spaces(norm));
+}
+
 float cosine_similarity_unit(std::span<const float> u, std::span<const float> v) noexcept {
   if (u.empty() || u.size() != v.size()) {
     return 0.0F;
@@ -197,7 +425,8 @@ std::vector<float> HashedNgramEmbedder::embed(std::string_view text) const {
   // Word unigrams (strong semantic anchor) + character 3-grams (morphological robustness).
   const std::vector<std::string> words = split_words(norm);
   for (const std::string& w : words) {
-    if (w.size() >= 3U) {
+    const bool is_num = !w.empty() && std::isdigit(static_cast<unsigned char>(w[0])) != 0;
+    if (w.size() >= 3U || is_num) {
       accumulate_feature(w, 2.0F);
     }
   }
@@ -234,6 +463,7 @@ void HybridSlideMatcher::index_slide(std::span<const SlideTargetSpec> targets) {
       const std::string norm = normalize_text(trig);
       if (!norm.empty()) {
         item.normalized_triggers.push_back(norm);
+        item.phonetic_triggers.push_back(build_phonetic_skeleton_compact(strip_spaces(norm)));
         item.positive_prototypes.push_back(embedder_.embed(norm));
       }
     }
@@ -267,8 +497,11 @@ MatchDecision HybridSlideMatcher::evaluate(std::string_view short_window,
 
   for (std::size_t idx = 0U; idx < indexed_.size(); ++idx) {
     float score = 0.0F;
-    for (const std::string& trig : indexed_[idx].normalized_triggers) {
-      score = std::max(score, best_phrase_lexical_score(norm_short, short_words, trig));
+    const auto& trigs = indexed_[idx].normalized_triggers;
+    const auto& ptrigs = indexed_[idx].phonetic_triggers;
+    for (std::size_t ti = 0U; ti < trigs.size(); ++ti) {
+      const std::string_view pt = (ti < ptrigs.size()) ? std::string_view(ptrigs[ti]) : std::string_view{};
+      score = std::max(score, best_phrase_lexical_score(norm_short, short_words, trigs[ti], pt));
     }
     if (score > best_lex) {
       second_lex = best_lex;
@@ -356,8 +589,14 @@ void HybridSlideMatcher::record_rehearsal_positive(std::string_view target_id,
   if (spoken_phrase.empty()) {
     return;
   }
+  const std::string norm = normalize_text(spoken_phrase);
+  if (norm.empty()) {
+    return;
+  }
   for (IndexedTarget& item : indexed_) {
     if (item.id == target_id) {
+      item.normalized_triggers.push_back(norm);
+      item.phonetic_triggers.push_back(build_phonetic_skeleton_compact(strip_spaces(norm)));
       item.positive_prototypes.push_back(embedder_.embed(spoken_phrase));
       return;
     }

@@ -8,12 +8,12 @@ To preserve full commercial distribution and acquisition due-diligence readiness
 | :--- | :--- | :--- | :--- |
 | Audio Capture & Resampling | `miniaudio` | MIT-0 / Public Domain | Yes |
 | Lock-Free Ring Buffer | Native `cueframe::audio::SpscRingBuffer` | Proprietary / MIT | Yes |
-| Streaming ASR & VAD | `sherpa-onnx` + `Silero VAD` | Apache-2.0 / MIT | Yes |
-| On-Device Embeddings & Reranker | `ONNX Runtime` | MIT | Yes |
+| Streaming ASR & VAD | `whisper.cpp` (v1.9.6, active) + `ggml` (v1.3.0, active) + Apple `Speech.framework` | MIT / Apple System SDK | Yes |
+| On-Device Whisper Model | OpenAI Whisper `ggml-base.bin` (downloaded locally, git-ignored) | MIT | Yes |
+| On-Device Embeddings & Reranker | Native `HashedNgramEmbedder` + `ONNX Runtime` (planned) | MIT | Yes |
 | AST Code Parsing | `tree-sitter` | MIT | Yes |
 | JSON Serialization | `simdjson` (v4.6.11, active) | Apache-2.0 | Yes |
-| Syntax Highlighting | `Shiki` + `shiki-magic-move` | MIT | Yes |
-| Dynamic Charts | `Apache ECharts` | Apache-2.0 | Yes |
-| UI Motion | `Motion` / Native CSS GPU Compositor | MIT | Yes |
+| Dynamic Charts & Camera | Native SVG2 (`pathLength`) + Web Animations API (`chart_engine.js`, `camera_engine.js`) | Proprietary / MIT | Yes |
+| UI Motion | Native CSS GPU Compositor + WAAPI | MIT | Yes |
 
 > **Checklist rule before adding any dependency or ONNX checkpoint:** verify license text, confirm absence of non-commercial clauses, pin exact version + SHA-256 hash, and record copyright notice in this file.

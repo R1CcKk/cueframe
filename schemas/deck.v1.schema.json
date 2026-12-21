@@ -80,6 +80,32 @@
         "source": { "type": "string" },
         "asset_path": { "type": "string" },
         "auto_ast": { "type": "boolean", "default": true },
+        "chart_kind": {
+          "type": "string",
+          "enum": ["bar", "line_scaling"],
+          "default": "bar"
+        },
+        "x_column": { "type": "string" },
+        "x_label": { "type": "string" },
+        "y_label": { "type": "string" },
+        "ideal_column": { "type": "string" },
+        "series_columns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "label"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+              "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "tone": {
+                "type": "string",
+                "enum": ["accent", "ok", "warn", "muted"],
+                "default": "accent"
+              }
+            }
+          }
+        },
         "targets": {
           "type": "array",
           "items": { "$ref": "#/$defs/target" }
@@ -128,7 +154,17 @@
       "properties": {
         "action": {
           "type": "string",
-          "enum": ["spotlight", "zoom", "isolate_series", "callout", "next_slide", "reset"]
+          "enum": [
+            "spotlight",
+            "zoom",
+            "isolate_series",
+            "trace_segment",
+            "callout_delta",
+            "flow_path",
+            "callout",
+            "next_slide",
+            "reset"
+          ]
         },
         "lines": {
           "type": "array",
@@ -137,6 +173,32 @@
           "items": { "type": "integer", "minimum": 1 }
         },
         "series": { "type": "string" },
+        "x_range": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "string", "minLength": 1, "maxLength": 40 }
+        },
+        "callout_x": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "linked_targets": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-_]{1,63}$"
+          }
+        },
+        "waypoints": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 8,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": { "type": "number", "minimum": 0, "maximum": 1 }
+          }
+        },
         "zoom": { "type": "number", "minimum": 1.0, "maximum": 3.0, "default": 1.12 },
         "dim_others": { "type": "number", "minimum": 0.05, "maximum": 1.0, "default": 0.25 },
         "duration_ms": { "type": "integer", "minimum": 80, "maximum": 1200, "default": 240 },

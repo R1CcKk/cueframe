@@ -102,3 +102,39 @@ CUEFRAME_TEST(transcript_buffer_reconciles_partial_hypotheses_without_duplicates
   CF_REQUIRE_EQ(buf.short_window(), std::string("and the A100 spike"));
   CF_REQUIRE_EQ(buf.medium_window(), std::string("now look at L1 cache and the A100 spike"));
 }
+
+
+#include "cueframe/asr/whisper_asr.hpp"
+
+CUEFRAME_TEST(whisper_streaming_asr_lifecycle_and_offline_decode) {
+  // Missing model must fail cleanly with a descriptive error (never crash).
+  cueframe::asr::WhisperStreamingAsr bad_asr("/tmp/nonexistent_cueframe_model.bin", "en", false);
+  const std::string err = bad_asr.start();
+  CF_REQUIRE(!err.empty());
+  CF_REQUIRE(!bad_asr.is_running());
+
+  // When whisper.cpp is compiled and local ggml-base.bin + Homebrew jfk.wav exist, verify real
+  // end-to-end GGML decoding on 16 kHz mono WAV audio.
+  const std::filesystem::path model_path =
+      std::filesystem::path(CUEFRAME_SOURCE_DIR) / "models" / "ggml-base.bin";
+  const std::filesystem::path jfk_wav("/opt/homebrew/Cellar/whisper.cpp/1.9.6/share/whisper.cpp/jfk.wav");
+  if (cueframe::asr::WhisperStreamingAsr::is_backend_compiled() &&
+      std::filesystem::exists(model_path) && std::filesystem::exists(jfk_wav)) {
+    cueframe::asr::WhisperStreamingAsr wasr(model_path, "en", /*use_gpu=*/false);
+    const std::string start_err = wasr.start();
+    CF_REQUIRE(start_err.empty());
+    CF_REQUIRE(wasr.is_running());
+
+    const std::vector<std::string> hotwords = {"country", "Americans"};
+    wasr.set_slide_hotwords(hotwords);
+
+    const auto wav = cueframe::audio::load_wav_mono_16khz(jfk_wav);
+    CF_REQUIRE(wav.ok());
+    const std::string text = wasr.transcribe_buffer_sync(wav.samples_16khz);
+    CF_REQUIRE(text.find("country") != std::string::npos ||
+               text.find("Country") != std::string::npos);
+
+    wasr.stop();
+    CF_REQUIRE(!wasr.is_running());
+  }
+}

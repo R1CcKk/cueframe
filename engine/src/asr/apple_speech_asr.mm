@@ -91,10 +91,50 @@ struct AppleSpeechAsr::Impl {
 
                          float avg_conf = 0.9F;
                          NSArray<SFTranscriptionSegment*>* segs = result.bestTranscription.segments;
+                         std::vector<std::string> alt_phrases;
+
+                         // 1. Collect N-best whole-utterance alternative transcriptions from Apple ASR.
+                         NSArray<SFTranscription*>* all_trans = result.transcriptions;
+                         if (all_trans != nil && all_trans.count > 1U) {
+                           const NSUInteger max_t = std::min<NSUInteger>(all_trans.count, 4U);
+                           for (NSUInteger ti = 1U; ti < max_t; ++ti) {
+                             NSString* alt_ns = all_trans[ti].formattedString;
+                             const char* alt_c = (alt_ns != nil) ? [alt_ns UTF8String] : nullptr;
+                             if (alt_c != nullptr && alt_c[0] != '\0') {
+                               alt_phrases.emplace_back(alt_c);
+                             }
+                           }
+                         }
+
+                         // 2. Reconstruct acoustic segment-level alternativeSubstrings over recent words
+                         //    (often holds the true technical term before Siri's LM substituted it).
                          if (segs != nil && segs.count > 0U) {
                            SFTranscriptionSegment* last_seg = segs.lastObject;
                            if (last_seg.confidence > 0.0F) {
                              avg_conf = last_seg.confidence;
+                           }
+                           const NSUInteger n_segs = segs.count;
+                           const NSUInteger start_s = (n_segs > 6U) ? (n_segs - 6U) : 0U;
+                           bool has_seg_alt = false;
+                           std::string seg_alt_window;
+                           for (NSUInteger si = start_s; si < n_segs; ++si) {
+                             SFTranscriptionSegment* s = segs[si];
+                             NSString* chosen = s.substring;
+                             if (s.alternativeSubstrings != nil &&
+                                 s.alternativeSubstrings.count > 0U) {
+                               chosen = s.alternativeSubstrings.firstObject;
+                               has_seg_alt = true;
+                             }
+                             const char* sc = (chosen != nil) ? [chosen UTF8String] : nullptr;
+                             if (sc != nullptr && sc[0] != '\0') {
+                               if (!seg_alt_window.empty()) {
+                                 seg_alt_window.push_back(' ');
+                               }
+                               seg_alt_window.append(sc);
+                             }
+                           }
+                           if (has_seg_alt && !seg_alt_window.empty()) {
+                             alt_phrases.push_back(std::move(seg_alt_window));
                            }
                          }
 
@@ -104,6 +144,7 @@ struct AppleSpeechAsr::Impl {
                              raw_self->last_emitted_text = text;
                              raw_self->pending_tokens.push_back(StreamingToken{
                                  .text = std::move(text),
+                                 .alternatives = std::move(alt_phrases),
                                  .timestamp_ms = 0,
                                  .acoustic_confidence = avg_conf,
                                  .is_stable = is_final,

@@ -61,10 +61,20 @@ if(NOT CUEFRAME_SANITIZE STREQUAL "")
 endif()
 
 find_package(simdjson CONFIG REQUIRED)
+find_package(
+  whisper
+  CONFIG
+  QUIET
+  HINTS
+    /opt/homebrew/opt/whisper.cpp/lib/cmake
+    /opt/homebrew/lib/cmake
+    /usr/local/opt/whisper.cpp/lib/cmake
+)
 
 set(
   CUEFRAME_CORE_SOURCES
   engine/src/asr/transcript_buffer.cpp
+  engine/src/asr/whisper_asr.cpp
   engine/src/audio/vad_gate.cpp
   engine/src/audio/wav_reader.cpp
   engine/src/deck/deck_loader.cpp
@@ -100,6 +110,15 @@ target_link_libraries(
   PRIVATE simdjson::simdjson
 )
 
+if(whisper_FOUND)
+  message(STATUS "Cueframe: Whisper.cpp Metal GPU backend ENABLED (${WHISPER_VERSION})")
+  target_compile_definitions(cueframe_core PRIVATE CUEFRAME_HAS_WHISPER=1)
+  target_include_directories(cueframe_core SYSTEM PRIVATE ${WHISPER_INCLUDE_DIR})
+  target_link_libraries(cueframe_core PRIVATE whisper)
+else()
+  message(STATUS "Cueframe: Whisper.cpp not found (Apple Neural Engine ASR active; run scripts/setup_whisper_m2.sh for Whisper)")
+endif()
+
 if(APPLE)
   target_link_libraries(
     cueframe_core
@@ -116,7 +135,9 @@ endif()
 add_executable(cueframe_cli engine/src/cli_main.cpp)
 target_compile_definitions(
   cueframe_cli
-  PRIVATE CUEFRAME_DEFAULT_UI_DIR="${CMAKE_CURRENT_SOURCE_DIR}/ui"
+  PRIVATE
+    CUEFRAME_DEFAULT_UI_DIR="${CMAKE_CURRENT_SOURCE_DIR}/ui"
+    CUEFRAME_DEFAULT_WHISPER_MODEL="${CMAKE_CURRENT_SOURCE_DIR}/models/ggml-base.bin"
 )
 target_link_libraries(cueframe_cli PRIVATE cueframe_core)
 

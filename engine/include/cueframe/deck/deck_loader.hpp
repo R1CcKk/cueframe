@@ -35,6 +35,11 @@ enum class ElementType {
   kPdfHotspot
 };
 
+enum class ChartKind {
+  kBar,
+  kLineScaling
+};
+
 enum class ConfirmMode {
   kAuto,
   kSoftConfirm
@@ -44,9 +49,17 @@ enum class TransitionAction {
   kSpotlight,
   kZoom,
   kIsolateSeries,
+  kTraceSegment,
+  kCalloutDelta,
+  kFlowPath,
   kCallout,
   kNextSlide,
   kReset
+};
+
+struct NormalizedPoint {
+  float x{0.0F};
+  float y{0.0F};
 };
 
 struct NormalizedRegion {
@@ -61,10 +74,25 @@ struct LineRange {
   int end_line{1};
 };
 
+struct DomainRange {
+  std::string start_x;
+  std::string end_x;
+};
+
+struct ChartSeriesColumn {
+  std::string id;
+  std::string label;
+  std::string tone{"accent"}; // "accent", "ok", "warn", "muted"
+};
+
 struct TargetTransition {
   TransitionAction action{TransitionAction::kSpotlight};
   std::optional<LineRange> lines;
   std::string series;
+  std::optional<DomainRange> x_range;
+  std::string callout_x;
+  std::vector<std::string> linked_targets;
+  std::vector<NormalizedPoint> waypoints;
   float zoom{1.12F};
   float dim_others{0.25F};
   int duration_ms{240};
@@ -85,6 +113,12 @@ struct SlideElement {
   std::string asset_path;
   std::optional<std::filesystem::path> resolved_asset_path;
   bool auto_ast{true};
+  ChartKind chart_kind{ChartKind::kBar};
+  std::string x_column;
+  std::string x_label;
+  std::string y_label;
+  std::string ideal_column;
+  std::vector<ChartSeriesColumn> series_columns;
   std::vector<DeckTarget> targets;
 };
 

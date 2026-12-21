@@ -9,6 +9,7 @@ namespace cueframe::asr {
 
 struct StreamingToken {
   std::string text;
+  std::vector<std::string> alternatives; // N-best acoustic hypotheses for accent robustness
   std::int64_t timestamp_ms{0};
   float acoustic_confidence{1.0F};
   bool is_stable{true};

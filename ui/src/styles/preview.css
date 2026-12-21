@@ -256,19 +256,45 @@
   grid-template-columns: 1fr;
 }
 
-/* Code & Chart Cards */
+/* Code & Chart Cards — Fluid Stage Choreography */
 .code-card,
 .chart-card,
 .pdf-card {
   background: var(--cf-stage-panel);
   border: 1px solid var(--cf-stage-border);
-  border-radius: 6px;
-  padding: 16px 20px;
+  border-radius: 8px;
+  padding: 18px 22px;
   display: flex;
   flex-direction: column;
   justify-content: center;
   min-height: 0;
   overflow: hidden;
+  transition: transform 540ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 540ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 540ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 540ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.code-card.is-card-focused,
+.chart-card.is-card-focused,
+.pdf-card.is-card-focused {
+  transform: scale(1.018);
+  border-color: rgba(56, 189, 248, 0.55);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(56, 189, 248, 0.16);
+}
+
+.code-card.is-card-linked,
+.chart-card.is-card-linked {
+  transform: scale(1.006);
+  border-color: rgba(245, 158, 11, 0.45);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.26);
+}
+
+.code-card.is-card-receded,
+.chart-card.is-card-receded,
+.pdf-card.is-card-receded {
+  opacity: 0.36;
+  transform: scale(0.982);
 }
 
 .pdf-card {
@@ -288,29 +314,31 @@
 .code-group {
   font-family: var(--cf-font-mono);
   font-size: 12px;
-  line-height: 1.62;
-  padding: 4px 10px;
-  margin: 1px -10px;
-  border-radius: 5px;
-  border-left: 2px solid transparent;
+  line-height: 1.64;
+  padding: 6px 12px;
+  margin: 2px -10px;
+  border-radius: 6px;
+  border-left: 3px solid transparent;
   cursor: pointer;
   white-space: pre;
   transform-origin: left center;
-  transition: opacity 220ms var(--cf-ease), transform 220ms var(--cf-ease),
-    background 220ms var(--cf-ease), border-color 220ms var(--cf-ease);
+  transition: opacity 480ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 480ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 480ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 480ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .code-group.is-plain {
   cursor: default;
 }
 
-.slide-frame.has-focus .code-group:not(.is-focused) {
-  opacity: 0.22;
+.slide-frame.has-focus .code-group:not(.is-focused):not(.is-linked-focus) {
+  opacity: 0.2;
 }
 
 .code-group.is-focused {
   opacity: 1;
-  transform: scale(1.035);
+  transform: translateX(6px) scale(1.03);
   background: var(--cf-stage-accent-soft);
   border-left-color: var(--cf-stage-accent);
 }
@@ -557,4 +585,401 @@
   font-family: var(--cf-font-mono);
   font-size: 10.5px;
   color: var(--cf-text-dim);
+}
+
+
+/* Phase 2: Linked Cross-Highlight (Code <-> Chart) */
+.code-group.is-linked-focus,
+.bar-row.is-linked-focus {
+  opacity: 0.96 !important;
+  transform: translateX(5px) scale(1.02);
+  background: rgba(245, 158, 11, 0.13);
+  border-left-color: var(--cf-signal-warn);
+}
+
+.target-pill.is-linked {
+  border-color: rgba(245, 158, 11, 0.65);
+  color: var(--cf-signal-warn);
+}
+
+/* Phase 2: Dynamic SVG Scaling Chart Engine (Camera ViewBox Zoom + Live Wavefront Redraw) */
+.scaling-hud-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.scaling-legend-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.legend-item {
+  font-size: 10.5px;
+  color: var(--cf-stage-muted);
+}
+
+.legend-item.is-ideal {
+  color: var(--cf-stage-muted);
+  opacity: 0.78;
+}
+
+.legend-item.tone-accent {
+  color: #38bdf8;
+}
+
+.legend-item.tone-ok {
+  color: #22c55e;
+}
+
+.legend-item.tone-warn {
+  color: #f59e0b;
+}
+
+.scaling-live-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  padding: 3px 9px;
+  border-radius: 4px;
+  border: 1px solid var(--cf-stage-border);
+  transition: color 360ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 360ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 360ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.scaling-live-badge.is-idle {
+  color: var(--cf-stage-muted);
+  background: transparent;
+}
+
+.scaling-live-badge.tone-accent {
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.5);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.scaling-live-badge.tone-warn {
+  color: #f59e0b;
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.13);
+}
+
+.scaling-live-badge.tone-ok {
+  color: #22c55e;
+  border-color: rgba(34, 197, 94, 0.5);
+  background: rgba(34, 197, 94, 0.12);
+}
+
+.scaling-svg-wrap {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 6px;
+}
+
+.scaling-svg {
+  width: 100%;
+  height: 100%;
+  max-height: 300px;
+}
+
+.grid-line {
+  stroke: var(--cf-stage-border);
+  stroke-width: 0.85;
+  stroke-dasharray: 2 4;
+  opacity: 0.7;
+}
+
+.axis-baseline {
+  stroke: var(--cf-stage-muted);
+  stroke-width: 1;
+  opacity: 0.45;
+}
+
+.axis-tick-text {
+  fill: var(--cf-stage-muted);
+  font-family: var(--cf-font-mono);
+  font-size: 9.5px;
+}
+
+.axis-caption-text {
+  fill: var(--cf-stage-muted);
+  font-family: var(--cf-font-mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
+
+.scaling-ideal-line {
+  fill: none;
+  stroke: var(--cf-stage-muted);
+  stroke-width: 1.4;
+  stroke-dasharray: 5 5;
+  opacity: 0.48;
+}
+
+/* Base curves turn into subtle blueprint tracks during active live redraw so the trace shines! */
+.scaling-series-layer {
+  transition: opacity 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.scaling-series-layer.is-blueprint-mode .scaling-base-path {
+  opacity: 0.13;
+  stroke-width: 1.4;
+  stroke-dasharray: 3 5;
+}
+
+.scaling-series-layer.is-blueprint-mode .scaling-node {
+  opacity: 0.14;
+}
+
+.scaling-base-path {
+  fill: none;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: opacity 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.scaling-series-group.tone-accent .scaling-base-path {
+  stroke: #38bdf8;
+}
+.scaling-series-group.tone-ok .scaling-base-path {
+  stroke: #22c55e;
+}
+.scaling-series-group.tone-warn .scaling-base-path {
+  stroke: #f59e0b;
+}
+.scaling-series-group.tone-muted .scaling-base-path {
+  stroke: #94a3b8;
+}
+
+.scaling-node {
+  stroke-width: 1.6;
+  fill: var(--cf-stage-panel);
+  transition: opacity 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.scaling-series-group.tone-accent .scaling-node {
+  stroke: #38bdf8;
+}
+.scaling-series-group.tone-ok .scaling-node {
+  stroke: #22c55e;
+}
+.scaling-series-group.tone-warn .scaling-node {
+  stroke: #f59e0b;
+}
+
+/* Completed prior segment (e.g. 1->16 stays softly lit when tracing 16->128) */
+.scaling-prior-history-path {
+  fill: none;
+  stroke: #38bdf8;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.42;
+}
+
+/* Live Growing Wavefront Curve + Outer Glow */
+.scaling-wave-glow {
+  fill: none;
+  stroke-width: 11;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.22;
+}
+.scaling-wave-glow.tone-accent {
+  stroke: #38bdf8;
+}
+.scaling-wave-glow.tone-ok {
+  stroke: #22c55e;
+}
+.scaling-wave-glow.tone-warn {
+  stroke: #f59e0b;
+}
+
+.scaling-wave-line {
+  fill: none;
+  stroke-width: 3.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.scaling-wave-line.tone-accent {
+  stroke: #38bdf8;
+}
+.scaling-wave-line.tone-ok {
+  stroke: #22c55e;
+}
+.scaling-wave-line.tone-warn {
+  stroke: #f59e0b;
+}
+
+/* Sequential Vertex Ignition */
+.scaling-pop-vertex .pop-circle {
+  fill: #0b0d10;
+  stroke-width: 2.2;
+}
+.scaling-pop-vertex.tone-accent .pop-circle {
+  stroke: #38bdf8;
+}
+.scaling-pop-vertex.tone-ok .pop-circle {
+  stroke: #22c55e;
+}
+.scaling-pop-vertex.tone-warn .pop-circle {
+  stroke: #f59e0b;
+}
+
+.pop-val-label {
+  font-family: var(--cf-font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+}
+.scaling-pop-vertex.tone-accent .pop-val-label {
+  fill: #7dd3fc;
+}
+.scaling-pop-vertex.tone-ok .pop-val-label {
+  fill: #4ade80;
+}
+.scaling-pop-vertex.tone-warn .pop-val-label {
+  fill: #fbbf24;
+}
+
+/* Leading-Edge Wavefront Beacon */
+@keyframes cf-beacon-pulse {
+  0%,
+  100% {
+    opacity: 0.28;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.scaling-beacon-halo {
+  animation: cf-beacon-pulse 1.4s ease-in-out infinite;
+}
+.scaling-beacon-halo.tone-accent {
+  fill: #38bdf8;
+}
+.scaling-beacon-halo.tone-ok {
+  fill: #22c55e;
+}
+.scaling-beacon-halo.tone-warn {
+  fill: #f59e0b;
+}
+
+.scaling-beacon-core {
+  stroke: #f8fafc;
+  stroke-width: 1.8;
+}
+.scaling-beacon-core.tone-accent {
+  fill: #38bdf8;
+}
+.scaling-beacon-core.tone-ok {
+  fill: #22c55e;
+}
+.scaling-beacon-core.tone-warn {
+  fill: #f59e0b;
+}
+
+/* Phase 2: GPU Camera Rig + Directional Dataflow Path (`flow_path`) */
+.pdf-camera-rig {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.flow-guide-track {
+  fill: none;
+  stroke: rgba(56, 189, 248, 0.18);
+  stroke-width: 2;
+  stroke-dasharray: 4 6;
+}
+
+.flow-path-glow {
+  fill: none;
+  stroke: rgba(56, 189, 248, 0.24);
+  stroke-width: 12;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.flow-path-line {
+  fill: none;
+  stroke: #38bdf8;
+  stroke-width: 3.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.flow-arrow-head {
+  fill: #38bdf8;
+}
+
+.flow-waypoint-node {
+  fill: #0b0d10;
+  stroke: #38bdf8;
+  stroke-width: 2.6;
+}
+
+.flow-packet-halo {
+  fill: rgba(56, 189, 248, 0.34);
+  animation: cf-beacon-pulse 1.3s ease-in-out infinite;
+}
+
+.flow-packet-cursor {
+  fill: #38bdf8;
+  stroke: #f8fafc;
+  stroke-width: 2;
+}
+
+
+/* Live Voice Calibration Button */
+.calibrate-btn {
+  appearance: none;
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 5px;
+  border: 1px solid var(--cf-border);
+  background: var(--cf-bg-elevated);
+  color: var(--cf-text-primary);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: border-color 220ms var(--cf-ease), background 220ms var(--cf-ease),
+    color 220ms var(--cf-ease), opacity 220ms var(--cf-ease);
+}
+
+.calibrate-btn:hover {
+  border-color: var(--cf-accent);
+  color: var(--cf-accent);
+}
+
+.calibrate-btn.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.calibrate-btn.is-armed {
+  border-color: var(--cf-signal-warn);
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--cf-signal-warn);
+}
+
+.calibrate-btn.is-learned {
+  border-color: var(--cf-signal-ok);
+  background: rgba(34, 197, 94, 0.14);
+  color: var(--cf-signal-ok);
 }

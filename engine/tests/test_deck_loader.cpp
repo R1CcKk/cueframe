@@ -131,3 +131,78 @@ CUEFRAME_TEST(deck_loader_blocks_path_traversal_and_invalid_schemas) {
   CF_REQUIRE(!ver_res.ok());
   CF_REQUIRE(ver_res.error_code == cueframe::deck::DeckErrorCode::kUnsupportedSchemaVersion);
 }
+
+
+CUEFRAME_TEST(deck_loader_loads_hpc_scaling_deck_linked_targets_and_flow_waypoints) {
+  const std::filesystem::path repo_root(CUEFRAME_SOURCE_DIR);
+  const auto res = cueframe::deck::load_deck_from_file(
+      repo_root / "examples" / "hpc_strong_scaling.deck.json", /*require_assets_exist=*/true);
+
+  CF_REQUIRE(res.ok());
+  const auto& deck = *res.deck;
+  CF_REQUIRE_EQ(deck.slides.size(), 2U);
+
+  // Slide 1: Line scaling chart + linked code-chart cross-highlighting + 100% Readiness
+  const auto& s1 = deck.slides[0];
+  CF_REQUIRE_EQ(s1.elements.size(), 2U);
+  CF_REQUIRE(s1.elements[1].chart_kind == cueframe::deck::ChartKind::kLineScaling);
+  CF_REQUIRE_EQ(s1.elements[1].ideal_column, std::string("ideal_tflops"));
+  CF_REQUIRE_EQ(s1.elements[1].series_columns.size(), 2U);
+
+  const auto* knee = s1.find_target("chart-ib-knee");
+  CF_REQUIRE(knee != nullptr);
+  CF_REQUIRE(knee->transition.action == cueframe::deck::TransitionAction::kCalloutDelta);
+  CF_REQUIRE(knee->transition.x_range.has_value());
+  CF_REQUIRE_EQ(knee->transition.x_range->start_x, std::string("16"));
+  CF_REQUIRE_EQ(knee->transition.x_range->end_x, std::string("128"));
+  CF_REQUIRE_EQ(knee->transition.callout_x, std::string("64"));
+  CF_REQUIRE_EQ(knee->transition.linked_targets.size(), 1U);
+  CF_REQUIRE_EQ(knee->transition.linked_targets[0], std::string("code-blocking-barrier"));
+
+  const cueframe::nlp::HashedNgramEmbedder embedder(256U);
+  const cueframe::nlp::SlidePreAnalyzer analyzer(embedder);
+  const auto r1 = analyzer.analyze(s1.collect_target_specs());
+  CF_REQUIRE_EQ(r1.readiness_score, 100);
+
+  // Slide 2: Camera zoom + animated hardware dataflow waypoints + 100% Readiness
+  const auto& s2 = deck.slides[1];
+  const auto* flow = s2.find_target("arch-zerocopy-flow");
+  CF_REQUIRE(flow != nullptr);
+  CF_REQUIRE(flow->transition.action == cueframe::deck::TransitionAction::kFlowPath);
+  CF_REQUIRE_EQ(flow->transition.waypoints.size(), 4U);
+  const auto r2 = analyzer.analyze(s2.collect_target_specs());
+  CF_REQUIRE_EQ(r2.readiness_score, 100);
+
+  // Broken linked_targets typo is rejected at load time.
+  const std::string broken_link_json = R"({
+    "schema_version": "1.0",
+    "id": "broken-link",
+    "title": "Broken",
+    "theme": "studio-dark",
+    "language": "en",
+    "slides": [{
+      "id": "s1",
+      "title": "S1",
+      "layout": "single",
+      "elements": [{
+        "id": "e1",
+        "type": "chart",
+        "chart_kind": "line_scaling",
+        "targets": [{
+          "id": "t1",
+          "label": "Trace",
+          "triggers": ["linear scaling"],
+          "transition": {
+            "action": "trace_segment",
+            "x_range": ["1", "16"],
+            "linked_targets": ["non-existent-id"]
+          }
+        }]
+      }]
+    }]
+  })";
+  const auto bad_link =
+      cueframe::deck::load_deck_from_string(broken_link_json, std::filesystem::temp_directory_path(), false);
+  CF_REQUIRE(!bad_link.ok());
+  CF_REQUIRE(bad_link.error_code == cueframe::deck::DeckErrorCode::kInvalidField);
+}

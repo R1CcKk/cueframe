@@ -132,3 +132,79 @@ CUEFRAME_TEST(state_machine_hysteresis_cooldown_freeze_and_manual_override) {
   CF_REQUIRE(u_manual.changed);
   CF_REQUIRE_EQ(fsm.active_target_id(), std::string("chart-a100-spike"));
 }
+
+
+CUEFRAME_TEST(matcher_canonicalizes_spoken_numbers_and_digits_bilingually) {
+  const cueframe::nlp::HashedNgramEmbedder embedder(256U);
+  cueframe::nlp::HybridSlideMatcher matcher(embedder);
+
+  const std::vector<cueframe::nlp::SlideTargetSpec> specs = {
+      {
+          .id = "chart-linear-16",
+          .label = "1->16 Linear Flow",
+          .triggers = {"sixteen gpus", "linear scaling"},
+      },
+      {
+          .id = "chart-knee-64",
+          .label = "64-GPU Knee",
+          .triggers = {"64 gpus", "infiniband"},
+      },
+      {
+          .id = "chart-pipelined-128",
+          .label = "128-GPU Async",
+          .triggers = {"128 gpus", "pipelined"},
+      },
+  };
+  matcher.index_slide(specs);
+
+  // ASR outputs digits "16 GPUs" when trigger was written "sixteen gpus":
+  const auto m16 = matcher.evaluate("from 1 up to 16 GPUs", "");
+  CF_REQUIRE_EQ(m16.target_id, std::string("chart-linear-16"));
+  CF_REQUIRE_NEAR(m16.confidence, 1.0F, 1e-4);
+
+  // ASR outputs words "sixty four gpus" (or Italian "sessantaquattro gpus") when trigger is "64 gpus":
+  const auto m64 = matcher.evaluate("at sixty four gpus we saturate", "");
+  CF_REQUIRE_EQ(m64.target_id, std::string("chart-knee-64"));
+  CF_REQUIRE_NEAR(m64.confidence, 1.0F, 1e-4);
+
+  // Compound hundred number "one hundred and twenty eight gpus" -> "128 gpus":
+  const auto m128 = matcher.evaluate("at one hundred and twenty eight gpus", "");
+  CF_REQUIRE_EQ(m128.target_id, std::string("chart-pipelined-128"));
+  CF_REQUIRE_NEAR(m128.confidence, 1.0F, 1e-4);
+}
+
+
+CUEFRAME_TEST(matcher_phonetic_accent_homophones_and_live_calibration) {
+  const cueframe::nlp::HashedNgramEmbedder embedder(256U);
+  cueframe::nlp::HybridSlideMatcher matcher(embedder);
+
+  CF_REQUIRE_EQ(cueframe::nlp::encode_technical_phonetic("throughput"),
+                cueframe::nlp::encode_technical_phonetic("true put"));
+  CF_REQUIRE_EQ(cueframe::nlp::encode_technical_phonetic("gemm"),
+                cueframe::nlp::encode_technical_phonetic("jam"));
+  CF_REQUIRE_EQ(cueframe::nlp::encode_technical_phonetic("nvlink"),
+                cueframe::nlp::encode_technical_phonetic("envy link"));
+
+  const std::vector<cueframe::nlp::SlideTargetSpec> specs = {
+      {.id = "t-throughput", .label = "Throughput", .triggers = {"throughput"}},
+      {.id = "t-gemm", .label = "GEMM", .triggers = {"gemm"}},
+      {.id = "t-nvlink", .label = "NVLink", .triggers = {"nvlink"}},
+  };
+  matcher.index_slide(specs);
+
+  // Typical ASR substitutions of Italian-accented technical English:
+  CF_REQUIRE_EQ(matcher.evaluate("look how the true put grows", "").target_id,
+                std::string("t-throughput"));
+  CF_REQUIRE_EQ(matcher.evaluate("we launch the jam kernel", "").target_id, std::string("t-gemm"));
+  CF_REQUIRE_EQ(matcher.evaluate("bandwidth over envy link", "").target_id,
+                std::string("t-nvlink"));
+
+  // Unrelated speech must still be rejected as background.
+  CF_REQUIRE(matcher.evaluate("good morning everyone welcome", "").target_id.empty());
+
+  // Live calibration: a totally garbled transcription becomes an active trigger once learned.
+  CF_REQUIRE(matcher.evaluate("in feeny bend wall", "").target_id.empty());
+  matcher.record_rehearsal_positive("t-nvlink", "in feeny bend wall");
+  CF_REQUIRE_EQ(matcher.evaluate("so the in feeny bend wall appears", "").target_id,
+                std::string("t-nvlink"));
+}
