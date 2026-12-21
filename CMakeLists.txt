@@ -79,6 +79,7 @@ set(
   engine/src/audio/vad_gate.cpp
   engine/src/audio/wav_reader.cpp
   engine/src/deck/deck_loader.cpp
+  engine/src/import/pptx_converter.cpp
   engine/src/import/slide_importer.cpp
   engine/src/ipc/local_bridge_server.cpp
   engine/src/security/security.cpp
@@ -134,7 +135,9 @@ if(APPLE)
       "-framework AVFoundation"
       "-framework Speech"
       "-framework CoreGraphics"
+      "-framework ImageIO"
       "-framework PDFKit"
+      "-framework UniformTypeIdentifiers"
       "-framework Vision"
   )
 endif()

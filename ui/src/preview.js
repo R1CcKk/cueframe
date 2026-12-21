@@ -130,6 +130,7 @@ const slideGridEl = document.getElementById("slide-grid");
 const slideTitleEl = document.getElementById("slide-title");
 const slideIndexEl = document.getElementById("slide-index");
 const slidesListEl = document.getElementById("slides-list");
+const slidesCountLabelEl = document.getElementById("slides-count-label");
 const targetPillsEl = document.getElementById("target-pills");
 const deckLabelEl = document.getElementById("deck-label");
 const deckFooterEl = document.getElementById("deck-footer-title");
@@ -338,39 +339,104 @@ function switchSlideByOffset(delta) {
   activeTargetId = null;
   activeConfidence = null;
   rebuildSlideDom();
-  sendCommand({ type: "load_slide", slide_id: nextSlide.id });
+  if (!studioEditor || !studioEditor.isDirty()) {
+    sendCommand({ type: "load_slide", slide_id: nextSlide.id });
+  }
+}
+
+function friendlyActionLabel(action) {
+  switch (action) {
+    case "zoom":
+      return "Zoom";
+    case "flow_path":
+      return "Flow";
+    case "spotlight":
+      return "Focus";
+    case "trace_segment":
+      return "Trace";
+    case "callout_delta":
+      return "Gap";
+    case "isolate_series":
+      return "Compare";
+    case "next_slide":
+      return "Next";
+    default:
+      return action || "Cue";
+  }
 }
 
 function rebuildSlideDom() {
   const slide = getActiveSlide();
-  deckLabelEl.textContent = deck.id;
+  deckLabelEl.textContent = deck.title || deck.id;
   deckFooterEl.textContent = deck.title.toUpperCase();
   slideTitleEl.textContent = slide.title;
+
+  // Original imported slides (PPTX / PDF) fill the entire 16:9 stage edge-to-edge
+  // with zero Cueframe header/footer/card chrome so original graphics stay 100% intact.
+  const isOriginalSlide =
+    Array.isArray(slide.elements) &&
+    slide.elements.length === 1 &&
+    (slide.elements[0].type === "pdf_hotspot" || slide.elements[0].type === "diagram_hotspot") &&
+    Boolean(slide.elements[0].asset_path);
+  slideFrameEl.classList.toggle("is-original-slide", isOriginalSlide);
 
   const sIdx = deck.slides.findIndex((s) => s.id === slide.id);
   slideIndexEl.textContent = `${String(sIdx + 1).padStart(2, "0")} / ${String(
     deck.slides.length
   ).padStart(2, "0")}`;
+  if (slidesCountLabelEl) {
+    slidesCountLabelEl.textContent = `SLIDES (${deck.slides.length})`;
+  }
   slideGridEl.setAttribute("data-layout", slide.layout || "single");
 
-  // Rebuild left slide list
+  // Rebuild left scrollable slide navigator with live slide thumbnails for PDF/PPTX slides
   slidesListEl.textContent = "";
   deck.slides.forEach((s, idx) => {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = s.id === slide.id ? "slide-thumb is-active" : "slide-thumb";
+
+    const pdfEl = (s.elements || []).find(
+      (e) => (e.type === "pdf_hotspot" || e.type === "diagram_hotspot") && e.asset_path
+    );
+    if (pdfEl && isConnected) {
+      const thumbWrap = document.createElement("div");
+      thumbWrap.className = "slide-thumb-preview";
+      const thumbImg = document.createElement("img");
+      thumbImg.className = "slide-thumb-img";
+      thumbImg.setAttribute("loading", "lazy");
+      thumbImg.setAttribute("alt", s.title || `Slide ${idx + 1}`);
+      thumbImg.setAttribute(
+        "src",
+        `/deck-pdf-page?asset=${encodeURIComponent(pdfEl.asset_path)}&page=${Math.max(
+          1,
+          Number(pdfEl.page) || 1
+        )}&w=420`
+      );
+      thumbWrap.appendChild(thumbImg);
+      btn.appendChild(thumbWrap);
+    }
+
+    const meta = document.createElement("div");
+    meta.className = "slide-thumb-meta";
     const num = document.createElement("span");
+    num.className = "slide-thumb-num mono";
     num.textContent = String(idx + 1).padStart(2, "0");
     const name = document.createElement("span");
-    name.textContent = s.title.slice(0, 10);
-    btn.appendChild(num);
-    btn.appendChild(name);
+    name.className = "slide-thumb-title";
+    name.textContent = s.title || `Slide ${idx + 1}`;
+    meta.appendChild(num);
+    meta.appendChild(name);
+    btn.appendChild(meta);
+
     btn.addEventListener("click", () => {
       activeSlideId = s.id;
       activeTargetId = null;
       activeConfidence = null;
       rebuildSlideDom();
-      sendCommand({ type: "load_slide", slide_id: s.id });
+      if (!studioEditor || !studioEditor.isDirty()) {
+        sendCommand({ type: "load_slide", slide_id: s.id });
+      }
     });
     slidesListEl.appendChild(btn);
   });
@@ -402,25 +468,36 @@ function rebuildSlideDom() {
     }
   });
 
-  // Rebuild right target pills
+  // Rebuild right voice-cue pills (or helpful empty-state prompt on freshly imported slides)
   targetPillsEl.textContent = "";
   const flat = getSlideTargetsFlat(slide);
-  flat.forEach((entry, idx) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "target-pill";
-    btn.setAttribute("data-pill", entry.target.id);
+  if (flat.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "empty-cues-hint";
+    empty.textContent = isOriginalSlide
+      ? "No cues on this slide yet. Click '+ Zoom Box' to draw a focus area, or 'Auto-Detect M2'."
+      : "No cues on this slide yet. Click '+ Add Cue' above.";
+    targetPillsEl.appendChild(empty);
+  } else {
+    flat.forEach((entry, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "target-pill";
+      btn.setAttribute("data-pill", entry.target.id);
 
-    const left = document.createElement("span");
-    left.textContent = `${idx + 1}  ${entry.target.label}`;
-    const right = document.createElement("span");
-    right.textContent = entry.target.transition.action;
-    btn.appendChild(left);
-    btn.appendChild(right);
+      const left = document.createElement("span");
+      left.className = "pill-name";
+      left.textContent = `${idx + 1}. ${entry.target.label}`;
+      const right = document.createElement("span");
+      right.className = "pill-badge mono";
+      right.textContent = friendlyActionLabel(entry.target.transition.action);
+      btn.appendChild(left);
+      btn.appendChild(right);
 
-    btn.addEventListener("click", () => triggerManualFocus(entry.target.id));
-    targetPillsEl.appendChild(btn);
-  });
+      btn.addEventListener("click", () => triggerManualFocus(entry.target.id));
+      targetPillsEl.appendChild(btn);
+    });
+  }
 
   updateFocusClasses();
 }
@@ -434,7 +511,7 @@ function updateFocusClasses() {
   });
 
   document.getElementById("theme-toggle").textContent =
-    stageTheme === "studio-dark" ? "STAGE: DARK" : "STAGE: PAPER";
+    stageTheme === "studio-dark" ? "Dark Stage" : "Paper Stage";
 
   statusDotEl.classList.toggle("is-frozen", isFrozen);
   statusTextEl.textContent = isFrozen ? "FROZEN" : "LIVE";
@@ -479,8 +556,34 @@ function updateFocusClasses() {
 
   document.querySelectorAll("[data-target-el]").forEach((node) => {
     const tid = node.getAttribute("data-target-el");
-    node.classList.toggle("is-focused", tid === activeTargetId);
-    node.classList.toggle("is-linked-focus", linkedSet.has(tid));
+    const isFocused = tid === activeTargetId;
+    const isLinked = linkedSet.has(tid);
+    node.classList.toggle("is-focused", isFocused);
+    node.classList.toggle("is-linked-focus", isLinked);
+
+    // Apply genuine WAAPI zoom to focused code blocks directly honoring target.transition.zoom!
+    if (node.classList.contains("code-group") && typeof node.animate === "function") {
+      if (isFocused && activeTargetObj) {
+        const z = Math.max(1.0, Math.min(1.45, Number(activeTargetObj.transition.zoom) || 1.1));
+        node.animate([{ transform: `translateX(8px) scale(${z.toFixed(3)})` }], {
+          duration: 420,
+          easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+          fill: "forwards",
+        });
+      } else if (isLinked) {
+        node.animate([{ transform: "translateX(5px) scale(1.03)" }], {
+          duration: 420,
+          easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+          fill: "forwards",
+        });
+      } else {
+        node.animate([{ transform: "translateX(0px) scale(1)" }], {
+          duration: 380,
+          easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+          fill: "forwards",
+        });
+      }
+    }
   });
 
   document.querySelectorAll("[data-pill]").forEach((pill) => {
@@ -574,10 +677,29 @@ function initLiveBridge() {
       connBadgeEl.textContent = "ENGINE LIVE";
       connBadgeEl.classList.add("is-connected");
 
-      deck = msg.deck;
+      // Preserve any unsaved in-browser edits/imports across Cmd+R within the SAME live CLI session
+      let restoredDraft = false;
+      try {
+        const rawDraft = sessionStorage.getItem(`cf_draft_${sessionTokenValue}`);
+        if (rawDraft) {
+          const parsedDraft = JSON.parse(rawDraft);
+          if (parsedDraft && parsedDraft.deck && Array.isArray(parsedDraft.deck.slides) && parsedDraft.deck.slides.length > 0) {
+            deck = parsedDraft.deck;
+            activeSlideId = parsedDraft.activeSlideId || deck.slides[0].id;
+            restoredDraft = true;
+            if (studioEditor) {
+              studioEditor.markDirty(true);
+            }
+          }
+        }
+      } catch (_) {}
+
+      if (!restoredDraft) {
+        deck = msg.deck;
+        activeSlideId = msg.slide_id || deck.slides[0].id;
+      }
       stageTheme = deck.theme || "studio-dark";
-      activeSlideId = msg.slide_id || deck.slides[0].id;
-      activeTargetId = msg.target_id || null;
+      activeTargetId = restoredDraft ? null : (msg.target_id || null);
       isFrozen = Boolean(msg.frozen);
 
       const score = typeof msg.readiness_score === "number" ? msg.readiness_score : 100;
@@ -744,7 +866,9 @@ if (window.CueframeStudioEditor) {
       activeTargetId = null;
       activeConfidence = null;
       rebuildSlideDom();
-      sendCommand({ type: "load_slide", slide_id: sid });
+      if (!studioEditor || !studioEditor.isDirty()) {
+        sendCommand({ type: "load_slide", slide_id: sid });
+      }
     },
     rebuildAndKeepFocus: () => rebuildSlideDom(),
     replayTargetAnimation: (tid) => {
@@ -754,6 +878,13 @@ if (window.CueframeStudioEditor) {
         activeTargetId = tid;
         activeConfidence = 1.0;
         updateFocusClasses();
+      });
+    },
+    setProposedRegions: (regions) => {
+      elementControllers.forEach((ctrl) => {
+        if (typeof ctrl.setProposedRegions === "function") {
+          ctrl.setProposedRegions(regions);
+        }
       });
     },
     isConnected: () => isConnected,

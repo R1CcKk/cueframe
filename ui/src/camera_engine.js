@@ -1,6 +1,6 @@
-// Cueframe GPU Camera Pan & Zoom + Hardware Dataflow Path Engine (100% strict CSP, zero inline styles).
-// Drives silky 60/120fps Web Animations API compositor transforms on PDF/diagram stages and
-// renders true progressive wavefront flow paths (`flow_path` waypoints) with sequential node ignition.
+// Cueframe GPU Camera Pan & Zoom + Spotlight Mask + Hardware Dataflow Path Engine (100% strict CSP).
+// Uses isolated single-page PNG renders (/deck-pdf-page?asset=...&page=N) so every slide displays
+// strictly ONE page as a native GPU texture with silky 120fps Web Animations API zoom & pan.
 
 (function () {
   const SVG_NS = "http://www.w3.org/2000/svg";
@@ -29,8 +29,7 @@
     if (!region) {
       return "translate3d(0%, 0%, 0) scale(1)";
     }
-    const fitZoom = Math.min(0.76 / Math.max(0.08, region.w), 0.76 / Math.max(0.08, region.h));
-    const z = clamp(requestedZoom || fitZoom, 1.0, 2.65);
+    const z = clamp(Number(requestedZoom) || 1.6, 1.0, 2.8);
     if (z <= 1.01) {
       return "translate3d(0%, 0%, 0) scale(1)";
     }
@@ -89,15 +88,28 @@
     return { partial, tip: pts[pts.length - 1], fractions };
   }
 
+  function transitionSignature(t) {
+    if (!t) {
+      return "overview";
+    }
+    const tr = t.transition || {};
+    const reg = tr.region ? `${tr.region.x},${tr.region.y},${tr.region.w},${tr.region.h}` : "";
+    const wps = Array.isArray(tr.waypoints) ? JSON.stringify(tr.waypoints) : "";
+    return `${t.id}|${tr.action}|${tr.zoom || 1}|${reg}|${wps}`;
+  }
+
   window.CueframeCameraEngine = {
     buildPdfStageElement(el, options) {
       const card = document.createElement("div");
       card.className = "pdf-card";
       card.setAttribute("data-element-card", el.id);
 
+      const pageNum = Math.max(1, Number(el.page) || 1);
       const tag = document.createElement("div");
       tag.className = "card-tag";
-      tag.textContent = el.asset_path ? `ARCHITECTURE STAGE · ${el.asset_path}` : "DIAGRAM STAGE";
+      tag.textContent = el.asset_path
+        ? `SLIDE STAGE · ${el.asset_path} (P.${pageNum})`
+        : "DIAGRAM STAGE";
       card.appendChild(tag);
 
       const stageWrap = document.createElement("div");
@@ -107,18 +119,28 @@
       cameraRig.className = "pdf-camera-rig";
 
       if (el.asset_path) {
-        const obj = document.createElement("object");
-        obj.setAttribute("type", "application/pdf");
-        const pdfSrc = options.isConnected
-          ? `/deck-asset/${el.asset_path}`
-          : `../examples/${el.asset_path}`;
-        const pageNum = Math.max(1, Number(el.page) || 1);
-        obj.setAttribute(
-          "data",
-          `${pdfSrc}#page=${pageNum}&toolbar=0&navpanes=0&scrollbar=0&view=Fit`
-        );
-        obj.className = "pdf-embed";
-        cameraRig.appendChild(obj);
+        if (options.isConnected) {
+          // Crisp single-page PNG rendered by macOS PDFKit + CoreGraphics:
+          // guarantees zero multi-page bleed, exact 1:1 coordinate lock, and 120fps GPU zoom.
+          const img = document.createElement("img");
+          img.className = "pdf-embed is-raster";
+          img.setAttribute("alt", el.asset_path);
+          img.setAttribute(
+            "src",
+            `/deck-pdf-page?asset=${encodeURIComponent(el.asset_path)}&page=${pageNum}`
+          );
+          cameraRig.appendChild(img);
+        } else {
+          cameraRig.classList.add("is-fallback-obj");
+          const obj = document.createElement("object");
+          obj.setAttribute("type", "application/pdf");
+          obj.setAttribute(
+            "data",
+            `../examples/${el.asset_path}#page=${pageNum}&toolbar=0&navpanes=0&scrollbar=0&view=Fit`
+          );
+          obj.className = "pdf-embed";
+          cameraRig.appendChild(obj);
+        }
       }
 
       const svg = svgEl("svg", {
@@ -127,19 +149,47 @@
         class: "hotspot-overlay-svg",
       });
 
+      const maskId = `cf-spot-mask-${el.id}-${pageNum}`;
       const defs = svgEl("defs");
+
       const marker = svgEl("marker", {
         id: `cf-flow-arrow-${el.id}`,
         viewBox: "0 0 10 10",
         refX: "8",
         refY: "5",
-        markerWidth: "6",
-        markerHeight: "6",
+        markerWidth: "7",
+        markerHeight: "7",
         orient: "auto-start-reverse",
       });
       marker.appendChild(svgEl("path", { d: "M 0 1 L 10 5 L 0 9 z", class: "flow-arrow-head" }));
       defs.appendChild(marker);
+
+      // Spotlight SVG mask: dims everything OUTSIDE the active zoom region!
+      const spotMask = svgEl("mask", { id: maskId });
+      spotMask.appendChild(
+        svgEl("rect", { x: 0, y: 0, width: STAGE_W, height: STAGE_H, fill: "#ffffff" })
+      );
+      const spotCutout = svgEl("rect", {
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+        rx: 10,
+        fill: "#000000",
+      });
+      spotMask.appendChild(spotCutout);
+      defs.appendChild(spotMask);
       svg.appendChild(defs);
+
+      const dimBackdrop = svgEl("rect", {
+        x: 0,
+        y: 0,
+        width: STAGE_W,
+        height: STAGE_H,
+        mask: `url(#${maskId})`,
+        class: "spotlight-dim-backdrop",
+      });
+      svg.appendChild(dimBackdrop);
 
       (el.targets || []).forEach((t) => {
         if (!t.transition || !t.transition.region) {
@@ -159,8 +209,8 @@
         rect.addEventListener("click", () => options.onTargetClick(t.id));
 
         const lbl = svgEl("text", {
-          x: Math.round(r.x * STAGE_W) + 14,
-          y: Math.round(r.y * STAGE_H) + 24,
+          x: Math.round(r.x * STAGE_W) + 12,
+          y: Math.round(r.y * STAGE_H) + 22,
           class: "hotspot-label",
         });
         lbl.textContent = t.label;
@@ -298,7 +348,7 @@
       card.appendChild(stageWrap);
 
       let currentTransform = "translate3d(0%, 0%, 0) scale(1)";
-      let currentActiveId = null;
+      let currentSig = "overview";
       let flowRafId = null;
 
       function animateCameraTo(nextTransform, durationMs) {
@@ -319,13 +369,12 @@
       function applyTransition(activeTarget) {
         const belongs =
           activeTarget && (el.targets || []).some((t) => t.id === activeTarget.id);
-        const nextId = belongs ? activeTarget.id : null;
+        const nextSig = belongs ? transitionSignature(activeTarget) : "overview";
 
-        // IDEMPOTENCY GUARD: never cancel in-flight camera zoom or flow draw on 120ms status ticks!
-        if (nextId === currentActiveId) {
+        if (nextSig === currentSig) {
           return;
         }
-        currentActiveId = nextId;
+        currentSig = nextSig;
 
         if (flowRafId !== null) {
           cancelAnimationFrame(flowRafId);
@@ -334,34 +383,47 @@
         flowLayer.textContent = "";
 
         if (!belongs) {
-          animateCameraTo("translate3d(0%, 0%, 0) scale(1)", 640);
+          dimBackdrop.classList.remove("is-active");
+          spotCutout.setAttribute("width", "0");
+          spotCutout.setAttribute("height", "0");
+          animateCameraTo("translate3d(0%, 0%, 0) scale(1)", 620);
           return;
         }
 
         const tr = activeTarget.transition || {};
-        const camDur = Math.max(580, Math.min(1100, (Number(tr.duration_ms) || 360) * 1.9));
+        const camDur = Math.max(520, Math.min(1000, (Number(tr.duration_ms) || 360) * 1.8));
 
-        if (tr.region && (tr.action === "zoom" || (tr.zoom && tr.zoom > 1.05))) {
-          const nextMatrix = computeClampedCameraTransform(tr.region, tr.zoom || 1.55);
-          animateCameraTo(nextMatrix, camDur);
+        // Mode A: Camera Zoom + Spotlight Vignette Mask
+        if (tr.region && tr.action !== "flow_path") {
+          const r = tr.region;
+          spotCutout.setAttribute("x", String(Math.round(r.x * STAGE_W)));
+          spotCutout.setAttribute("y", String(Math.round(r.y * STAGE_H)));
+          spotCutout.setAttribute("width", String(Math.round(r.w * STAGE_W)));
+          spotCutout.setAttribute("height", String(Math.round(r.h * STAGE_H)));
+          dimBackdrop.classList.add("is-active");
+
+          const requestedZoom = Number(tr.zoom) || 1.65;
+          animateCameraTo(computeClampedCameraTransform(r, requestedZoom), camDur);
         } else {
-          animateCameraTo("translate3d(0%, 0%, 0) scale(1)", 640);
+          dimBackdrop.classList.remove("is-active");
+          spotCutout.setAttribute("width", "0");
+          spotCutout.setAttribute("height", "0");
+          animateCameraTo("translate3d(0%, 0%, 0) scale(1)", 580);
         }
 
-        if (Array.isArray(tr.waypoints) && tr.waypoints.length >= 2) {
+        // Mode B: Precision Hardware/Software Signal Bus Trace (`flow_path`)
+        // Minimal engineering aesthetic: zero giant numbered balls, zero distracting banners,
+        // calm deliberate draw followed by a subtle slow directional pulse along the trace.
+        if (tr.action === "flow_path" && Array.isArray(tr.waypoints) && tr.waypoints.length >= 2) {
           const pts = tr.waypoints.map((pair) => ({
             px: pair[0] * STAGE_W,
             py: pair[1] * STAGE_H,
           }));
 
-          // Faint guide track + live growing glow & arrow path
-          flowLayer.appendChild(
-            svgEl("path", {
-              d: buildPathD(pts),
-              class: "flow-guide-track",
-            })
-          );
+          // Subtle dashed guide track showing the bus route
+          flowLayer.appendChild(svgEl("path", { d: buildPathD(pts), class: "flow-guide-track" }));
 
+          // Soft glow + crisp 3px signal line ending in a clean directional arrowhead
           const glowTrack = svgEl("path", { d: "", class: "flow-path-glow" });
           const mainPath = svgEl("path", {
             d: "",
@@ -371,65 +433,87 @@
           flowLayer.appendChild(glowTrack);
           flowLayer.appendChild(mainPath);
 
-          const initialSlice = sliceWaypointsAtProgress(pts, 0);
-          const wpNodes = pts.map((p, idx) => {
-            const c = svgEl("circle", {
-              cx: p.px.toFixed(1),
-              cy: p.py.toFixed(1),
-              r: idx === 0 || idx === pts.length - 1 ? "7" : "5.5",
-              opacity: "0",
-              class: "flow-waypoint-node",
-            });
-            flowLayer.appendChild(c);
-            return { node: c, triggerT: initialSlice.fractions[idx] };
-          });
+          // Tiny precision solder-pad anchor at origin point only
+          flowLayer.appendChild(
+            svgEl("circle", {
+              cx: pts[0].px.toFixed(1),
+              cy: pts[0].py.toFixed(1),
+              r: "4",
+              class: "flow-origin-pin",
+            })
+          );
 
-          const packetHalo = svgEl("circle", {
+          // Small calm traveling signal pulse (no giant pulsing orb)
+          const pulseDot = svgEl("circle", {
             cx: pts[0].px.toFixed(1),
             cy: pts[0].py.toFixed(1),
-            r: "13",
-            class: "flow-packet-halo",
-          });
-          const packetDot = svgEl("circle", {
-            cx: pts[0].px.toFixed(1),
-            cy: pts[0].py.toFixed(1),
-            r: "6.5",
+            r: "4.2",
             class: "flow-packet-cursor",
           });
-          flowLayer.appendChild(packetHalo);
-          flowLayer.appendChild(packetDot);
+          flowLayer.appendChild(pulseDot);
 
+          const fullPathD = buildPathD(pts);
           const t0 = performance.now();
-          const flowDur = 1220;
+          const drawDur = 1750;
+          const pulseLoopDur = 2600;
 
           const tick = (now) => {
-            const rawT = Math.min(1, (now - t0) / flowDur);
-            const ez = easeInOutCubic(rawT);
-            const { partial, tip } = sliceWaypointsAtProgress(pts, ez);
-            const dStr = buildPathD(partial);
-            glowTrack.setAttribute("d", dStr);
-            mainPath.setAttribute("d", dStr);
-
-            packetHalo.setAttribute("cx", tip.px.toFixed(1));
-            packetHalo.setAttribute("cy", tip.py.toFixed(1));
-            packetDot.setAttribute("cx", tip.px.toFixed(1));
-            packetDot.setAttribute("cy", tip.py.toFixed(1));
-
-            wpNodes.forEach((wp) => {
-              if (ez >= wp.triggerT - 0.02) {
-                const alpha = Math.min(1, (ez - (wp.triggerT - 0.02)) / 0.12);
-                wp.node.setAttribute("opacity", alpha.toFixed(2));
-              }
-            });
-
-            if (rawT < 1) {
-              flowRafId = requestAnimationFrame(tick);
+            const elapsed = now - t0;
+            if (elapsed <= drawDur) {
+              const rawT = Math.min(1, elapsed / drawDur);
+              const ez = easeInOutCubic(rawT);
+              const { partial, tip } = sliceWaypointsAtProgress(pts, ez);
+              const dStr = buildPathD(partial);
+              glowTrack.setAttribute("d", dStr);
+              mainPath.setAttribute("d", dStr);
+              pulseDot.setAttribute("cx", tip.px.toFixed(1));
+              pulseDot.setAttribute("cy", tip.py.toFixed(1));
+              pulseDot.setAttribute("opacity", "1");
             } else {
-              flowRafId = null;
+              glowTrack.setAttribute("d", fullPathD);
+              mainPath.setAttribute("d", fullPathD);
+              const loopT = ((elapsed - drawDur) % pulseLoopDur) / pulseLoopDur;
+              const { tip } = sliceWaypointsAtProgress(pts, easeInOutCubic(loopT));
+              pulseDot.setAttribute("cx", tip.px.toFixed(1));
+              pulseDot.setAttribute("cy", tip.py.toFixed(1));
+              // Fade gently at both ends of the bus for calm continuity
+              const edgeFade = Math.min(1, loopT * 6, (1 - loopT) * 6);
+              pulseDot.setAttribute("opacity", (edgeFade * 0.85).toFixed(2));
             }
+            flowRafId = requestAnimationFrame(tick);
           };
           flowRafId = requestAnimationFrame(tick);
         }
+      }
+
+      function setProposedRegions(regions) {
+        draftLayer.textContent = "";
+        if (!Array.isArray(regions) || regions.length === 0) {
+          return;
+        }
+        regions.forEach((r, idx) => {
+          const rx = Math.round(r.x * STAGE_W);
+          const ry = Math.round(r.y * STAGE_H);
+          const rw = Math.round(r.w * STAGE_W);
+          const rh = Math.round(r.h * STAGE_H);
+          draftLayer.appendChild(
+            svgEl("rect", {
+              x: rx,
+              y: ry,
+              width: rw,
+              height: rh,
+              rx: 8,
+              class: "proposed-detect-rect",
+            })
+          );
+          const lbl = svgEl("text", {
+            x: rx + 10,
+            y: ry + 20,
+            class: "proposed-detect-label",
+          });
+          lbl.textContent = `${idx + 1}. ${r.label || "Region"}`;
+          draftLayer.appendChild(lbl);
+        });
       }
 
       return {
@@ -439,6 +523,7 @@
             return Boolean(tid && (el.targets || []).some((t) => t.id === tid));
           },
           applyTransition,
+          setProposedRegions,
         },
       };
     },

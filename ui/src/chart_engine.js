@@ -574,16 +574,22 @@
       currentViewBox = { ...FULL_VIEWBOX };
     }
 
-    // Computes zoomed SVG camera viewBox framing the active segment (plus ideal line if callout_delta)
-    function computeTargetCameraViewBox(segmentPts, action, idealSlice) {
+    // Computes zoomed SVG camera viewBox directly honoring `requestedZoom` (1.0x..2.8x)!
+    function computeTargetCameraViewBox(segmentPts, action, idealSlice, requestedZoom) {
       if (!segmentPts || segmentPts.length === 0) {
         return { ...FULL_VIEWBOX };
       }
-      // If isolating a full curve from start to end, zoom gently into the plot area
-      const isFullSpan =
-        segmentPts.length >= Math.max(2, dataset.rows.length - 1) && action === "isolate_series";
-      if (isFullSpan) {
-        return { x: 16, y: 6, w: W - 24, h: H - 14 };
+
+      const zReq = Number(requestedZoom);
+      const hasExplicitZoom = Number.isFinite(zReq) && zReq >= 1.0;
+
+      // In isolate_series, stay wide by default so the full multi-curve comparison is clear,
+      // unless the user explicitly sets ZOOM > 1.25.
+      if (action === "isolate_series" && (!hasExplicitZoom || zReq <= 1.25)) {
+        return { ...FULL_VIEWBOX };
+      }
+      if (hasExplicitZoom && zReq <= 1.02) {
+        return { ...FULL_VIEWBOX };
       }
 
       let minX = Infinity;
@@ -602,34 +608,23 @@
       if (action === "callout_delta" && idealSlice && idealSlice.length > 0) {
         idealSlice.forEach(includePt);
       }
-      // Always include the X-axis baseline under the segment so X ticks stay visible!
       const axisBottom = PAD_T + PLOT_H + 24;
       maxY = Math.max(maxY, axisBottom);
 
-      const spanW = Math.max(150, maxX - minX);
-      const spanH = Math.max(115, maxY - minY);
-
-      const padX = spanW * 0.24 + 34;
-      const padTop = spanH * 0.24 + 18;
-      const padBottom = 14;
-
-      let vw = spanW + padX * 2;
-      let vh = spanH + padTop + padBottom;
-
-      // Preserve chart aspect ratio W / H so axes never stretch or distort!
-      const aspect = W / H;
-      if (vw / vh < aspect) {
-        vw = vh * aspect;
-      } else {
-        vh = vw / aspect;
-      }
-
-      // Cap maximum zoom to ~2.25x so context remains clear and crisp
-      vw = Math.max(W * 0.45, Math.min(W, vw));
-      vh = vw / aspect;
-
       const cx = (minX + maxX) / 2;
-      const cy = (minY - padTop * 0.35 + maxY) / 2;
+      const cy = (minY + maxY) / 2;
+
+      const aspect = W / H;
+      let vw;
+      if (hasExplicitZoom && zReq > 1.02) {
+        vw = W / Math.min(2.8, zReq);
+      } else {
+        const spanW = Math.max(150, maxX - minX) + 96;
+        const spanH = Math.max(115, maxY - minY) + 46;
+        vw = Math.max(spanW, spanH * aspect);
+        vw = Math.max(W * 0.42, Math.min(W, vw));
+      }
+      const vh = vw / aspect;
       const vx = Math.max(0, Math.min(W - vw, cx - vw / 2));
       const vy = Math.max(0, Math.min(H - vh, cy - vh / 2));
 
@@ -722,19 +717,28 @@
       rafId = requestAnimationFrame(step);
     }
 
+    function buildTargetSig(t) {
+      if (!t) {
+        return null;
+      }
+      const tr = t.transition || {};
+      const xr = Array.isArray(tr.x_range) ? tr.x_range.join("-") : "";
+      return `${t.id}|${tr.action}|${tr.zoom || ""}|${tr.series || ""}|${xr}|${tr.callout_x || ""}`;
+    }
+
     function applyTransition(activeTarget) {
       if (!svgNode || !liveLayer) {
         return;
       }
       const belongs =
         activeTarget && (el.targets || []).some((t) => t.id === activeTarget.id);
-      const nextId = belongs ? activeTarget.id : null;
+      const nextSig = belongs ? buildTargetSig(activeTarget) : null;
 
-      // CRITICAL IDEMPOTENCY GUARD: never restart or interrupt an active animation on 120ms status ticks!
-      if (nextId === currentActiveTargetId) {
+      // IDEMPOTENCY GUARD: never restart on 120ms status ticks, DO replay when user edits ZOOM/EFFECT!
+      if (nextSig === currentActiveTargetId) {
         return;
       }
-      currentActiveTargetId = nextId;
+      currentActiveTargetId = nextSig;
 
       if (!belongs) {
         animateResetToOverview();
@@ -876,11 +880,91 @@
       liveLayer.appendChild(beaconHalo);
       liveLayer.appendChild(beaconCore);
 
-      // Compute camera target viewBox (zooms right into 1->16 or frames 16->128 knee!)
-      const startVB = { ...currentViewBox };
-      const targetVB = computeTargetCameraViewBox(segmentPts, tr.action, idealSlice);
+      // Distinct effect visuals:
+      //  - callout_delta: amber laser line + concentric target ring on the exact knee vertex
+      //  - isolate_series: vertical comparison speedup bracket (↕ Nx GAIN) vs baseline series!
+      let kneeLaser = null;
+      let kneeRing = null;
+      if (tr.action === "callout_delta" && focusPt) {
+        kneeLaser = svgEl("line", {
+          x1: focusPt.px.toFixed(1),
+          y1: PAD_T,
+          x2: focusPt.px.toFixed(1),
+          y2: PAD_T + PLOT_H,
+          opacity: "0",
+          class: "knee-laser-line",
+        });
+        kneeRing = svgEl("circle", {
+          cx: focusPt.px.toFixed(1),
+          cy: focusPt.py.toFixed(1),
+          r: "14",
+          opacity: "0",
+          class: "knee-target-ring",
+        });
+        liveLayer.appendChild(kneeLaser);
+        liveLayer.appendChild(kneeRing);
+      }
 
-      const cameraDur = 820;
+      let gainBracketG = null;
+      if (tr.action === "isolate_series" && focusPt) {
+        let baselinePt = null;
+        seriesGeometry.forEach((entry, sid) => {
+          if (sid !== targetSid) {
+            const other = entry.points.find((p) => p.xKey === focusPt.xKey);
+            if (other && (!baselinePt || other.val < baselinePt.val)) {
+              baselinePt = other;
+            }
+          }
+        });
+        if (baselinePt && baselinePt.val > 0 && focusPt.val > baselinePt.val) {
+          gainBracketG = svgEl("g", { class: "gain-bracket-group", opacity: "0" });
+          const gx = focusPt.px - 16;
+          gainBracketG.appendChild(
+            svgEl("line", {
+              x1: gx.toFixed(1),
+              y1: focusPt.py.toFixed(1),
+              x2: gx.toFixed(1),
+              y2: baselinePt.py.toFixed(1),
+              class: "gain-bracket-line",
+            })
+          );
+          gainBracketG.appendChild(
+            svgEl("line", {
+              x1: (gx - 5).toFixed(1),
+              y1: focusPt.py.toFixed(1),
+              x2: (gx + 5).toFixed(1),
+              y2: focusPt.py.toFixed(1),
+              class: "gain-bracket-line",
+            })
+          );
+          gainBracketG.appendChild(
+            svgEl("line", {
+              x1: (gx - 5).toFixed(1),
+              y1: baselinePt.py.toFixed(1),
+              x2: (gx + 5).toFixed(1),
+              y2: baselinePt.py.toFixed(1),
+              class: "gain-bracket-line",
+            })
+          );
+          const ratio = (focusPt.val / baselinePt.val).toFixed(2);
+          const midY = (focusPt.py + baselinePt.py) / 2;
+          const lbl = svgEl("text", {
+            x: (gx - 8).toFixed(1),
+            y: (midY + 4).toFixed(1),
+            "text-anchor": "end",
+            class: "gain-bracket-text",
+          });
+          lbl.textContent = `${ratio}x`;
+          gainBracketG.appendChild(lbl);
+          liveLayer.appendChild(gainBracketG);
+        }
+      }
+
+      // Compute camera target viewBox directly respecting ZOOM (1.0x..2.8x)
+      const startVB = { ...currentViewBox };
+      const targetVB = computeTargetCameraViewBox(segmentPts, tr.action, idealSlice, tr.zoom);
+
+      const cameraDur = 780;
       const drawDur = Math.max(950, Math.min(1650, (Number(tr.duration_ms) || 500) * 2.35));
       const totalDur = Math.max(cameraDur, drawDur);
       const t0 = performance.now();
@@ -912,8 +996,9 @@
         beaconCore.setAttribute("cx", tip.px.toFixed(2));
         beaconCore.setAttribute("cy", tip.py.toFixed(2));
 
-        // 3. Swept Area Polygon (either Loss Gap vs Ideal on callout_delta, or Area under Curve)
-        if (partial.length >= 2) {
+        // 3. Swept Area Polygon (Loss Gap vs Ideal on callout_delta; Area under Curve on trace_segment;
+        //    clean curve-only on isolate_series so the comparison bracket stands out!)
+        if (partial.length >= 2 && tr.action !== "isolate_series") {
           if (tr.action === "callout_delta" && idealSlice.length === segmentPts.length) {
             const idealSliced = slicePolylineAtProgress(idealSlice, drawEz).partial;
             const polyPts = partial
@@ -937,13 +1022,22 @@
           }
         }
 
-        // 4. Sequential Vertex Ignition as Wavefront Reaches Each Data Point
+        // 4. Sequential Vertex Ignition & Knee Laser / Speedup Bracket Reveal
         nodeItems.forEach((item) => {
           if (drawEz >= item.triggerT - 0.015) {
             const localFade = Math.min(1, (drawEz - (item.triggerT - 0.015)) / 0.12);
             item.node.setAttribute("opacity", localFade.toFixed(2));
           }
         });
+        if (kneeLaser && kneeRing && drawEz > 0.52) {
+          const a = Math.min(1, (drawEz - 0.52) / 0.25);
+          kneeLaser.setAttribute("opacity", a.toFixed(2));
+          kneeRing.setAttribute("opacity", a.toFixed(2));
+        }
+        if (gainBracketG && drawEz > 0.72) {
+          const a = Math.min(1, (drawEz - 0.72) / 0.24);
+          gainBracketG.setAttribute("opacity", a.toFixed(2));
+        }
 
         if (elapsed < totalDur) {
           rafId = requestAnimationFrame(tick);

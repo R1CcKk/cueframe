@@ -14,10 +14,14 @@
       const importBtnEl = document.getElementById("btn-import-file");
       const importInputEl = document.getElementById("import-file-input");
       const addSlideBtnEl = document.getElementById("btn-add-slide");
+      const toolSelectBtnEl = document.getElementById("btn-tool-select");
+      const toolBoxBtnEl = document.getElementById("btn-tool-box");
+      const toolFlowBtnEl = document.getElementById("btn-tool-flow");
       const detectPdfBtnEl = document.getElementById("btn-detect-pdf");
       const addTargetBtnEl = document.getElementById("btn-add-target");
       const layoutToggleBtnEl = document.getElementById("btn-layout-toggle");
       const saveDeckBtnEl = document.getElementById("btn-save-deck");
+      const edLinkedGroupEl = document.getElementById("ed-linked-group");
 
       const edSlideTitleEl = document.getElementById("ed-slide-title");
       const edTargetFieldsEl = document.getElementById("ed-target-fields");
@@ -36,6 +40,13 @@
       const edTriggersEl = document.getElementById("ed-triggers");
       const previewEffectBtnEl = document.getElementById("btn-preview-effect");
       const deleteTargetBtnEl = document.getElementById("btn-delete-target");
+      const detectReviewBoxEl = document.getElementById("detect-review-box");
+      const detectReviewTitleEl = document.getElementById("detect-review-title");
+      const detectReviewListEl = document.getElementById("detect-review-list");
+      const detectApplyBtnEl = document.getElementById("btn-detect-apply");
+      const detectCancelBtnEl = document.getElementById("btn-detect-cancel");
+
+      let pendingDetections = null; // { slideId, elId, regions: [], checked: boolean[] }
 
       function setStatus(msg) {
         if (studioStatusEl) {
@@ -47,8 +58,23 @@
         isDirty = flag;
         if (saveDeckBtnEl) {
           saveDeckBtnEl.classList.toggle("is-dirty", isDirty);
-          saveDeckBtnEl.textContent = isDirty ? "SAVE DECK *" : "SAVE DECK";
+          saveDeckBtnEl.textContent = isDirty ? "Save Deck *" : "Save Deck";
         }
+        try {
+          const tok = ctx.getSessionToken ? ctx.getSessionToken() : "";
+          if (tok) {
+            const key = `cf_draft_${tok}`;
+            if (isDirty) {
+              const s = ctx.getActiveSlide();
+              sessionStorage.setItem(
+                key,
+                JSON.stringify({ deck: ctx.getDeck(), activeSlideId: s ? s.id : "" })
+              );
+            } else {
+              sessionStorage.removeItem(key);
+            }
+          }
+        } catch (_) {}
       }
 
       function setTool(tool) {
@@ -58,11 +84,11 @@
         });
         document.getElementById("slide-frame").setAttribute("data-edit-tool", currentTool);
         if (tool === "draw-box") {
-          setStatus("Drag on PDF/diagram to draw a Zoom Hotspot box");
+          setStatus("Drag over any part of the slide to create a Zoom & Spotlight box");
         } else if (tool === "flow-path") {
-          setStatus("Click 2–4 points on PDF/diagram (double-click to finish arrow)");
+          setStatus("Click 2–4 points on the slide (double-click to finish)");
         } else {
-          setStatus("Drop PDF / PPTX / CSV / Code");
+          setStatus("Click any cue or drop a .pptx / .pdf file");
         }
       }
 
@@ -82,23 +108,84 @@
         return s;
       }
 
+      function clearPendingDetections() {
+        pendingDetections = null;
+        if (detectReviewBoxEl) {
+          detectReviewBoxEl.classList.add("is-hidden");
+        }
+        if (detectReviewListEl) {
+          detectReviewListEl.textContent = "";
+        }
+        if (ctx.setProposedRegions) {
+          ctx.setProposedRegions([]);
+        }
+      }
+
+      function renderPendingDetections() {
+        if (!pendingDetections || !detectReviewBoxEl || !detectReviewListEl) {
+          return;
+        }
+        const selectedRegions = pendingDetections.regions.filter(
+          (_, idx) => pendingDetections.checked[idx]
+        );
+        detectReviewTitleEl.textContent = `M2 found ${pendingDetections.regions.length} region(s) — confirm to add`;
+        detectReviewListEl.textContent = "";
+        pendingDetections.regions.forEach((r, idx) => {
+          const row = document.createElement("label");
+          row.className = "detect-review-item";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = pendingDetections.checked[idx];
+          cb.addEventListener("change", () => {
+            pendingDetections.checked[idx] = cb.checked;
+            renderPendingDetections();
+          });
+          const text = document.createElement("span");
+          text.className = "detect-review-name";
+          text.textContent = r.label || `Region ${idx + 1}`;
+          const kind = document.createElement("span");
+          kind.className = "pill-badge mono";
+          kind.textContent = r.kind || "box";
+          row.appendChild(cb);
+          row.appendChild(text);
+          row.appendChild(kind);
+          detectReviewListEl.appendChild(row);
+        });
+        detectApplyBtnEl.textContent = `Apply Selected (${selectedRegions.length})`;
+        detectApplyBtnEl.disabled = selectedRegions.length === 0;
+        detectReviewBoxEl.classList.remove("is-hidden");
+        if (ctx.setProposedRegions) {
+          ctx.setProposedRegions(selectedRegions);
+        }
+      }
+
       function syncInspector() {
         const slide = ctx.getActiveSlide();
         if (!slide) {
           return;
         }
+        if (pendingDetections && pendingDetections.slideId !== slide.id) {
+          clearPendingDetections();
+        }
         if (edSlideTitleEl) {
           edSlideTitleEl.value = slide.title || "";
         }
-        if (layoutToggleBtnEl) {
-          layoutToggleBtnEl.textContent = `LAYOUT: ${(slide.layout || "single").toUpperCase()}`;
-        }
-
         const hasPdf = (slide.elements || []).some(
           (e) => e.type === "pdf_hotspot" || e.type === "diagram_hotspot"
         );
-        if (detectPdfBtnEl) {
-          detectPdfBtnEl.classList.toggle("is-hidden", !hasPdf);
+        // Context-aware toolbar: only show tools relevant to this slide type!
+        if (toolSelectBtnEl) toolSelectBtnEl.classList.toggle("is-hidden", !hasPdf);
+        if (toolBoxBtnEl) toolBoxBtnEl.classList.toggle("is-hidden", !hasPdf);
+        if (toolFlowBtnEl) toolFlowBtnEl.classList.toggle("is-hidden", !hasPdf);
+        if (detectPdfBtnEl) detectPdfBtnEl.classList.toggle("is-hidden", !hasPdf);
+        if (addTargetBtnEl) addTargetBtnEl.classList.toggle("is-hidden", hasPdf);
+        if (layoutToggleBtnEl) {
+          layoutToggleBtnEl.classList.toggle("is-hidden", hasPdf);
+          layoutToggleBtnEl.textContent =
+            slide.layout === "split-2" ? "Split View" : "Full View";
+        }
+        if (edLinkedGroupEl) {
+          edLinkedGroupEl.classList.toggle("is-hidden", (slide.elements || []).length < 2);
         }
 
         const activeId = ctx.getActiveTargetId();
@@ -115,9 +202,38 @@
         const el = entry.element;
         const tr = t.transition || { action: "spotlight" };
 
+        // Populate EFFECT dropdown strictly with clear human-readable labels for this element
+        const allowedEffects =
+          el.type === "code"
+            ? [
+                { v: "spotlight", l: "Highlight & Zoom Code" },
+                { v: "next_slide", l: "Next Slide" },
+              ]
+            : el.type === "chart"
+              ? [
+                  { v: "trace_segment", l: "Draw Curve Flow" },
+                  { v: "callout_delta", l: "Bottleneck & Loss Gap" },
+                  { v: "isolate_series", l: "Compare & Show Gain" },
+                  { v: "next_slide", l: "Next Slide" },
+                ]
+              : [
+                  { v: "zoom", l: "Zoom & Spotlight" },
+                  { v: "flow_path", l: "Flow Line" },
+                  { v: "next_slide", l: "Next Slide" },
+                ];
+        edActionEl.textContent = "";
+        allowedEffects.forEach((optSpec) => {
+          const opt = document.createElement("option");
+          opt.value = optSpec.v;
+          opt.textContent = optSpec.l;
+          edActionEl.appendChild(opt);
+        });
+
         edLabelEl.value = t.label || "";
-        edActionEl.value = tr.action || "spotlight";
-        edZoomEl.value = String(tr.zoom || 1.15);
+        edActionEl.value = allowedEffects.some((o) => o.v === tr.action)
+          ? tr.action
+          : allowedEffects[0].v;
+        edZoomEl.value = String(tr.zoom || (el.type === "pdf_hotspot" ? 1.65 : 1.15));
         edTriggersEl.value = (t.triggers || []).join(", ");
 
         const isCode = el.type === "code";
@@ -239,24 +355,36 @@
 
           const deck = ctx.getDeck();
           if ((data.kind === "pdf" || data.kind === "pptx") && Array.isArray(data.slides)) {
-            const existingSlideIds = new Set(deck.slides.map((s) => s.id));
-            data.slides.forEach((s) => {
-              if (existingSlideIds.has(s.id)) {
-                s.id = makeUniqueId(s.id.slice(0, 32), existingSlideIds);
+            // Opening a full PowerPoint or PDF presentation loads your original slides directly
+            // from Slide 1..N (non-destructive adaptation) rather than burying them behind demo slides.
+            if (data.replace_deck) {
+              deck.slides = data.slides;
+              if (data.deck_title) {
+                deck.title = data.deck_title.replace(/_/g, " ");
+                deck.id = data.deck_title
+                  .toLowerCase()
+                  .replace(/[^a-z0-9_-]+/g, "-")
+                  .slice(0, 40) || "presentation";
               }
-              existingSlideIds.add(s.id);
-              deck.slides.push(s);
-            });
+            } else {
+              const existingSlideIds = new Set(deck.slides.map((s) => s.id));
+              data.slides.forEach((s) => {
+                if (existingSlideIds.has(s.id)) {
+                  s.id = makeUniqueId(s.id.slice(0, 32), existingSlideIds);
+                }
+                existingSlideIds.add(s.id);
+                deck.slides.push(s);
+              });
+            }
             const firstNew = data.slides[0];
             markDirty(true);
             if (firstNew) {
               ctx.selectSlide(firstNew.id);
             }
-            const extra =
-              data.kind === "pptx"
-                ? ` (${data.extracted_charts || 0} dynamic charts extracted)`
-                : ` (${data.page_count || data.slides.length} pages analyzed on M2)`;
-            setStatus(`Imported ${file.name}${extra} — click SAVE DECK`);
+            const via = data.renderer ? ` via ${data.renderer}` : "";
+            setStatus(
+              `Opened ${file.name} (${data.slides.length} original slides${via}) — click Save Deck`
+            );
             return;
           }
 
@@ -323,32 +451,75 @@
           }
           const regions = data.regions || [];
           if (regions.length === 0) {
-            setStatus("No distinct boxes found — use + DRAW BOX to mark regions manually");
+            clearPendingDetections();
+            setStatus("No distinct boxes found — use '+ Zoom Box' to draw regions manually");
             return;
           }
-          const existing = collectSlideTargetIds(slide);
-          pdfEl.targets = regions.map((r, idx) => {
-            const tid = makeUniqueId(`vision-${r.kind || "box"}`, existing);
-            existing.add(tid);
-            return {
-              id: tid,
-              label: r.label || `Region ${idx + 1}`,
-              triggers: r.triggers && r.triggers.length > 0 ? r.triggers : [`region ${idx + 1}`],
-              transition: {
-                action: "zoom",
-                region: { x: r.x, y: r.y, w: r.w, h: r.h },
-                zoom: 1.6,
-                duration_ms: 360,
-              },
-            };
-          });
-          markDirty(true);
-          ctx.setActiveTarget(pdfEl.targets[0].id);
-          ctx.rebuildAndKeepFocus();
-          setStatus(`M2 Vision detected ${regions.length} regions (charts/diagrams) — SAVE DECK`);
+          // Preview detected boxes on stage and wait for explicit user confirmation!
+          pendingDetections = {
+            slideId: slide.id,
+            elId: pdfEl.id,
+            regions,
+            checked: regions.map(() => true),
+          };
+          renderPendingDetections();
+          setStatus(
+            `M2 found ${regions.length} region(s) — review on slide and click Apply Selected`
+          );
         } catch (err) {
           setStatus(`Auto-Detect failed: ${String(err)}`);
         }
+      }
+
+      function applyPendingDetections() {
+        if (!pendingDetections) {
+          return;
+        }
+        const slide = ctx.getActiveSlide();
+        if (!slide || slide.id !== pendingDetections.slideId) {
+          clearPendingDetections();
+          return;
+        }
+        const pdfEl = (slide.elements || []).find((e) => e.id === pendingDetections.elId);
+        if (!pdfEl) {
+          clearPendingDetections();
+          return;
+        }
+        const chosen = pendingDetections.regions.filter(
+          (_, idx) => pendingDetections.checked[idx]
+        );
+        if (chosen.length === 0) {
+          clearPendingDetections();
+          return;
+        }
+        if (!Array.isArray(pdfEl.targets)) {
+          pdfEl.targets = [];
+        }
+        const existing = collectSlideTargetIds(slide);
+        let firstNewId = null;
+        chosen.forEach((r, idx) => {
+          const tid = makeUniqueId(`vision-${r.kind || "box"}`, existing);
+          existing.add(tid);
+          if (!firstNewId) {
+            firstNewId = tid;
+          }
+          pdfEl.targets.push({
+            id: tid,
+            label: r.label || `Region ${idx + 1}`,
+            triggers: r.triggers && r.triggers.length > 0 ? r.triggers : [`region ${idx + 1}`],
+            transition: {
+              action: "zoom",
+              region: { x: r.x, y: r.y, w: r.w, h: r.h },
+              zoom: 1.6,
+              duration_ms: 360,
+            },
+          });
+        });
+        clearPendingDetections();
+        markDirty(true);
+        ctx.setActiveTarget(firstNewId);
+        ctx.rebuildAndKeepFocus();
+        setStatus(`Added ${chosen.length} confirmed region(s) — click Save Deck`);
       }
 
       async function saveDeckToDisk() {
@@ -439,6 +610,15 @@
       });
 
       detectPdfBtnEl.addEventListener("click", detectRegionsOnActivePdf);
+      if (detectApplyBtnEl) {
+        detectApplyBtnEl.addEventListener("click", applyPendingDetections);
+      }
+      if (detectCancelBtnEl) {
+        detectCancelBtnEl.addEventListener("click", () => {
+          clearPendingDetections();
+          setStatus("Auto-Detect cancelled — slide unchanged");
+        });
+      }
       saveDeckBtnEl.addEventListener("click", saveDeckToDisk);
 
       layoutToggleBtnEl.addEventListener("click", () => {
@@ -456,36 +636,38 @@
         }
         const existing = collectSlideTargetIds(slide);
         const tid = makeUniqueId(`target-${el.type}`, existing);
+        const seqNum = existing.size + 1;
         let newTarget;
         if (el.type === "chart") {
           newTarget = {
             id: tid,
-            label: "New Curve Segment",
-            triggers: ["new segment", "scaling step"],
+            label: `Curve Segment ${seqNum}`,
+            triggers: [`segment ${seqNum}`, `metric step ${seqNum}`],
             transition: {
               action: "trace_segment",
               series: el.series_columns && el.series_columns[0] ? el.series_columns[0].id : "",
+              zoom: 1.65,
               duration_ms: 520,
             },
           };
         } else if (el.type === "pdf_hotspot" || el.type === "diagram_hotspot") {
           newTarget = {
             id: tid,
-            label: "New Hotspot",
-            triggers: ["new hotspot", "highlight box"],
+            label: `Hotspot ${seqNum}`,
+            triggers: [`hotspot ${seqNum}`, `diagram area ${seqNum}`],
             transition: {
               action: "zoom",
               region: { x: 0.35, y: 0.35, w: 0.3, h: 0.25 },
-              zoom: 1.55,
+              zoom: 1.65,
               duration_ms: 360,
             },
           };
         } else {
           newTarget = {
             id: tid,
-            label: "Code Spotlight",
-            triggers: ["code spotlight"],
-            transition: { action: "spotlight", lines: [1, 3], zoom: 1.12 },
+            label: `Code Block ${seqNum}`,
+            triggers: [`code section ${seqNum}`],
+            transition: { action: "spotlight", lines: [1, 3], zoom: 1.15 },
           };
         }
         el.targets.push(newTarget);
@@ -548,6 +730,7 @@
 
       return {
         getEditTool: () => currentTool,
+        isDirty: () => isDirty,
         syncInspector,
         markDirty,
         onCreateBoxRegion(elId, region) {

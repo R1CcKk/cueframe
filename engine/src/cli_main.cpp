@@ -6,6 +6,7 @@
 #include "cueframe/audio/wav_reader.hpp"
 #include "cueframe/deck/deck_loader.hpp"
 #include "cueframe/import/pdf_vision_analyzer.hpp"
+#include "cueframe/import/pptx_converter.hpp"
 #include "cueframe/import/slide_importer.hpp"
 #include "cueframe/ipc/local_bridge_server.hpp"
 #include "cueframe/nlp/matcher.hpp"
@@ -318,7 +319,17 @@ std::string serialize_vision_regions_json(const std::vector<cueframe::import::Vi
 std::string build_pdf_slides_json(const std::filesystem::path& pdf_abs_path,
                                   std::string_view rel_asset_path, std::string_view stem) {
   const int total_pages = std::max(1, cueframe::import::get_pdf_page_count(pdf_abs_path));
-  const int pages_to_import = std::min(total_pages, 8);
+  const int pages_to_import = std::min(total_pages, 60);
+
+  std::string clean_stem;
+  for (const char c : cueframe::import::sanitize_import_filename(stem).substr(0U, 24U)) {
+    const auto uc = static_cast<unsigned char>(c);
+    clean_stem.push_back(
+        (std::isalnum(uc) != 0 || c == '-' || c == '_') ? static_cast<char>(std::tolower(uc)) : '-');
+  }
+  if (clean_stem.empty()) {
+    clean_stem = "deck";
+  }
 
   std::ostringstream oss;
   oss << "[";
@@ -326,43 +337,18 @@ std::string build_pdf_slides_json(const std::filesystem::path& pdf_abs_path,
     if (p > 1) {
       oss << ",";
     }
-    const auto vis = cueframe::import::analyze_pdf_page_vision(pdf_abs_path, p);
-    const std::string sid = "pdf-" + cueframe::import::sanitize_import_filename(stem).substr(0U, 24U) +
-                            "-p" + std::to_string(p);
-    std::string clean_sid;
-    for (const char c : sid) {
-      const auto uc = static_cast<unsigned char>(c);
-      clean_sid.push_back((std::isalnum(uc) != 0 || c == '-' || c == '_')
-                              ? static_cast<char>(std::tolower(uc))
-                              : '-');
+    // Instant (<1 ms/page) title extraction so even a 40-slide deck opens immediately with
+    // 100% original graphics intact. Users can click Auto-Detect on any slide on demand.
+    std::string title = cueframe::import::extract_pdf_page_title(pdf_abs_path, p);
+    if (title.empty()) {
+      title = "Slide " + std::to_string(p);
     }
-    const std::string title =
-        (vis.ok && !vis.page_title.empty())
-            ? vis.page_title
-            : (std::string(stem) + " — Page " + std::to_string(p));
 
-    oss << "{\"id\":\"" << cueframe::ipc::json_escape(clean_sid) << "\",\"title\":\""
+    const std::string sid = "slide-" + clean_stem + "-p" + std::to_string(p);
+    oss << "{\"id\":\"" << cueframe::ipc::json_escape(sid) << "\",\"title\":\""
         << cueframe::ipc::json_escape(title) << "\",\"layout\":\"single\",\"hotwords\":[],\"elements\":[{"
         << "\"id\":\"pdf-el-p" << p << "\",\"type\":\"pdf_hotspot\",\"asset_path\":\""
-        << cueframe::ipc::json_escape(rel_asset_path) << "\",\"page\":" << p << ",\"targets\":[";
-    for (std::size_t ri = 0U; ri < vis.regions.size(); ++ri) {
-      if (ri > 0U) {
-        oss << ",";
-      }
-      const auto& r = vis.regions[ri];
-      oss << "{\"id\":\"pdf-p" << p << "-r" << (ri + 1U) << "\",\"label\":\""
-          << cueframe::ipc::json_escape(r.label) << "\",\"triggers\":[";
-      for (std::size_t ti = 0U; ti < r.triggers.size(); ++ti) {
-        if (ti > 0U) {
-          oss << ",";
-        }
-        oss << "\"" << cueframe::ipc::json_escape(r.triggers[ti]) << "\"";
-      }
-      oss << "],\"transition\":{\"action\":\"zoom\",\"region\":{\"x\":" << std::fixed
-          << std::setprecision(4) << r.x << ",\"y\":" << r.y << ",\"w\":" << r.w << ",\"h\":" << r.h
-          << "},\"zoom\":1.6,\"duration_ms\":360}}";
-    }
-    oss << "]}]}";
+        << cueframe::ipc::json_escape(rel_asset_path) << "\",\"page\":" << p << ",\"targets\":[]}]}";
   }
   oss << "]";
   return oss.str();
@@ -434,21 +420,33 @@ cueframe::ipc::HttpPostResponse handle_studio_api_post(
       const int pages = cueframe::import::get_pdf_page_count(*confined);
       const std::string slides_json = build_pdf_slides_json(*confined, rel_str, stem);
       std::ostringstream oss;
-      oss << "{\"ok\":true,\"kind\":\"pdf\",\"asset_path\":\"" << cueframe::ipc::json_escape(rel_str)
-          << "\",\"page_count\":" << pages << ",\"slides\":" << slides_json << "}";
+      oss << "{\"ok\":true,\"kind\":\"pdf\",\"replace_deck\":true,\"deck_title\":\""
+          << cueframe::ipc::json_escape(stem) << "\",\"asset_path\":\""
+          << cueframe::ipc::json_escape(rel_str) << "\",\"page_count\":" << pages
+          << ",\"slides\":" << slides_json << "}";
       return {.status = "200 OK", .body = oss.str()};
     }
 
     if (ext == ".pptx") {
-      const auto res = cueframe::import::import_pptx_bytes(req.body, imports_abs, "imports", stem);
-      if (!res.ok) {
-        return {.status = "400 Bad Request",
-                .body = "{\"ok\":false,\"error\":\"" + cueframe::ipc::json_escape(res.error) + "\"}"};
+      // Preserve 100% original PowerPoint visual fidelity by converting to a crisp vector PDF
+      // locally (LibreOffice -> Keynote -> PowerPoint) instead of rewriting slides into text cards.
+      const std::string pdf_name = stem + "_rendered.pdf";
+      const std::filesystem::path pdf_abs = imports_abs / pdf_name;
+      const std::string rel_pdf = "imports/" + pdf_name;
+      const auto conv = cueframe::import::convert_pptx_to_pdf_native(*confined, pdf_abs);
+      if (!conv.ok) {
+        return {.status = "422 Unprocessable Entity",
+                .body = "{\"ok\":false,\"error\":\"" + cueframe::ipc::json_escape(conv.error) +
+                        "\"}"};
       }
+      const int pages = cueframe::import::get_pdf_page_count(pdf_abs);
+      const std::string slides_json = build_pdf_slides_json(pdf_abs, rel_pdf, stem);
       std::ostringstream oss;
-      oss << "{\"ok\":true,\"kind\":\"pptx\",\"extracted_slides\":" << res.extracted_slides
-          << ",\"extracted_charts\":" << res.extracted_charts
-          << ",\"slides\":" << res.slides_json << "}";
+      oss << "{\"ok\":true,\"kind\":\"pptx\",\"replace_deck\":true,\"deck_title\":\""
+          << cueframe::ipc::json_escape(stem) << "\",\"renderer\":\""
+          << cueframe::ipc::json_escape(conv.renderer) << "\",\"asset_path\":\""
+          << cueframe::ipc::json_escape(rel_pdf) << "\",\"page_count\":" << pages
+          << ",\"slides\":" << slides_json << "}";
       return {.status = "200 OK", .body = oss.str()};
     }
 

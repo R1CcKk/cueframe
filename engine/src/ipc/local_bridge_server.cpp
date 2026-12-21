@@ -1,5 +1,6 @@
 #include "cueframe/ipc/local_bridge_server.hpp"
 
+#include "cueframe/import/pdf_vision_analyzer.hpp"
 #include "cueframe/security/security.hpp"
 
 #include <algorithm>
@@ -15,6 +16,7 @@
 #include <sstream>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <unordered_map>
 #include <vector>
 
 namespace cueframe::ipc {
@@ -283,6 +285,7 @@ struct LocalBridgeServer::Impl {
   CommandCallback on_command;
   ClientAuthenticatedCallback on_client_authed;
   HttpPostCallback on_http_post;
+  std::unordered_map<std::string, std::string> pdf_png_cache;
 
   explicit Impl(BridgeServerConfig cfg)
       : config(std::move(cfg)), session_token(security::generate_session_token_hex()) {}
@@ -442,6 +445,106 @@ struct LocalBridgeServer::Impl {
       c.mode = ConnMode::kWebSocketUnauthed;
       return;
     }
+
+    // Branch 1b: Isolated single-page Retina PNG render of a confined PDF page
+    // (/deck-pdf-page?asset=slides/arch.pdf&page=1) so browser renders strictly ONE page with
+    // full 120fps GPU camera zoom (never multi-page continuous scroll plugin bleed).
+#ifdef __APPLE__
+    if (target_uri == "/deck-pdf-page") {
+      auto read_q = [&](std::string_view key) -> std::string {
+        std::size_t p = 0U;
+        while (p < query_str.size()) {
+          const std::size_t amp = query_str.find('&', p);
+          const std::string_view pair = (amp == std::string_view::npos)
+                                            ? query_str.substr(p)
+                                            : query_str.substr(p, amp - p);
+          const std::size_t eq = pair.find('=');
+          if (eq != std::string_view::npos && pair.substr(0U, eq) == key) {
+            std::string raw(pair.substr(eq + 1U));
+            std::string dec;
+            dec.reserve(raw.size());
+            for (std::size_t i = 0U; i < raw.size(); ++i) {
+              if (raw[i] == '%' && i + 2U < raw.size()) {
+                const auto hv = [](char ch) -> int {
+                  if (ch >= '0' && ch <= '9') return ch - '0';
+                  if (ch >= 'a' && ch <= 'f') return 10 + (ch - 'a');
+                  if (ch >= 'A' && ch <= 'F') return 10 + (ch - 'A');
+                  return -1;
+                };
+                const int hi = hv(raw[i + 1U]);
+                const int lo = hv(raw[i + 2U]);
+                if (hi >= 0 && lo >= 0) {
+                  dec.push_back(static_cast<char>((hi << 4) | lo));
+                  i += 2U;
+                  continue;
+                }
+              }
+              dec.push_back(raw[i]);
+            }
+            return dec;
+          }
+          if (amp == std::string_view::npos) {
+            break;
+          }
+          p = amp + 1U;
+        }
+        return {};
+      };
+
+      const std::string asset_rel = read_q("asset");
+      int page_num = 1;
+      const std::string p_str = read_q("page");
+      if (!p_str.empty()) {
+        try {
+          page_num = std::max(1, std::stoi(p_str));
+        } catch (...) {
+        }
+      }
+      int req_w = 1920;
+      const std::string w_str = read_q("w");
+      if (!w_str.empty()) {
+        try {
+          req_w = std::clamp(std::stoi(w_str), 320, 2560);
+        } catch (...) {
+        }
+      }
+      auto confined = security::resolve_confined_path(config.deck_root_dir, asset_rel);
+      // Graceful fallback if a saved deck references <stem>.pdf while <stem>_rendered.pdf exists
+      if (confined.has_value() && !std::filesystem::is_regular_file(*confined) &&
+          confined->extension() == ".pdf") {
+        const std::filesystem::path alt =
+            confined->parent_path() / (confined->stem().string() + "_rendered.pdf");
+        if (std::filesystem::is_regular_file(alt)) {
+          confined = alt;
+        }
+      }
+      if (!confined.has_value() || !std::filesystem::is_regular_file(*confined)) {
+        queue_http_response(c, "404 Not Found", "text/plain", "PDF not found");
+        return;
+      }
+      const std::string cache_key =
+          confined->string() + "#" + std::to_string(page_num) + "@" + std::to_string(req_w);
+      auto it = pdf_png_cache.find(cache_key);
+      if (it == pdf_png_cache.end()) {
+        const auto png_bytes = import::render_pdf_page_to_png(*confined, page_num, req_w);
+        if (png_bytes.empty()) {
+          queue_http_response(c, "500 Internal Server Error", "text/plain",
+                              "PDF page render failed");
+          return;
+        }
+        if (pdf_png_cache.size() >= 96U) {
+          pdf_png_cache.clear();
+        }
+        it = pdf_png_cache
+                 .emplace(cache_key,
+                          std::string(reinterpret_cast<const char*>(png_bytes.data()),
+                                      png_bytes.size()))
+                 .first;
+      }
+      queue_http_response(c, "200 OK", "image/png", it->second);
+      return;
+    }
+#endif
 
     // Branch 2: Static confined UI or Deck asset serving.
     std::optional<std::filesystem::path> resolved_file;
@@ -678,7 +781,7 @@ std::string LocalBridgeServer::start() {
     return "bind(127.0.0.1:" + std::to_string(impl_->config.port) + ") failed: " + err;
   }
 
-  if (::listen(fd, 16) < 0) {
+  if (::listen(fd, 128) < 0) {
     ::close(fd);
     return "listen() failed";
   }
@@ -764,7 +867,7 @@ void LocalBridgeServer::poll_once(int timeout_ms) {
     auto& c = impl_->clients[i];
     const short rev = pfds[i + 1U].revents;
 
-    if ((rev & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+    if ((rev & (POLLERR | POLLNVAL)) != 0) {
       c.mode = Impl::ConnMode::kClosing;
     }
 
@@ -787,17 +890,22 @@ void LocalBridgeServer::poll_once(int timeout_ms) {
           break;
         }
       }
+    } else if ((rev & POLLHUP) != 0 && c.tx_buf.empty()) {
+      c.mode = Impl::ConnMode::kClosing;
     }
 
-    if (c.mode != Impl::ConnMode::kClosing && !c.tx_buf.empty()) {
+    while (c.mode != Impl::ConnMode::kClosing && !c.tx_buf.empty()) {
       const ssize_t sent = ::send(c.fd, c.tx_buf.data(), c.tx_buf.size(), 0);
       if (sent > 0) {
         c.tx_buf.erase(c.tx_buf.begin(), c.tx_buf.begin() + sent);
         if (c.tx_buf.empty() && c.close_after_tx) {
           c.mode = Impl::ConnMode::kClosing;
         }
-      } else if (sent < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
-        c.mode = Impl::ConnMode::kClosing;
+      } else {
+        if (sent < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+          c.mode = Impl::ConnMode::kClosing;
+        }
+        break;
       }
     }
   }

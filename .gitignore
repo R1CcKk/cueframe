@@ -24,3 +24,6 @@ models/*.ort
 
 # Local study notes & internal reference docs (never pushed)
 docs/
+
+# User-imported presentations & local scratch decks (never pushed)
+examples/imports/

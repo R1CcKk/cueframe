@@ -18,19 +18,19 @@
           <span class="brand">CUEFRAME</span>
           <span class="divider"></span>
           <span class="metric mono" id="deck-label">offline-preview</span>
-          <span class="conn-badge mono" id="conn-badge">STANDALONE</span>
+          <span class="conn-badge mono" id="conn-badge">OFFLINE</span>
         </div>
 
         <nav class="mode-tabs" aria-label="Surface Mode">
-          <button class="tab-btn is-active" data-mode-btn="edit" type="button">EDIT</button>
-          <button class="tab-btn" data-mode-btn="presenter" type="button">PRESENTER</button>
-          <button class="tab-btn" data-mode-btn="stage" type="button">STAGE</button>
+          <button class="tab-btn is-active" data-mode-btn="edit" type="button">Edit</button>
+          <button class="tab-btn" data-mode-btn="presenter" type="button">Presenter</button>
+          <button class="tab-btn" data-mode-btn="stage" type="button">Stage</button>
         </nav>
 
         <div class="telemetry-group">
           <span class="vu-meter mono" id="vu-meter">MIC [........]</span>
           <span class="metric mono" id="latency-label">— us</span>
-          <button class="tab-btn" id="theme-toggle" type="button">STAGE: DARK</button>
+          <button class="tab-btn" id="theme-toggle" type="button">Dark Stage</button>
           <button class="status-pill" id="freeze-toggle" type="button">
             <span class="dot" id="status-dot"></span>
             <span id="status-text">LIVE</span>
@@ -40,12 +40,13 @@
 
       <main class="workspace" id="workspace" data-mode="edit">
         <aside class="sidebar-slides">
-          <div class="section-label">SLIDES</div>
           <div class="sidebar-actions">
-            <button class="studio-btn mono is-primary" id="btn-import-file" type="button">
-              + IMPORT
+            <button class="studio-btn is-primary is-lg" id="btn-import-file" type="button">
+              Open PPTX / PDF
             </button>
-            <button class="studio-btn mono" id="btn-add-slide" type="button">+ SLIDE</button>
+            <button class="studio-btn is-subtle" id="btn-add-slide" type="button">
+              + New Slide
+            </button>
           </div>
           <input
             type="file"
@@ -53,29 +54,34 @@
             class="is-hidden"
             accept=".pdf,.pptx,.csv,.cpp,.cc,.cu,.h,.hpp,.py,.rs,.js,.ts,.txt"
           />
+          <div class="section-label" id="slides-count-label">SLIDES</div>
           <div id="slides-list" class="slides-list"></div>
         </aside>
 
         <section class="stage-viewport" id="stage-viewport">
           <div class="studio-toolbar" id="studio-toolbar">
             <div class="toolbar-group">
-              <button class="tool-btn mono is-active" data-tool="select" type="button">
-                SELECT
+              <button class="tool-btn is-active" data-tool="select" id="btn-tool-select" type="button">
+                Select
               </button>
-              <button class="tool-btn mono" data-tool="draw-box" type="button">+ DRAW BOX</button>
-              <button class="tool-btn mono" data-tool="flow-path" type="button">+ FLOW PATH</button>
-              <button class="tool-btn mono" id="btn-detect-pdf" type="button">
-                AUTO-DETECT M2
+              <button class="tool-btn" data-tool="draw-box" id="btn-tool-box" type="button">
+                + Zoom Box
               </button>
-              <button class="tool-btn mono" id="btn-add-target" type="button">+ TARGET</button>
-              <button class="tool-btn mono" id="btn-layout-toggle" type="button">
-                LAYOUT: SPLIT-2
+              <button class="tool-btn" id="btn-detect-pdf" type="button">
+                Auto-Detect M2
+              </button>
+              <button class="tool-btn" data-tool="flow-path" id="btn-tool-flow" type="button">
+                + Flow Line
+              </button>
+              <button class="tool-btn" id="btn-add-target" type="button">+ Add Cue</button>
+              <button class="tool-btn" id="btn-layout-toggle" type="button">
+                Split View
               </button>
             </div>
-            <div class="toolbar-group">
-              <span class="studio-status mono" id="studio-status">Drop PDF / PPTX / CSV / Code</span>
-              <button class="studio-btn mono is-save" id="btn-save-deck" type="button">
-                SAVE DECK
+            <div class="toolbar-group toolbar-right">
+              <span class="studio-status" id="studio-status">Drop a .pptx or .pdf presentation</span>
+              <button class="studio-btn is-save" id="btn-save-deck" type="button">
+                Save Deck
               </button>
             </div>
           </div>
@@ -99,37 +105,52 @@
 
         <aside class="right-panel">
           <div class="field-list">
-            <div class="section-label">TARGETS</div>
+            <div class="section-label">VOICE CUES ON THIS SLIDE</div>
             <div class="target-pills" id="target-pills"></div>
 
             <!-- Interactive Studio Inspector (shown in EDIT mode) -->
             <div class="edit-inspector" id="edit-inspector">
+              <div class="detect-review-box is-hidden" id="detect-review-box">
+                <div class="detect-review-title" id="detect-review-title">
+                  M2 Detected Regions
+                </div>
+                <div class="detect-review-list" id="detect-review-list"></div>
+                <div class="ed-row-2">
+                  <button class="studio-btn is-primary" id="btn-detect-apply" type="button">
+                    Apply Selected
+                  </button>
+                  <button class="studio-btn is-subtle" id="btn-detect-cancel" type="button">
+                    Cancel
+                  </button>
+                </div>
+              </div>
+
               <div class="field">
-                <label class="field-key" for="ed-slide-title">SLIDE TITLE</label>
-                <input class="ed-input mono" id="ed-slide-title" type="text" />
+                <label class="field-key" for="ed-slide-title">Slide Name</label>
+                <input class="ed-input" id="ed-slide-title" type="text" />
               </div>
 
               <div class="ed-target-fields" id="ed-target-fields">
                 <div class="field">
-                  <label class="field-key" for="ed-label">TARGET LABEL</label>
-                  <input class="ed-input mono" id="ed-label" type="text" />
+                  <label class="field-key" for="ed-label">Cue Name</label>
+                  <input class="ed-input" id="ed-label" type="text" />
                 </div>
 
                 <div class="ed-row-2">
                   <div class="field">
-                    <label class="field-key" for="ed-action">EFFECT</label>
-                    <select class="ed-input mono" id="ed-action">
-                      <option value="spotlight">spotlight</option>
-                      <option value="trace_segment">trace_segment</option>
-                      <option value="callout_delta">callout_delta</option>
-                      <option value="isolate_series">isolate_series</option>
-                      <option value="zoom">zoom</option>
-                      <option value="flow_path">flow_path</option>
-                      <option value="next_slide">next_slide</option>
+                    <label class="field-key" for="ed-action">Effect</label>
+                    <select class="ed-input" id="ed-action">
+                      <option value="spotlight">Highlight Code</option>
+                      <option value="trace_segment">Draw Curve Flow</option>
+                      <option value="callout_delta">Bottleneck &amp; Gap</option>
+                      <option value="isolate_series">Compare Series</option>
+                      <option value="zoom">Zoom &amp; Spotlight</option>
+                      <option value="flow_path">Flow Line</option>
+                      <option value="next_slide">Next Slide</option>
                     </select>
                   </div>
                   <div class="field">
-                    <label class="field-key" for="ed-zoom">ZOOM</label>
+                    <label class="field-key" for="ed-zoom">Zoom</label>
                     <input
                       class="ed-input mono"
                       id="ed-zoom"
@@ -143,52 +164,52 @@
 
                 <div class="ed-row-2 is-hidden" id="ed-lines-group">
                   <div class="field">
-                    <label class="field-key" for="ed-line-start">LINE START</label>
+                    <label class="field-key" for="ed-line-start">Line Start</label>
                     <input class="ed-input mono" id="ed-line-start" type="number" min="1" />
                   </div>
                   <div class="field">
-                    <label class="field-key" for="ed-line-end">LINE END</label>
+                    <label class="field-key" for="ed-line-end">Line End</label>
                     <input class="ed-input mono" id="ed-line-end" type="number" min="1" />
                   </div>
                 </div>
 
                 <div class="ed-chart-group is-hidden" id="ed-chart-group">
                   <div class="field">
-                    <label class="field-key" for="ed-series">CHART SERIES</label>
+                    <label class="field-key" for="ed-series">Series</label>
                     <input class="ed-input mono" id="ed-series" type="text" />
                   </div>
                   <div class="ed-row-3">
                     <div class="field">
-                      <label class="field-key" for="ed-x0">X START</label>
+                      <label class="field-key" for="ed-x0">From X</label>
                       <input class="ed-input mono" id="ed-x0" type="text" />
                     </div>
                     <div class="field">
-                      <label class="field-key" for="ed-x1">X END</label>
+                      <label class="field-key" for="ed-x1">To X</label>
                       <input class="ed-input mono" id="ed-x1" type="text" />
                     </div>
                     <div class="field">
-                      <label class="field-key" for="ed-callout-x">KNEE X</label>
+                      <label class="field-key" for="ed-callout-x">Focus X</label>
                       <input class="ed-input mono" id="ed-callout-x" type="text" />
                     </div>
                   </div>
                 </div>
 
-                <div class="field">
-                  <label class="field-key" for="ed-linked">LINKED CROSS-HIGHLIGHT</label>
-                  <select class="ed-input mono" id="ed-linked"></select>
+                <div class="field" id="ed-linked-group">
+                  <label class="field-key" for="ed-linked">Link With Element</label>
+                  <select class="ed-input" id="ed-linked"></select>
                 </div>
 
                 <div class="field">
-                  <label class="field-key" for="ed-triggers">VOICE TRIGGERS (comma separated)</label>
-                  <textarea class="ed-input ed-textarea mono" id="ed-triggers" rows="2"></textarea>
+                  <label class="field-key" for="ed-triggers">Voice Triggers (comma separated)</label>
+                  <textarea class="ed-input ed-textarea" id="ed-triggers" rows="2"></textarea>
                 </div>
 
                 <div class="ed-row-2">
-                  <button class="studio-btn mono is-primary" id="btn-preview-effect" type="button">
-                    PREVIEW
+                  <button class="studio-btn is-primary" id="btn-preview-effect" type="button">
+                    Preview Effect
                   </button>
-                  <button class="studio-btn mono is-danger" id="btn-delete-target" type="button">
-                    DELETE
+                  <button class="studio-btn is-danger" id="btn-delete-target" type="button">
+                    Delete Cue
                   </button>
                 </div>
               </div>
@@ -197,29 +218,29 @@
             <!-- Read-Only Live Telemetry (shown in PRESENTER mode) -->
             <div class="presenter-inspector" id="presenter-inspector">
               <div class="field">
-                <span class="field-key">ACTIVE ID</span>
-                <span class="field-val" id="insp-id">overview (none)</span>
+                <span class="field-key">Active Cue</span>
+                <span class="field-val" id="insp-id">Overview (full slide)</span>
               </div>
               <div class="field">
-                <span class="field-key">SCOPE</span>
+                <span class="field-key">Region</span>
                 <span class="field-val" id="insp-range">Full Slide</span>
               </div>
               <div class="field">
-                <span class="field-key">TRIGGERS</span>
+                <span class="field-key">Triggers</span>
                 <span class="field-val" id="insp-triggers">—</span>
               </div>
               <div class="field">
-                <span class="field-key">TRANSITION</span>
+                <span class="field-key">Effect</span>
                 <span class="field-val" id="insp-transition">Overview 1.00x</span>
               </div>
             </div>
 
             <div class="field">
-              <span class="field-key">VOICE STREAM</span>
-              <span class="field-val voice-box" id="insp-transcript">Waiting for voice cue...</span>
+              <span class="field-key">Live Voice</span>
+              <span class="field-val voice-box" id="insp-transcript">Listening for voice cue...</span>
             </div>
-            <button class="calibrate-btn mono" id="calibrate-btn" type="button">
-              CALIBRATE VOICE FOR TARGET (C)
+            <button class="calibrate-btn" id="calibrate-btn" type="button">
+              Calibrate Voice for Selected Cue (C)
             </button>
           </div>
 
@@ -232,7 +253,7 @@
               <span class="metric" id="preflight-diag">0 warnings</span>
               <span class="metric" id="asr-engine-label">127.0.0.1</span>
             </div>
-            <div class="kbd-hint">1–9 Focus · C Calibrate · ←/→ Slide · 0 Reset · Space Freeze</div>
+            <div class="kbd-hint">1–9 Cue · C Calibrate · ←/→ Slide · 0 Overview · Space Freeze</div>
           </div>
         </aside>
       </main>

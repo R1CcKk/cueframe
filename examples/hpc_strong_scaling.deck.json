@@ -30,13 +30,22 @@
             {
               "id": "code-nvlink-gemm",
               "label": "Local NVLink GEMM",
-              "triggers": ["tensor core", "local compute", "fp16", "gemm", "matrix multiply"],
+              "triggers": [
+                "tensor core",
+                "local compute",
+                "fp16",
+                "gemm",
+                "matrix multiply"
+              ],
               "paraphrases": [
                 "inside each node local matrix multiplication saturates tensor cores"
               ],
               "transition": {
                 "action": "spotlight",
-                "lines": [2, 3],
+                "lines": [
+                  2,
+                  3
+                ],
                 "zoom": 1.1
               }
             },
@@ -55,20 +64,31 @@
               ],
               "transition": {
                 "action": "spotlight",
-                "lines": [5, 7],
+                "lines": [
+                  5,
+                  7
+                ],
                 "zoom": 1.14
               }
             },
             {
               "id": "code-async-overlap",
               "label": "Async Stream Overlap",
-              "triggers": ["comm stream", "async overlap", "bucketed", "communication stream"],
+              "triggers": [
+                "comm stream",
+                "async overlap",
+                "bucketed",
+                "communication stream"
+              ],
               "paraphrases": [
                 "dispatching gradient buckets asynchronously hides network transfer behind backpropagation"
               ],
               "transition": {
                 "action": "spotlight",
-                "lines": [9, 12],
+                "lines": [
+                  9,
+                  12
+                ],
                 "zoom": 1.12
               }
             }
@@ -84,8 +104,16 @@
           "y_label": "Throughput (TFLOP/s)",
           "ideal_column": "ideal_tflops",
           "series_columns": [
-            { "id": "blocking_allreduce", "label": "Blocking Ring", "tone": "accent" },
-            { "id": "overlap_pipelined", "label": "Async Pipelined", "tone": "ok" }
+            {
+              "id": "blocking_allreduce",
+              "label": "Blocking Ring",
+              "tone": "accent"
+            },
+            {
+              "id": "overlap_pipelined",
+              "label": "Async Pipelined",
+              "tone": "ok"
+            }
           ],
           "targets": [
             {
@@ -104,9 +132,15 @@
               "transition": {
                 "action": "trace_segment",
                 "series": "blocking_allreduce",
-                "x_range": ["1", "16"],
-                "linked_targets": ["code-nvlink-gemm"],
-                "duration_ms": 520
+                "x_range": [
+                  "1",
+                  "16"
+                ],
+                "linked_targets": [
+                  "code-nvlink-gemm"
+                ],
+                "duration_ms": 520,
+                "zoom": 1.85
               }
             },
             {
@@ -125,10 +159,16 @@
               "transition": {
                 "action": "callout_delta",
                 "series": "blocking_allreduce",
-                "x_range": ["16", "128"],
+                "x_range": [
+                  "16",
+                  "128"
+                ],
                 "callout_x": "64",
-                "linked_targets": ["code-blocking-barrier"],
-                "duration_ms": 540
+                "linked_targets": [
+                  "code-blocking-barrier"
+                ],
+                "duration_ms": 540,
+                "zoom": 1.45
               }
             },
             {
@@ -148,8 +188,11 @@
                 "action": "isolate_series",
                 "series": "overlap_pipelined",
                 "callout_x": "128",
-                "linked_targets": ["code-async-overlap"],
-                "duration_ms": 480
+                "linked_targets": [
+                  "code-async-overlap"
+                ],
+                "duration_ms": 480,
+                "zoom": 1.0
               }
             }
           ]
@@ -158,9 +201,15 @@
     },
     {
       "id": "slide-02-dataflow",
-      "title": "Zero-Copy PCIe Gen5 to Tensor Core Dataflow",
+      "title": "Zero-Copy DMA to Coherent L2 Cache Architecture",
       "layout": "single",
-      "hotwords": ["PCIe", "DMA", "Ring Buffer", "Tensor Core", "zero copy"],
+      "hotwords": [
+        "PCIe",
+        "DMA",
+        "L2 Cache",
+        "MOESI",
+        "zero copy"
+      ],
       "elements": [
         {
           "id": "pdf-soc-stage",
@@ -169,46 +218,85 @@
           "targets": [
             {
               "id": "arch-dma-zoom",
-              "label": "PCIe Gen5 DMA Engine",
-              "triggers": ["dma engine", "pcie", "direct memory", "gen5 ingress"],
+              "label": "Zero-Copy DMA Engine",
+              "triggers": [
+                "dma engine",
+                "pcie gen5",
+                "scatter gather",
+                "direct memory"
+              ],
               "paraphrases": [
-                "incoming network packets enter through direct memory hardware without cpu interrupts"
+                "incoming network packets transfer directly via hardware scatter gather without cpu interrupts"
               ],
               "transition": {
                 "action": "zoom",
-                "region": { "x": 0.08, "y": 0.22, "w": 0.26, "h": 0.28 },
+                "region": {
+                  "x": 0.08,
+                  "y": 0.22,
+                  "w": 0.34,
+                  "h": 0.42
+                },
                 "zoom": 1.65,
                 "duration_ms": 380
               }
             },
             {
               "id": "arch-zerocopy-flow",
-              "label": "End-to-End Zero-Copy Path",
-              "triggers": ["zero copy", "dataflow", "end to end", "ring buffer", "flusso dati"],
+              "label": "DMA -> L2 Interconnect Bus",
+              "triggers": [
+                "dataflow",
+                "interconnect",
+                "zero copy",
+                "flusso dati",
+                "packet path"
+              ],
               "paraphrases": [
-                "follow the full packet trajectory across shared cache directly into matrix units"
+                "follow the hardware bus trace streaming straight from ingress dma into shared memory"
               ],
               "transition": {
                 "action": "flow_path",
                 "waypoints": [
-                  [0.21, 0.36],
-                  [0.50, 0.36],
-                  [0.81, 0.36],
-                  [0.81, 0.69]
+                  [
+                    0.25,
+                    0.64
+                  ],
+                  [
+                    0.25,
+                    0.74
+                  ],
+                  [
+                    0.69,
+                    0.74
+                  ],
+                  [
+                    0.69,
+                    0.65
+                  ]
                 ],
                 "duration_ms": 540
               }
             },
             {
-              "id": "arch-tensor-zoom",
-              "label": "FP16 Tensor Core Array",
-              "triggers": ["tensor core", "systolic array", "matrix units", "compute array"],
+              "id": "arch-l2-cache-zoom",
+              "label": "Shared Coherent L2 Cache",
+              "triggers": [
+                "l2 cache",
+                "sram",
+                "snoop filter",
+                "moesi",
+                "coherent cache"
+              ],
               "paraphrases": [
-                "finally the systolic array consumes tiles at maximum arithmetic intensity"
+                "multi banked on die memory serves compute cores in fourteen clock cycles"
               ],
               "transition": {
                 "action": "zoom",
-                "region": { "x": 0.68, "y": 0.54, "w": 0.26, "h": 0.32 },
+                "region": {
+                  "x": 0.48,
+                  "y": 0.20,
+                  "w": 0.42,
+                  "h": 0.45
+                },
                 "zoom": 1.65,
                 "duration_ms": 380
               }
