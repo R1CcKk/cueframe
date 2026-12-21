@@ -11,10 +11,11 @@
 namespace cueframe::ipc {
 
 struct ClientCommandMessage {
-  std::string type; // "load_slide", "set_freeze", "manual_focus", "manual_reset", "calibrate_target"
+  std::string type; // "load_slide", "set_freeze", "set_auto_advance", "manual_focus", "manual_reset", "calibrate_target"
   std::string slide_id;
   std::string target_id;
   bool frozen{false};
+  bool enabled{true};
 };
 
 struct HttpPostRequest {

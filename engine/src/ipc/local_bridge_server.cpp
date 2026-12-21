@@ -631,6 +631,10 @@ struct LocalBridgeServer::Impl {
     if (obj["frozen"].get(frozen_val) == simdjson::SUCCESS) {
       cmd.frozen = frozen_val;
     }
+    bool enabled_val = true;
+    if (obj["enabled"].get(enabled_val) == simdjson::SUCCESS) {
+      cmd.enabled = enabled_val;
+    }
 
     if (on_command) {
       on_command(cmd);

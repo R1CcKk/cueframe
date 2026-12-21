@@ -26,9 +26,15 @@
       const addTargetBtnEl = document.getElementById("btn-add-target");
       const layoutToggleBtnEl = document.getElementById("btn-layout-toggle");
       const saveDeckBtnEl = document.getElementById("btn-save-deck");
+      const saveAsBtnEl = document.getElementById("btn-save-as");
+      const undoBtnEl = document.getElementById("btn-undo");
+      const redoBtnEl = document.getElementById("btn-redo");
       const edLinkedGroupEl = document.getElementById("ed-linked-group");
       let liveSyncTimer = null;
       let activeRibbonTab = "focus";
+      const undoStack = [];
+      const redoStack = [];
+      const MAX_UNDO = 40;
 
       const edSlideTitleEl = document.getElementById("ed-slide-title");
       const edTargetFieldsEl = document.getElementById("ed-target-fields");
@@ -77,6 +83,62 @@
 
       let pendingDetections = null; // { slideId, elId, regions: [], checked: boolean[] }
       const detectedChartsBySlide = new Map(); // slideId -> { title, points_count, regimes_count, element }
+
+      function updateUndoButtons() {
+        if (undoBtnEl) undoBtnEl.disabled = undoStack.length === 0;
+        if (redoBtnEl) redoBtnEl.disabled = redoStack.length === 0;
+      }
+
+      function captureSnapshot() {
+        const s = ctx.getActiveSlide();
+        return {
+          deckJson: JSON.stringify(ctx.getDeck()),
+          activeSlideId: s ? s.id : "",
+          activeTargetId: ctx.getActiveTargetId(),
+        };
+      }
+
+      function pushUndoSnapshot() {
+        undoStack.push(captureSnapshot());
+        if (undoStack.length > MAX_UNDO) {
+          undoStack.shift();
+        }
+        redoStack.length = 0;
+        updateUndoButtons();
+      }
+
+      function restoreSnapshot(snap) {
+        if (!snap || !snap.deckJson) return;
+        const parsed = JSON.parse(snap.deckJson);
+        const deck = ctx.getDeck();
+        deck.id = parsed.id;
+        deck.title = parsed.title;
+        deck.theme = parsed.theme;
+        deck.language = parsed.language;
+        deck.slides = parsed.slides;
+        markDirty(true);
+        if (snap.activeSlideId && deck.slides.some((s) => s.id === snap.activeSlideId)) {
+          ctx.selectSlide(snap.activeSlideId);
+        }
+        ctx.setActiveTarget(snap.activeTargetId || null);
+        ctx.rebuildAndKeepFocus();
+        syncLiveDeck(true);
+        updateUndoButtons();
+      }
+
+      function performUndo() {
+        if (undoStack.length === 0) return;
+        redoStack.push(captureSnapshot());
+        restoreSnapshot(undoStack.pop());
+        setStatus("Undo applied");
+      }
+
+      function performRedo() {
+        if (redoStack.length === 0) return;
+        undoStack.push(captureSnapshot());
+        restoreSnapshot(redoStack.pop());
+        setStatus("Redo applied");
+      }
 
       function setStatus(msg) {
         if (studioStatusEl) {
@@ -551,6 +613,9 @@
         if (!entry) {
           return;
         }
+        if (rebuildDom) {
+          pushUndoSnapshot();
+        }
         const t = entry.target;
         const el = entry.element;
         const prevLabel = t.label;
@@ -852,6 +917,7 @@
           });
         });
         clearPendingDetections();
+        pushUndoSnapshot();
         markDirty(true);
         ctx.setActiveTarget(firstNewId);
         ctx.rebuildAndKeepFocus();
@@ -859,17 +925,20 @@
         setStatus(`Added ${chosen.length} confirmed region(s) — voice cues active now`);
       }
 
-      async function saveDeckToDisk() {
+      async function saveDeckToDisk(saveAsName = "") {
         if (!ctx.isConnected()) {
-          setStatus("Offline standalone mode — launch CLI to save to disk");
+          setStatus("Offline standalone mode — launch Cueframe app/CLI to save to disk");
           return;
         }
-        setStatus("Validating & saving .deck.json...");
+        setStatus("Validating & saving deck...");
         try {
           const slide = ctx.getActiveSlide();
-          const slideParam = slide ? `?slide=${encodeURIComponent(slide.id)}` : "";
+          const qs = [];
+          if (slide) qs.push(`slide=${encodeURIComponent(slide.id)}`);
+          if (saveAsName) qs.push(`save_as=${encodeURIComponent(saveAsName)}`);
+          const query = qs.length > 0 ? `?${qs.join("&")}` : "";
           const payload = JSON.stringify(ctx.getDeck(), null, 2);
-          const resp = await fetch(`/api/save-deck${slideParam}`, {
+          const resp = await fetch(`/api/save-deck${query}`, {
             method: "POST",
             headers: { "X-Cueframe-Token": ctx.getSessionToken() },
             body: payload,
@@ -883,7 +952,10 @@
           if (ctx.onReadinessUpdated) {
             ctx.onReadinessUpdated(data.readiness_score, data.diagnostics_count);
           }
-          setStatus(`Saved ✓ · Readiness ${data.readiness_score}% (${data.diagnostics_count} warn)`);
+          const savedLabel = data.saved_file ? ` (${data.saved_file})` : "";
+          setStatus(
+            `Saved ✓${savedLabel} · Readiness ${data.readiness_score}% (${data.diagnostics_count} warn)`
+          );
         } catch (err) {
           setStatus(`Save failed: ${String(err)}`);
         }
@@ -1180,7 +1252,22 @@
       if (addChartCueBtnEl) {
         addChartCueBtnEl.addEventListener("click", () => addInlineChartCueOfKind("callout_delta"));
       }
-      saveDeckBtnEl.addEventListener("click", saveDeckToDisk);
+      if (undoBtnEl) undoBtnEl.addEventListener("click", performUndo);
+      if (redoBtnEl) redoBtnEl.addEventListener("click", performRedo);
+      if (saveAsBtnEl) {
+        saveAsBtnEl.addEventListener("click", () => {
+          const deck = ctx.getDeck();
+          const suggested = (deck.id || "my_talk").replace(/[^a-zA-Z0-9_-]+/g, "_");
+          const chosen = window.prompt(
+            "Save Cueframe project as (.cfm in ~/Documents/Cueframe):",
+            suggested
+          );
+          if (chosen && chosen.trim()) {
+            saveDeckToDisk(chosen.trim());
+          }
+        });
+      }
+      saveDeckBtnEl.addEventListener("click", () => saveDeckToDisk(""));
 
       layoutToggleBtnEl.addEventListener("click", () => {
         const slide = ctx.getActiveSlide();
@@ -1285,6 +1372,7 @@
         if (!tid) {
           return;
         }
+        pushUndoSnapshot();
         slide.elements.forEach((el) => {
           el.targets = (el.targets || []).filter((t) => t.id !== tid);
           el.targets.forEach((t) => {
@@ -1306,6 +1394,10 @@
         syncInspector,
         markDirty,
         syncLiveDeck,
+        undo: performUndo,
+        redo: performRedo,
+        saveDeck: () => saveDeckToDisk(""),
+        triggerImportDialog: () => importInputEl && importInputEl.click(),
         exitEditTools() {
           closeEffectsMenu();
           clearPendingDetections();
@@ -1318,6 +1410,7 @@
             return;
           }
           const existing = collectSlideTargetIds(slide);
+          pushUndoSnapshot();
           const idxNum = el.targets.length + 1;
           let cue;
           if (toolName === "reveal-curtain") {
@@ -1398,6 +1491,7 @@
           const el = (slide.elements || []).find((e) => e.id === elId);
           if (!el) return;
           const existing = collectSlideTargetIds(slide);
+          pushUndoSnapshot();
           const tid = makeUniqueId("compare", existing);
           const idxNum = el.targets.length + 1;
           el.targets.push({
@@ -1439,6 +1533,7 @@
             return;
           }
           const existing = collectSlideTargetIds(slide);
+          pushUndoSnapshot();
           const tid = makeUniqueId("flow", existing);
           const idxNum = el.targets.length + 1;
           el.targets.push({

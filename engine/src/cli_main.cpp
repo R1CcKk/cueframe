@@ -12,6 +12,7 @@
 #include "cueframe/nlp/matcher.hpp"
 #include "cueframe/nlp/pre_analyzer.hpp"
 #include "cueframe/security/security.hpp"
+#include "cueframe/state/slide_navigator.hpp"
 #include "cueframe/state/state_machine.hpp"
 
 #include <algorithm>
@@ -19,6 +20,7 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -69,6 +71,11 @@ std::string read_raw_file_text(const std::filesystem::path& p) {
 }
 
 std::filesystem::path resolve_ui_directory() {
+  if (const char* env_ui = std::getenv("CUEFRAME_UI_DIR");
+      env_ui != nullptr && env_ui[0] != '\0' &&
+      std::filesystem::exists(std::filesystem::path(env_ui) / "preview.html")) {
+    return std::filesystem::path(env_ui);
+  }
   if (std::filesystem::exists("ui/preview.html")) {
     return std::filesystem::current_path() / "ui";
   }
@@ -143,6 +150,17 @@ std::filesystem::path resolve_whisper_model_path(const std::filesystem::path& ov
   if (!override_path.empty()) {
     return override_path;
   }
+  if (const char* env_m = std::getenv("CUEFRAME_WHISPER_MODEL");
+      env_m != nullptr && env_m[0] != '\0' && std::filesystem::exists(env_m)) {
+    return std::filesystem::path(env_m);
+  }
+  if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
+    const std::filesystem::path app_sup =
+        std::filesystem::path(home) / "Library/Application Support/Cueframe/models/ggml-base.bin";
+    if (std::filesystem::exists(app_sup)) {
+      return app_sup;
+    }
+  }
   if (std::filesystem::exists("models/ggml-base.bin")) {
     return std::filesystem::current_path() / "models/ggml-base.bin";
   }
@@ -156,9 +174,11 @@ std::filesystem::path resolve_whisper_model_path(const std::filesystem::path& ov
 std::string build_deck_sync_json(std::string_view raw_deck_json, std::string_view active_slide_id,
                                  std::string_view active_target_id, bool frozen,
                                  int readiness_score, std::size_t diag_count,
-                                 std::string_view asr_engine_label, std::int64_t ts_ms) {
+                                 std::string_view asr_engine_label, std::int64_t ts_ms,
+                                 bool live_sync = false) {
   std::ostringstream oss;
-  oss << "{\"v\":1,\"type\":\"deck_sync\",\"ts_ms\":" << ts_ms << ",\"slide_id\":\""
+  oss << "{\"v\":1,\"type\":\"deck_sync\",\"ts_ms\":" << ts_ms
+      << ",\"live_sync\":" << (live_sync ? "true" : "false") << ",\"slide_id\":\""
       << cueframe::ipc::json_escape(active_slide_id) << "\",\"target_id\":\""
       << cueframe::ipc::json_escape(active_target_id)
       << "\",\"frozen\":" << (frozen ? "true" : "false")
@@ -169,14 +189,44 @@ std::string build_deck_sync_json(std::string_view raw_deck_json, std::string_vie
 }
 
 std::string build_status_json(bool frozen, std::string_view slide_id, std::string_view target_id,
-                              float rms, std::int64_t ts_ms) {
+                              float rms, std::int64_t ts_ms, bool auto_advance = true,
+                              bool ready_for_next = false) {
   std::ostringstream oss;
   oss << "{\"v\":1,\"type\":\"engine_status\",\"ts_ms\":" << ts_ms
-      << ",\"frozen\":" << (frozen ? "true" : "false") << ",\"slide_id\":\""
+      << ",\"frozen\":" << (frozen ? "true" : "false")
+      << ",\"auto_advance\":" << (auto_advance ? "true" : "false")
+      << ",\"ready_for_next\":" << (ready_for_next ? "true" : "false") << ",\"slide_id\":\""
       << cueframe::ipc::json_escape(slide_id) << "\",\"target_id\":\""
       << cueframe::ipc::json_escape(target_id) << "\",\"rms\":" << std::fixed
       << std::setprecision(4) << rms << "}";
   return oss.str();
+}
+
+std::vector<cueframe::state::SlideNavSummary> build_slide_nav_summaries(
+    const cueframe::deck::Deck& deck) {
+  std::vector<cueframe::state::SlideNavSummary> out;
+  out.reserve(deck.slides.size());
+  for (const auto& s : deck.slides) {
+    cueframe::state::SlideNavSummary sum;
+    sum.id = s.id;
+    sum.title = s.title;
+    sum.keywords = s.hotwords;
+    const auto specs = s.collect_target_specs();
+    sum.target_count = specs.size();
+    if (!specs.empty()) {
+      sum.final_target_id = specs.back().id;
+      for (const auto& sp : specs) {
+        if (!sp.label.empty()) {
+          sum.keywords.push_back(sp.label);
+        }
+        for (const auto& tr : sp.triggers) {
+          sum.keywords.push_back(tr);
+        }
+      }
+    }
+    out.push_back(std::move(sum));
+  }
+  return out;
 }
 
 std::string build_transcript_json(std::string_view text, std::string_view match_id, float conf,
@@ -357,9 +407,9 @@ std::string build_pdf_slides_json(const std::filesystem::path& pdf_abs_path,
 // Shared authenticated POST /api/* dispatcher for Studio EDIT mode (import, PDF Vision, save-deck).
 cueframe::ipc::HttpPostResponse handle_studio_api_post(
     const cueframe::ipc::HttpPostRequest& req, cueframe::deck::Deck& deck,
-    std::string& raw_deck_json, const std::filesystem::path& deck_file_path,
+    std::string& raw_deck_json, std::filesystem::path& deck_file_path,
     std::size_t& slide_idx, const std::function<void(std::size_t)>& activate_slide,
-    const std::function<void(int)>& send_full_sync) {
+    const std::function<void(int, bool)>& send_full_sync) {
   if (req.path == "/api/detect-pdf") {
     const std::string rel = get_query_param(req.query, "asset");
     int page_num = 1;
@@ -510,6 +560,7 @@ cueframe::ipc::HttpPostResponse handle_studio_api_post(
   if (req.path == "/api/sync-deck" || req.path == "/api/save-deck") {
     const bool persist_to_disk = (req.path == "/api/save-deck");
     const std::string requested_slide = get_query_param(req.query, "slide");
+    const std::string save_as_raw = get_query_param(req.query, "save_as");
     const std::string candidate_json(reinterpret_cast<const char*>(req.body.data()),
                                      req.body.size());
     const auto validated =
@@ -521,8 +572,27 @@ cueframe::ipc::HttpPostResponse handle_studio_api_post(
                       cueframe::ipc::json_escape(validated.error_message) + "\"}"};
     }
 
+    std::filesystem::path write_target = deck_file_path;
+    if (persist_to_disk && !save_as_raw.empty()) {
+      std::string safe_slug = cueframe::import::sanitize_import_filename(save_as_raw);
+      const bool has_cfm = (safe_slug.size() >= 4U &&
+                            safe_slug.substr(safe_slug.size() - 4U) == ".cfm");
+      const bool has_deck_json = (safe_slug.size() >= 10U &&
+                                  safe_slug.substr(safe_slug.size() - 10U) == ".deck.json");
+      if (!has_cfm && !has_deck_json) {
+        safe_slug += ".cfm";
+      }
+      const auto confined_save =
+          cueframe::security::resolve_confined_path(deck.root_dir, safe_slug);
+      if (!confined_save.has_value()) {
+        return {.status = "403 Forbidden",
+                .body = "{\"ok\":false,\"error\":\"Unsafe save_as filename\"}"};
+      }
+      write_target = *confined_save;
+    }
+
     if (persist_to_disk) {
-      const std::filesystem::path tmp_path = deck_file_path.string() + ".tmp";
+      const std::filesystem::path tmp_path = write_target.string() + ".tmp";
       {
         std::ofstream out(tmp_path, std::ios::out | std::ios::binary);
         if (!out.is_open()) {
@@ -532,11 +602,12 @@ cueframe::ipc::HttpPostResponse handle_studio_api_post(
         out << candidate_json;
       }
       std::error_code ec;
-      std::filesystem::rename(tmp_path, deck_file_path, ec);
+      std::filesystem::rename(tmp_path, write_target, ec);
       if (ec) {
         return {.status = "500 Internal Server Error",
                 .body = "{\"ok\":false,\"error\":\"Atomic deck rename failed\"}"};
       }
+      deck_file_path = write_target;
     }
 
     deck = *validated.deck;
@@ -554,16 +625,17 @@ cueframe::ipc::HttpPostResponse handle_studio_api_post(
     }
     slide_idx = next_idx;
     activate_slide(slide_idx);
-    if (persist_to_disk) {
-      send_full_sync(0);
-    }
+    // Always broadcast to connected Stage/Presenter windows; mark live_sync so Edit ignores echo.
+    send_full_sync(0, !persist_to_disk);
 
     const cueframe::nlp::HashedNgramEmbedder emb(256U);
     const cueframe::nlp::SlidePreAnalyzer pre(emb);
     const auto rep = pre.analyze(deck.slides[slide_idx].collect_target_specs());
     std::ostringstream oss;
     oss << "{\"ok\":true,\"saved\":" << (persist_to_disk ? "true" : "false")
-        << ",\"slide_id\":\"" << cueframe::ipc::json_escape(deck.slides[slide_idx].id)
+        << ",\"saved_file\":\"" << cueframe::ipc::json_escape(write_target.filename().string())
+        << "\",\"saved_path\":\"" << cueframe::ipc::json_escape(write_target.string())
+        << "\",\"slide_id\":\"" << cueframe::ipc::json_escape(deck.slides[slide_idx].id)
         << "\",\"targets_count\":" << deck.slides[slide_idx].collect_target_specs().size()
         << ",\"readiness_score\":" << rep.readiness_score
         << ",\"diagnostics_count\":" << rep.diagnostics.size() << "}";
@@ -668,7 +740,7 @@ int run_simulation_on_deck(const cueframe::deck::Deck& deck) {
 }
 
 int run_interactive_on_deck(cueframe::deck::Deck deck,
-                            const std::filesystem::path& deck_file_path, std::uint16_t port) {
+                            std::filesystem::path deck_file_path, std::uint16_t port) {
   std::size_t slide_idx = 0U;
   const cueframe::nlp::HashedNgramEmbedder embedder(256U);
   const cueframe::nlp::SlidePreAnalyzer analyzer(embedder);
@@ -696,13 +768,13 @@ int run_interactive_on_deck(cueframe::deck::Deck deck,
 
   std::int64_t virtual_clock_ms = 1000;
 
-  auto send_full_sync = [&](int client_id) {
+  auto send_full_sync = [&](int client_id, bool live_sync = false) {
     const auto& s = deck.slides[slide_idx];
     const auto report = analyzer.analyze(s.collect_target_specs());
     const std::string msg =
         build_deck_sync_json(raw_deck_json, s.id, fsm.active_target_id(), fsm.is_frozen(),
                              report.readiness_score, report.diagnostics.size(), "INTERACTIVE CLI",
-                             virtual_clock_ms);
+                             virtual_clock_ms, live_sync);
     if (client_id > 0) {
       bridge.send_to_client(client_id, msg);
     } else {
@@ -710,7 +782,7 @@ int run_interactive_on_deck(cueframe::deck::Deck deck,
     }
   };
 
-  bridge.set_on_client_authenticated([&](int client_id) { send_full_sync(client_id); });
+  bridge.set_on_client_authenticated([&](int client_id) { send_full_sync(client_id, false); });
   bridge.set_on_http_post([&](const cueframe::ipc::HttpPostRequest& req) {
     return handle_studio_api_post(req, deck, raw_deck_json, deck_file_path, slide_idx,
                                   activate_slide, send_full_sync);
@@ -753,7 +825,8 @@ int run_interactive_on_deck(cueframe::deck::Deck deck,
   }
   std::cout
       << "\nCommands: type spoken words, or !freeze | !unfreeze | !reset | !focus <id> | !quit\n";
-  std::cout << "----------------------------------------------------------------------------\n";
+  std::cout << "----------------------------------------------------------------------------\n"
+            << std::flush;
 
   std::string line;
   while (true) {
@@ -855,7 +928,7 @@ int run_interactive_on_deck(cueframe::deck::Deck deck,
 
 #ifdef __APPLE__
 int run_live_microphone_on_deck(cueframe::deck::Deck deck,
-                                const std::filesystem::path& deck_file_path,
+                                std::filesystem::path deck_file_path,
                                 const std::string& locale_id, std::uint16_t port,
                                 const std::string& asr_choice,
                                 const std::filesystem::path& whisper_model_override) {
@@ -920,6 +993,16 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
   std::string calib_latest_partial;
   std::int64_t calib_armed_ms = 0;
 
+  const auto t_origin = std::chrono::steady_clock::now();
+  auto current_ms = [&]() -> std::int64_t {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now() - t_origin)
+        .count();
+  };
+
+  cueframe::state::SlideNavigator navigator;
+  navigator.index_deck(build_slide_nav_summaries(deck));
+
   auto activate_slide = [&](std::size_t idx) {
     slide_idx = idx;
     const auto& s = deck.slides[slide_idx];
@@ -930,6 +1013,8 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
       }
     }
     fsm.load_slide_targets(s.collect_ordered_target_ids());
+    navigator.index_deck(build_slide_nav_summaries(deck));
+    navigator.on_slide_entered(slide_idx, current_ms());
     asr->set_slide_hotwords(build_slide_contextual_hotwords(s));
     transcript_buf.clear();
     calib_target_id.clear();
@@ -975,20 +1060,13 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
   std::signal(SIGINT, handle_sigint);
   g_keep_running.store(true, std::memory_order_release);
 
-  const auto t_origin = std::chrono::steady_clock::now();
-  auto current_ms = [&]() -> std::int64_t {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-               std::chrono::steady_clock::now() - t_origin)
-        .count();
-  };
-
-  auto send_full_sync = [&](int client_id) {
+  auto send_full_sync = [&](int client_id, bool live_sync = false) {
     const auto& s = deck.slides[slide_idx];
     const auto report = analyzer.analyze(s.collect_target_specs());
     const std::string msg =
         build_deck_sync_json(raw_deck_json, s.id, fsm.active_target_id(), fsm.is_frozen(),
                              report.readiness_score, report.diagnostics.size(), asr_short_label,
-                             current_ms());
+                             current_ms(), live_sync);
     if (client_id > 0) {
       bridge.send_to_client(client_id, msg);
     } else {
@@ -997,7 +1075,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
   };
 
   bridge.set_on_client_authenticated([&](int client_id) {
-    send_full_sync(client_id);
+    send_full_sync(client_id, false);
     std::cout << "\r                                                                              \r"
               << "[UI CONNECTED] Browser surface authenticated (active tabs: "
               << bridge.authenticated_client_count() << ")\n"
@@ -1018,9 +1096,18 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
     if (cmd.type == "set_freeze") {
       fsm.set_frozen(cmd.frozen);
       bridge.broadcast_json(build_status_json(fsm.is_frozen(), deck.slides[slide_idx].id,
-                                              fsm.active_target_id(), 0.0F, now_ms));
+                                              fsm.active_target_id(), 0.0F, now_ms,
+                                              navigator.auto_advance_enabled(),
+                                              navigator.is_armed_for_next(now_ms)));
+    } else if (cmd.type == "set_auto_advance") {
+      navigator.set_auto_advance_enabled(cmd.enabled);
+      bridge.broadcast_json(build_status_json(fsm.is_frozen(), deck.slides[slide_idx].id,
+                                              fsm.active_target_id(), 0.0F, now_ms,
+                                              navigator.auto_advance_enabled(),
+                                              navigator.is_armed_for_next(now_ms)));
     } else if (cmd.type == "manual_focus") {
       const auto u = fsm.manual_focus(cmd.target_id, now_ms);
+      navigator.on_target_visited(u.active_target_id);
       bridge.broadcast_json(build_focus_json(u.active_target_id, 1.0F, 0, "manual", now_ms));
     } else if (cmd.type == "manual_reset") {
       (void)fsm.manual_reset(now_ms);
@@ -1077,7 +1164,8 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
     std::cout << ordered_ids[i];
   }
   std::cout << "\nCmd+Click OPEN UI above to watch slides react live! Press Ctrl+C to stop.\n";
-  std::cout << "============================================================================\n";
+  std::cout << "============================================================================\n"
+            << std::flush;
 
   cueframe::audio::EnergyVadGate vad(
       cueframe::audio::VadConfig{.rms_threshold = 0.003F, .hangover_chunks = 6});
@@ -1147,6 +1235,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
                                                   now_ms));
 
       if (update.changed) {
+        navigator.on_target_visited(update.active_target_id);
         const std::string_view src =
             (decision.source == cueframe::nlp::MatchSource::kLexical) ? "lexical" : "semantic";
         bridge.broadcast_json(build_focus_json(
@@ -1160,6 +1249,20 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
                   << format_transition_summary(deck.slides[slide_idx], update.active_target_id)
                   << "\n"
                   << std::flush;
+      } else if (!fsm.is_frozen()) {
+        const auto nav_dec = navigator.evaluate_utterance(short_win, tok.is_stable, now_ms);
+        if (nav_dec.kind != cueframe::state::NavigationKind::kNone &&
+            nav_dec.target_slide_index < deck.slides.size() &&
+            nav_dec.target_slide_index != slide_idx) {
+          activate_slide(nav_dec.target_slide_index);
+          send_full_sync(0, false);
+          std::cout << "\r                                                                         "
+                       "                           \r";
+          std::cout << ">>> [VOICE SLIDE NAV | " << nav_dec.reason << "]  -->  Slide "
+                    << (slide_idx + 1U) << ": " << deck.slides[slide_idx].title << "\n"
+                    << std::flush;
+          break;
+        }
       }
       if (tok.is_stable) {
         const std::string scr =
@@ -1184,7 +1287,9 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
     if ((now_ms - last_meter_print_ms) >= 120) {
       last_meter_print_ms = now_ms;
       bridge.broadcast_json(build_status_json(fsm.is_frozen(), deck.slides[slide_idx].id,
-                                              fsm.active_target_id(), vad.last_rms(), now_ms));
+                                              fsm.active_target_id(), vad.last_rms(), now_ms,
+                                              navigator.auto_advance_enabled(),
+                                              navigator.is_armed_for_next(now_ms)));
       const std::string scr = fsm.active_target_id().empty() ? "overview" : fsm.active_target_id();
       std::cout << "\r  mic " << render_vu_bar(vad.last_rms()) << " | tabs="
                 << bridge.authenticated_client_count() << " | screen=" << scr

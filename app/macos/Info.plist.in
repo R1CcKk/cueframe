@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>Cueframe</string>
+  <key>CFBundleExecutable</key>
+  <string>Cueframe</string>
+  <key>CFBundleIdentifier</key>
+  <string>io.cueframe.studio</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Cueframe</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.2.0</string>
+  <key>CFBundleVersion</key>
+  <string>2</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>13.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Cueframe listens locally on your Mac to trigger slide animations and charts in real time. Audio never leaves your device.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Cueframe uses on-device speech recognition to match your spoken cues with slide elements with sub-150ms latency.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Cueframe optionally asks Keynote or PowerPoint to export .pptx presentations into high-fidelity vector PDFs locally.</string>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Cueframe Presentation Deck</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Owner</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>io.cueframe.deck</string>
+      </array>
+    </dict>
+  </array>
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key>
+      <string>io.cueframe.deck</string>
+      <key>UTTypeDescription</key>
+      <string>Cueframe Presentation Deck</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>public.json</string>
+        <string>public.data</string>
+      </array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+          <string>cfm</string>
+        </array>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>

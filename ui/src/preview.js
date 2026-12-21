@@ -114,7 +114,13 @@ let activeSlideId = FALLBACK_DECK.slides[0].id;
 let activeTargetId = null;
 let activeConfidence = null;
 let isFrozen = false;
+let isAutoAdvanceEnabled = true;
+let isPresenting = false;
+let hasReceivedInitialSync = false;
 let currentMode = "edit";
+let slideJumpActive = false;
+let slideJumpBuffer = "";
+let slideJumpTimeout = null;
 let stageTheme = "studio-dark";
 let ws = null;
 let isConnected = false;
@@ -691,6 +697,14 @@ function initLiveBridge() {
     return;
   }
   const params = new URLSearchParams(window.location.search);
+  const initialMode = params.get("mode");
+  if (initialMode === "stage" || initialMode === "presenter" || initialMode === "edit") {
+    currentMode = initialMode;
+  }
+  if (params.get("presenting") === "1") {
+    isPresenting = true;
+    document.body.classList.toggle("is-presenting-stage", currentMode === "stage");
+  }
   const token = params.get("token") || sessionStorage.getItem("cf_session_token");
   if (!token) {
     return;
@@ -722,22 +736,40 @@ function initLiveBridge() {
       connBadgeEl.textContent = "ENGINE LIVE";
       connBadgeEl.classList.add("is-connected");
 
-      // Preserve any unsaved in-browser edits/imports across Cmd+R within the SAME live CLI session
+      // Avoid interrupting text input focus in Edit mode on our own live_sync echo,
+      // while ALWAYS keeping Stage & Presenter windows synchronized in real time!
+      if (msg.live_sync && hasReceivedInitialSync && currentMode === "edit") {
+        const score = typeof msg.readiness_score === "number" ? msg.readiness_score : 100;
+        preflightScoreEl.textContent = `${score}% READY`;
+        preflightScoreEl.className = score >= 85 ? "score-ok" : "score-warn";
+        preflightDiagEl.textContent = `${msg.diagnostics_count || 0} warnings`;
+        return;
+      }
+
+      // Restore unsaved Cmd+R draft ONCE on initial Edit boot only (never override Stage/Presenter sync!)
       let restoredDraft = false;
-      try {
-        const rawDraft = sessionStorage.getItem(`cf_draft_${sessionTokenValue}`);
-        if (rawDraft) {
-          const parsedDraft = JSON.parse(rawDraft);
-          if (parsedDraft && parsedDraft.deck && Array.isArray(parsedDraft.deck.slides) && parsedDraft.deck.slides.length > 0) {
-            deck = parsedDraft.deck;
-            activeSlideId = parsedDraft.activeSlideId || deck.slides[0].id;
-            restoredDraft = true;
-            if (studioEditor) {
-              studioEditor.markDirty(true);
+      if (!hasReceivedInitialSync && currentMode === "edit") {
+        try {
+          const rawDraft = sessionStorage.getItem(`cf_draft_${sessionTokenValue}`);
+          if (rawDraft) {
+            const parsedDraft = JSON.parse(rawDraft);
+            if (
+              parsedDraft &&
+              parsedDraft.deck &&
+              Array.isArray(parsedDraft.deck.slides) &&
+              parsedDraft.deck.slides.length > 0
+            ) {
+              deck = parsedDraft.deck;
+              activeSlideId = parsedDraft.activeSlideId || deck.slides[0].id;
+              restoredDraft = true;
+              if (studioEditor) {
+                studioEditor.markDirty(true);
+              }
             }
           }
-        }
-      } catch (_) {}
+        } catch (_) {}
+      }
+      hasReceivedInitialSync = true;
 
       if (!restoredDraft) {
         deck = msg.deck;
@@ -768,6 +800,17 @@ function initLiveBridge() {
         isFrozen = nextFrozen;
         statusDotEl.classList.toggle("is-frozen", isFrozen);
         statusTextEl.textContent = isFrozen ? "FROZEN" : "LIVE";
+      }
+      if (typeof msg.auto_advance === "boolean") {
+        isAutoAdvanceEnabled = msg.auto_advance;
+        if (autoAdvanceBtnEl) {
+          autoAdvanceBtnEl.textContent = isAutoAdvanceEnabled ? "Auto-Slide: ON" : "Auto-Slide: OFF";
+          autoAdvanceBtnEl.classList.toggle("is-active", isAutoAdvanceEnabled);
+        }
+      }
+      if (readyNextBadgeEl) {
+        const showReady = Boolean(msg.ready_for_next) && isAutoAdvanceEnabled && !isFrozen;
+        readyNextBadgeEl.classList.toggle("is-hidden", !showReady);
       }
       return;
     }
@@ -857,6 +900,142 @@ document.querySelectorAll("[data-mode-btn]").forEach((btn) => {
   });
 });
 
+const presentBtnEl = document.getElementById("btn-present");
+const autoAdvanceBtnEl = document.getElementById("auto-advance-toggle");
+const readyNextBadgeEl = document.getElementById("ready-next-badge");
+const slideJumpHudEl = document.getElementById("slide-jump-hud");
+
+function cancelSlideJump() {
+  slideJumpActive = false;
+  slideJumpBuffer = "";
+  if (slideJumpTimeout) {
+    clearTimeout(slideJumpTimeout);
+    slideJumpTimeout = null;
+  }
+  if (slideJumpHudEl) {
+    slideJumpHudEl.classList.add("is-hidden");
+    slideJumpHudEl.textContent = "";
+  }
+}
+
+function renderSlideJumpHud() {
+  if (!slideJumpHudEl) {
+    return;
+  }
+  const total = deck && Array.isArray(deck.slides) ? deck.slides.length : 1;
+  const typed = slideJumpBuffer || "_";
+  slideJumpHudEl.textContent = `GO TO SLIDE: ${typed} / ${total}  [Enter]`;
+  slideJumpHudEl.classList.remove("is-hidden");
+  if (slideJumpTimeout) {
+    clearTimeout(slideJumpTimeout);
+  }
+  slideJumpTimeout = setTimeout(cancelSlideJump, 4500);
+}
+
+function jumpToSlideNumber(oneBasedNum) {
+  if (!deck || !Array.isArray(deck.slides) || deck.slides.length === 0) {
+    return;
+  }
+  const idx = Math.max(0, Math.min(deck.slides.length - 1, oneBasedNum - 1));
+  const targetSlide = deck.slides[idx];
+  activeSlideId = targetSlide.id;
+  activeTargetId = null;
+  activeConfidence = null;
+  rebuildSlideDom();
+  if (studioEditor && studioEditor.isDirty() && typeof studioEditor.syncLiveDeck === "function") {
+    studioEditor.syncLiveDeck(true);
+  } else {
+    sendCommand({ type: "load_slide", slide_id: targetSlide.id });
+  }
+}
+
+if (autoAdvanceBtnEl) {
+  autoAdvanceBtnEl.addEventListener("click", () => {
+    isAutoAdvanceEnabled = !isAutoAdvanceEnabled;
+    autoAdvanceBtnEl.textContent = isAutoAdvanceEnabled ? "Auto-Slide: ON" : "Auto-Slide: OFF";
+    autoAdvanceBtnEl.classList.toggle("is-active", isAutoAdvanceEnabled);
+    if (!isAutoAdvanceEnabled && readyNextBadgeEl) {
+      readyNextBadgeEl.classList.add("is-hidden");
+    }
+    sendCommand({ type: "set_auto_advance", enabled: isAutoAdvanceEnabled });
+  });
+}
+
+function applyPresentingUiState(active, mode) {
+  isPresenting = Boolean(active);
+  if (mode === "edit" || mode === "presenter" || mode === "stage") {
+    currentMode = mode;
+  }
+  document.body.classList.toggle("is-presenting-stage", isPresenting && currentMode === "stage");
+  if (presentBtnEl) {
+    presentBtnEl.classList.toggle("is-presenting", isPresenting);
+    presentBtnEl.textContent = isPresenting ? "■ End Present" : "▶ Present";
+  }
+  if (currentMode !== "edit" && studioEditor) {
+    if (typeof studioEditor.exitEditTools === "function") {
+      studioEditor.exitEditTools();
+    }
+    if (typeof studioEditor.syncLiveDeck === "function") {
+      studioEditor.syncLiveDeck(true);
+    }
+  }
+  updateFocusClasses();
+}
+
+function startPresenting() {
+  if (studioEditor) {
+    if (typeof studioEditor.exitEditTools === "function") {
+      studioEditor.exitEditTools();
+    }
+    if (typeof studioEditor.syncLiveDeck === "function") {
+      studioEditor.syncLiveDeck(true);
+    }
+  }
+  // Reset focus to clean un-spoiled overview when starting talk
+  activeTargetId = null;
+  activeConfidence = null;
+  sendCommand({ type: "manual_reset" });
+
+  const nativeHost =
+    window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cueframeHost;
+  if (nativeHost) {
+    nativeHost.postMessage({ action: "start_present" });
+    return;
+  }
+  applyPresentingUiState(true, "stage");
+  if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+    document.documentElement.requestFullscreen().catch(() => {});
+  }
+}
+
+function stopPresenting() {
+  const nativeHost =
+    window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cueframeHost;
+  if (nativeHost) {
+    nativeHost.postMessage({ action: "stop_present" });
+  }
+  applyPresentingUiState(false, "edit");
+  if (document.fullscreenElement && document.exitFullscreen) {
+    document.exitFullscreen().catch(() => {});
+  }
+}
+
+if (presentBtnEl) {
+  presentBtnEl.addEventListener("click", () => {
+    if (isPresenting) {
+      stopPresenting();
+    } else {
+      startPresenting();
+    }
+  });
+}
+
+document.addEventListener("fullscreenchange", () => {
+  if (!document.fullscreenElement && isPresenting && currentMode === "stage") {
+    applyPresentingUiState(false, "edit");
+  }
+});
+
 document.getElementById("freeze-toggle").addEventListener("click", toggleFreeze);
 calibrateBtnEl.addEventListener("click", startCalibration);
 
@@ -868,6 +1047,60 @@ document.getElementById("theme-toggle").addEventListener("click", () => {
 window.addEventListener("keydown", (ev) => {
   const tag = ev.target && ev.target.tagName ? ev.target.tagName.toUpperCase() : "";
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+    return;
+  }
+  if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "z") {
+    ev.preventDefault();
+    if (studioEditor) {
+      if (ev.shiftKey) {
+        studioEditor.redo();
+      } else {
+        studioEditor.undo();
+      }
+    }
+    return;
+  }
+  if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "s") {
+    ev.preventDefault();
+    if (studioEditor) {
+      studioEditor.saveDeck();
+    }
+    return;
+  }
+  if (slideJumpActive) {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      cancelSlideJump();
+      return;
+    }
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      const parsed = Number.parseInt(slideJumpBuffer, 10);
+      cancelSlideJump();
+      if (Number.isFinite(parsed) && parsed >= 1) {
+        jumpToSlideNumber(parsed);
+      }
+      return;
+    }
+    if (ev.key === "Backspace") {
+      ev.preventDefault();
+      slideJumpBuffer = slideJumpBuffer.slice(0, -1);
+      renderSlideJumpHud();
+      return;
+    }
+    if (/^[0-9]$/.test(ev.key) && slideJumpBuffer.length < 3) {
+      ev.preventDefault();
+      slideJumpBuffer += ev.key;
+      renderSlideJumpHud();
+      return;
+    }
+    cancelSlideJump();
+  }
+  if ((ev.key === "g" || ev.key === "G") && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+    ev.preventDefault();
+    slideJumpActive = true;
+    slideJumpBuffer = "";
+    renderSlideJumpHud();
     return;
   }
   if (ev.code === "Space") {
@@ -892,6 +1125,10 @@ window.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") {
     if (calibState === "armed") {
       cancelCalibration();
+      return;
+    }
+    if (isPresenting) {
+      stopPresenting();
       return;
     }
     if (studioEditor && studioEditor.getEditTool() !== "select") {
@@ -990,3 +1227,36 @@ if (window.CueframeStudioEditor) {
 
 rebuildSlideDom();
 initLiveBridge();
+
+// Expose clean native macOS menu bar hooks for Cueframe.app WKWebView bridge
+window.CueframeAppBridge = {
+  setMode(mode) {
+    if (mode === "edit" || mode === "presenter" || mode === "stage") {
+      applyPresentingUiState(isPresenting && mode !== "edit", mode);
+    }
+  },
+  setPresenting(active, mode) {
+    applyPresentingUiState(active, mode);
+  },
+  startPresenting() {
+    startPresenting();
+  },
+  stopPresenting() {
+    stopPresenting();
+  },
+  undo() {
+    if (studioEditor) studioEditor.undo();
+  },
+  redo() {
+    if (studioEditor) studioEditor.redo();
+  },
+  save() {
+    if (studioEditor) studioEditor.saveDeck();
+  },
+  openImport() {
+    if (studioEditor) studioEditor.triggerImportDialog();
+  },
+  toggleFreeze() {
+    toggleFreeze();
+  },
+};

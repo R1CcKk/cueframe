@@ -1,4 +1,5 @@
 #include "cueframe/nlp/matcher.hpp"
+#include "cueframe/state/slide_navigator.hpp"
 #include "cueframe/state/state_machine.hpp"
 #include "test_harness.hpp"
 
@@ -228,4 +229,82 @@ CUEFRAME_TEST(matcher_strict_numeric_integrity_prevents_8_vs_28_false_matches) {
   // "l1 cache" must NEVER fuzzy-match "l2 cache", and "4 threads" must not fuzzy-match "28 threads".
   CF_REQUIRE(matcher.evaluate("inside the l1 cache", "").target_id.empty());
   CF_REQUIRE(matcher.evaluate("running on 4 threads", "").target_id.empty());
+}
+
+CUEFRAME_TEST(slide_navigator_digression_safety_time_crunch_and_qa_jump) {
+  cueframe::state::SlideNavigator nav(
+      {.cooldown_ms = 2000, .zero_target_dwell_ms = 2500});
+  const std::vector<cueframe::state::SlideNavSummary> deck = {
+      {.id = "s1",
+       .title = "Introduction & Problem Statement",
+       .keywords = {"motivation", "team creation"},
+       .target_count = 2U,
+       .final_target_id = "t-intro-2"},
+      {.id = "s2",
+       .title = "OpenMP Parallel Strong Scaling",
+       .keywords = {"threads", "speedup", "openmp"},
+       .target_count = 2U,
+       .final_target_id = "t-scale-2"},
+      {.id = "s3",
+       .title = "Gini Index Distribution",
+       .keywords = {"gini", "histogram", "fairness"},
+       .target_count = 0U,
+       .final_target_id = ""},
+      {.id = "s4",
+       .title = "Conclusions & Future Work",
+       .keywords = {"summary", "conclusions", "conclusioni"},
+       .target_count = 0U,
+       .final_target_id = ""},
+  };
+  nav.index_deck(deck);
+  nav.on_slide_entered(0U, 1000);
+
+  // 1) Before visiting final target, natural bridge MUST NOT advance (still explaining slide 1!)
+  CF_REQUIRE(!nav.is_armed_for_next(2000));
+  CF_REQUIRE(nav.evaluate_utterance("ora vediamo i dettagli", true, 2000).kind ==
+             cueframe::state::NavigationKind::kNone);
+
+  // 2) Mentioning a future slide topic WITHOUT a navigation prefix MUST NOT jump!
+  CF_REQUIRE(nav.evaluate_utterance("later we will discuss the gini index distribution", true, 2500)
+                 .kind == cueframe::state::NavigationKind::kNone);
+
+  // 3) Visiting the final target arms ARMED_FOR_NEXT, yet free digressions STILL stay on slide 1!
+  nav.on_target_visited("t-intro-2");
+  CF_REQUIRE(nav.is_armed_for_next(3000));
+  CF_REQUIRE(nav.evaluate_utterance("by the way in real university teams people often struggle", true,
+                                    3500)
+                 .kind == cueframe::state::NavigationKind::kNone);
+
+  // 4) Natural bridge phrase while ARMED_FOR_NEXT advances smoothly to Slide 2!
+  const auto d_next = nav.evaluate_utterance("ok detto questo vediamo il prossimo passo", true, 4000);
+  CF_REQUIRE(d_next.kind == cueframe::state::NavigationKind::kNext);
+  CF_REQUIRE_EQ(d_next.target_slide_index, std::size_t{1U});
+  nav.on_slide_entered(d_next.target_slide_index, 4000);
+
+  // 5) Anti-double-skip cooldown (2.0 s) blocks immediate repeat from the same utterance tail!
+  CF_REQUIRE(nav.evaluate_utterance("next slide", true, 5200).kind ==
+             cueframe::state::NavigationKind::kNone);
+
+  // 6) Time-crunch bypass advances BEFORE targets on Slide 2 are finished!
+  const auto d_skip = nav.evaluate_utterance("saltiamo questa", true, 6500);
+  CF_REQUIRE(d_skip.kind == cueframe::state::NavigationKind::kNext);
+  CF_REQUIRE_EQ(d_skip.target_slide_index, std::size_t{2U});
+  nav.on_slide_entered(d_skip.target_slide_index, 6500);
+
+  // 7) Q&A Voice Jump by topic ("torniamo al scaling" or "andiamo alle conclusioni")
+  const auto d_conc = nav.evaluate_utterance("andiamo alle conclusioni", true, 9000);
+  CF_REQUIRE(d_conc.kind == cueframe::state::NavigationKind::kJumpToSlide);
+  CF_REQUIRE_EQ(d_conc.target_slide_index, std::size_t{3U});
+  nav.on_slide_entered(d_conc.target_slide_index, 9000);
+
+  // 8) Q&A Voice Jump by number ("vai alla slide due" / "go to slide 3")
+  const auto d_num = nav.evaluate_utterance("vai alla slide due", true, 12000);
+  CF_REQUIRE(d_num.kind == cueframe::state::NavigationKind::kJumpToSlide);
+  CF_REQUIRE_EQ(d_num.target_slide_index, std::size_t{1U});
+  nav.on_slide_entered(d_num.target_slide_index, 12000);
+
+  // 9) Voice undo ("torna indietro") goes back to Slide 1
+  const auto d_back = nav.evaluate_utterance("torna indietro", true, 15000);
+  CF_REQUIRE(d_back.kind == cueframe::state::NavigationKind::kPrevious);
+  CF_REQUIRE_EQ(d_back.target_slide_index, std::size_t{0U});
 }

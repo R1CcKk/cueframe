@@ -85,6 +85,7 @@ set(
   engine/src/security/security.cpp
   engine/src/nlp/matcher.cpp
   engine/src/nlp/pre_analyzer.cpp
+  engine/src/state/slide_navigator.cpp
   engine/src/state/state_machine.cpp
 )
 
@@ -150,6 +151,35 @@ target_compile_definitions(
     CUEFRAME_DEFAULT_WHISPER_MODEL="${CMAKE_CURRENT_SOURCE_DIR}/models/ggml-base.bin"
 )
 target_link_libraries(cueframe_cli PRIVATE cueframe_core)
+
+if(APPLE)
+  add_executable(Cueframe MACOSX_BUNDLE app/macos/cueframe_app.mm)
+  set_source_files_properties(
+    app/macos/cueframe_app.mm
+    PROPERTIES COMPILE_OPTIONS "-fobjc-arc"
+  )
+  set_target_properties(
+    Cueframe
+    PROPERTIES
+      MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/app/macos/Info.plist.in"
+  )
+  target_compile_definitions(
+    Cueframe
+    PRIVATE
+      CUEFRAME_DEFAULT_UI_DIR="${CMAKE_CURRENT_SOURCE_DIR}/ui"
+      CUEFRAME_DEFAULT_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples"
+      CUEFRAME_DEFAULT_WHISPER_MODEL="${CMAKE_CURRENT_SOURCE_DIR}/models/ggml-base.bin"
+  )
+  target_link_libraries(
+    Cueframe
+    PRIVATE
+      cueframe_warnings
+      "-framework Cocoa"
+      "-framework WebKit"
+      "-framework UniformTypeIdentifiers"
+  )
+  add_dependencies(Cueframe cueframe_cli)
+endif()
 
 if(CUEFRAME_BUILD_TESTS)
   enable_testing()

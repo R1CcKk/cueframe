@@ -30,10 +30,17 @@
         <div class="telemetry-group">
           <span class="vu-meter mono" id="vu-meter">MIC [........]</span>
           <span class="metric mono" id="latency-label">— us</span>
+          <span class="ready-next-badge mono is-hidden" id="ready-next-badge" title="Slide completed — say a transition phrase to advance">READY &#8594;</span>
+          <button class="tab-btn is-active" id="auto-advance-toggle" type="button" title="Toggle hands-free voice slide navigation (End-of-Slide + Q&amp;A Jump)">
+            Auto-Slide: ON
+          </button>
           <button class="tab-btn" id="theme-toggle" type="button">Dark Stage</button>
           <button class="status-pill" id="freeze-toggle" type="button">
             <span class="dot" id="status-dot"></span>
             <span id="status-text">LIVE</span>
+          </button>
+          <button class="present-cta-btn" id="btn-present" type="button" title="Start Presentation (Esc to exit)">
+            &#9654; Present
           </button>
         </div>
       </header>
@@ -70,7 +77,28 @@
                 Cancel
               </button>
             </div>
+            <button
+              class="studio-btn is-subtle is-compact"
+              id="btn-undo"
+              type="button"
+              disabled
+              title="Undo (Cmd+Z)"
+            >
+              Undo
+            </button>
+            <button
+              class="studio-btn is-subtle is-compact"
+              id="btn-redo"
+              type="button"
+              disabled
+              title="Redo (Cmd+Shift+Z)"
+            >
+              Redo
+            </button>
             <span class="studio-status" id="studio-status">Drop a .pptx or .pdf presentation</span>
+            <button class="studio-btn is-subtle is-compact" id="btn-save-as" type="button">
+              Save As…
+            </button>
             <button class="studio-btn is-save" id="btn-save-deck" type="button">
               Save Deck
             </button>
@@ -480,6 +508,7 @@
           </div>
         </aside>
       </main>
+      <div class="slide-jump-hud mono is-hidden" id="slide-jump-hud"></div>
     </div>
     <script src="./src/chart_engine.js"></script>
     <script src="./src/camera_engine.js"></script>

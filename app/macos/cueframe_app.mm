@@ -1,0 +1,750 @@
+// Cueframe Native macOS Desktop Shell (AppKit + WKWebView + Dual-Monitor Presenter/Stage).
+// Launches the local C++20 engine (`cueframe_cli --live`) in process isolation, reads the
+// ephemeral 256-bit authenticated loopback URL, and renders the Studio UI natively with zero
+// terminal window, native Menu Bar, file pickers, and Dual-Monitor Stage support.
+
+#import <Cocoa/Cocoa.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <WebKit/WebKit.h>
+
+#include <csignal>
+#include <filesystem>
+#include <string>
+
+#ifndef CUEFRAME_DEFAULT_UI_DIR
+#define CUEFRAME_DEFAULT_UI_DIR ""
+#endif
+#ifndef CUEFRAME_DEFAULT_EXAMPLES_DIR
+#define CUEFRAME_DEFAULT_EXAMPLES_DIR ""
+#endif
+#ifndef CUEFRAME_DEFAULT_WHISPER_MODEL
+#define CUEFRAME_DEFAULT_WHISPER_MODEL ""
+#endif
+
+@interface CueframeAppDelegate
+    : NSObject <NSApplicationDelegate, WKUIDelegate, WKScriptMessageHandler, NSWindowDelegate>
+@property(strong) NSWindow* mainWindow;
+@property(strong) WKWebView* mainWebView;
+@property(strong) NSWindow* stageWindow;
+@property(strong) WKWebView* stageWebView;
+@property(strong) NSTask* engineTask;
+@property(strong) NSPipe* stdoutPipe;
+@property(strong) NSPipe* stderrPipe;
+@property(strong) NSMutableString* stdoutBuffer;
+@property(strong) NSMutableString* stderrBuffer;
+@property(copy) NSString* liveUrl;
+@property(copy) NSString* activeDeckPath;
+@property(copy) NSString* pendingOpenDeckPath;
+@property(assign) BOOL didFinishLaunching;
+@end
+
+@implementation CueframeAppDelegate
+
+- (NSString*)resolveEngineBinaryPath {
+  NSBundle* bundle = [NSBundle mainBundle];
+  NSString* bundled = [[bundle bundlePath] stringByAppendingPathComponent:@"Contents/MacOS/cueframe_cli"];
+  if ([[NSFileManager defaultManager] isExecutableFileAtPath:bundled]) {
+    return bundled;
+  }
+  // Dev build tree fallback: cueframe_cli sits right next to Cueframe.app
+  NSString* parentDir = [[bundle bundlePath] stringByDeletingLastPathComponent];
+  NSString* sibling = [parentDir stringByAppendingPathComponent:@"cueframe_cli"];
+  if ([[NSFileManager defaultManager] isExecutableFileAtPath:sibling]) {
+    return sibling;
+  }
+  return nil;
+}
+
+- (NSString*)resolveUiDir {
+  NSString* bundled = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"ui"];
+  if ([[NSFileManager defaultManager]
+          fileExistsAtPath:[bundled stringByAppendingPathComponent:@"preview.html"]]) {
+    return bundled;
+  }
+  return @CUEFRAME_DEFAULT_UI_DIR;
+}
+
+- (NSString*)userProjectsDirectory {
+  return [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/Cueframe"];
+}
+
+- (NSString*)ensureUserProjectsWorkspace {
+  NSFileManager* fm = [NSFileManager defaultManager];
+  NSString* workspaceDir = [self userProjectsDirectory];
+  NSError* dirErr = nil;
+  if (![fm createDirectoryAtPath:workspaceDir
+          withIntermediateDirectories:YES
+                           attributes:nil
+                                error:&dirErr]) {
+    return nil;
+  }
+
+  // Locate template examples folder (bundled inside .app or dev tree fallback)
+  NSString* bundledExamples =
+      [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"examples"];
+  NSString* srcExamples =
+      [fm fileExistsAtPath:[bundledExamples
+                               stringByAppendingPathComponent:@"hpc_strong_scaling.deck.json"]]
+          ? bundledExamples
+          : @CUEFRAME_DEFAULT_EXAMPLES_DIR;
+
+  NSString* starterDeck = [workspaceDir stringByAppendingPathComponent:@"hpc_strong_scaling.cfm"];
+  if (![fm fileExistsAtPath:starterDeck]) {
+    NSString* srcDeck =
+        [srcExamples stringByAppendingPathComponent:@"hpc_strong_scaling.deck.json"];
+    if ([fm fileExistsAtPath:srcDeck]) {
+      [fm copyItemAtPath:srcDeck toPath:starterDeck error:nil];
+    }
+  }
+  for (NSString* sub in @[ @"benchmarks", @"slides" ]) {
+    NSString* dstSub = [workspaceDir stringByAppendingPathComponent:sub];
+    NSString* srcSub = [srcExamples stringByAppendingPathComponent:sub];
+    if (![fm fileExistsAtPath:dstSub] && [fm fileExistsAtPath:srcSub]) {
+      [fm copyItemAtPath:srcSub toPath:dstSub error:nil];
+    }
+  }
+  if ([fm fileExistsAtPath:starterDeck]) {
+    return starterDeck;
+  }
+  return nil;
+}
+
+- (NSString*)resolveDefaultDeckPath {
+  NSString* userStarter = [self ensureUserProjectsWorkspace];
+  if (userStarter != nil) {
+    return userStarter;
+  }
+  NSString* bundled =
+      [[[NSBundle mainBundle] resourcePath]
+          stringByAppendingPathComponent:@"examples/hpc_strong_scaling.deck.json"];
+  if ([[NSFileManager defaultManager] fileExistsAtPath:bundled]) {
+    return bundled;
+  }
+  NSString* devDeck =
+      [@CUEFRAME_DEFAULT_EXAMPLES_DIR stringByAppendingPathComponent:@"hpc_strong_scaling.deck.json"];
+  return devDeck;
+}
+
+- (NSString*)resolveWhisperModelPath {
+  NSString* appSupport = [NSHomeDirectory()
+      stringByAppendingPathComponent:@"Library/Application Support/Cueframe/models/ggml-base.bin"];
+  if ([[NSFileManager defaultManager] fileExistsAtPath:appSupport]) {
+    return appSupport;
+  }
+  NSString* bundled =
+      [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"models/ggml-base.bin"];
+  if ([[NSFileManager defaultManager] fileExistsAtPath:bundled]) {
+    return bundled;
+  }
+  return @CUEFRAME_DEFAULT_WHISPER_MODEL;
+}
+
+- (void)stopEngine {
+  if (self.stdoutPipe != nil) {
+    self.stdoutPipe.fileHandleForReading.readabilityHandler = nil;
+    self.stdoutPipe = nil;
+  }
+  if (self.stderrPipe != nil) {
+    self.stderrPipe.fileHandleForReading.readabilityHandler = nil;
+    self.stderrPipe = nil;
+  }
+  if (self.engineTask != nil) {
+    self.engineTask.terminationHandler = nil;
+    if (self.engineTask.isRunning) {
+      const pid_t pid = self.engineTask.processIdentifier;
+      if (pid > 0) {
+        (void)kill(pid, SIGINT);
+      }
+      [self.engineTask terminate];
+    }
+    self.engineTask = nil;
+  }
+}
+
+- (void)showBootSplash {
+  NSString* html =
+      @"<!doctype html><html><head><meta charset='utf-8'><style>"
+       "body{margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;"
+       "justify-content:center;background:#0a0c10;color:#e5e7eb;"
+       "font-family:-apple-system,BlinkMacSystemFont,sans-serif;}"
+       ".logo{font-size:20px;font-weight:700;letter-spacing:0.14em;color:#38bdf8;}"
+       ".sub{margin-top:10px;font-size:13px;color:#94a3b8;}"
+       "</style></head><body>"
+       "<div class='logo'>CUEFRAME</div>"
+       "<div class='sub'>Starting local C++20 engine &amp; Whisper Metal GPU…</div>"
+       "</body></html>";
+  [self.mainWebView loadHTMLString:html baseURL:nil];
+}
+
+- (void)startEngineWithDeck:(NSString*)deckPath {
+  [self stopEngine];
+  self.activeDeckPath = deckPath;
+  if (self.mainWindow != nil && deckPath.length > 0) {
+    self.mainWindow.title =
+        [NSString stringWithFormat:@"Cueframe Studio — %@", deckPath.lastPathComponent];
+  }
+  self.liveUrl = nil;
+  self.stdoutBuffer = [NSMutableString string];
+  self.stderrBuffer = [NSMutableString string];
+  [self showBootSplash];
+
+  NSString* cliPath = [self resolveEngineBinaryPath];
+  if (cliPath == nil) {
+    NSAlert* alert = [[NSAlert alloc] init];
+    alert.messageText = @"Cueframe Engine Binary Not Found";
+    alert.informativeText = @"Expected cueframe_cli inside Cueframe.app/Contents/MacOS or build dir.";
+    [alert runModal];
+    return;
+  }
+
+  NSTask* task = [[NSTask alloc] init];
+  task.executableURL = [NSURL fileURLWithPath:cliPath];
+  task.arguments = @[ @"--live", deckPath, @"--port", @"0" ];
+
+  NSMutableDictionary<NSString*, NSString*>* env =
+      [[[NSProcessInfo processInfo] environment] mutableCopy];
+  env[@"CUEFRAME_UI_DIR"] = [self resolveUiDir];
+  NSString* modelPath = [self resolveWhisperModelPath];
+  if (modelPath.length > 0 && [[NSFileManager defaultManager] fileExistsAtPath:modelPath]) {
+    env[@"CUEFRAME_WHISPER_MODEL"] = modelPath;
+  }
+  task.environment = env;
+
+  NSPipe* pipe = [NSPipe pipe];
+  NSPipe* errPipe = [NSPipe pipe];
+  task.standardOutput = pipe;
+  task.standardError = errPipe;
+  self.stdoutPipe = pipe;
+  self.stderrPipe = errPipe;
+  self.engineTask = task;
+
+  __weak CueframeAppDelegate* weakSelf = self;
+  errPipe.fileHandleForReading.readabilityHandler = ^(NSFileHandle* handle) {
+    NSData* data = [handle availableData];
+    if (data.length == 0) {
+      handle.readabilityHandler = nil;
+      return;
+    }
+    NSString* chunk = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if (chunk == nil) {
+      return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+      CueframeAppDelegate* strongSelf = weakSelf;
+      if (strongSelf == nil) {
+        return;
+      }
+      [strongSelf.stderrBuffer appendString:chunk];
+      if (strongSelf.stderrBuffer.length > 4096) {
+        [strongSelf.stderrBuffer
+            deleteCharactersInRange:NSMakeRange(0, strongSelf.stderrBuffer.length - 4096)];
+      }
+    });
+  };
+
+  task.terminationHandler = ^(NSTask* terminatedTask) {
+    const int status = terminatedTask.terminationStatus;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      CueframeAppDelegate* strongSelf = weakSelf;
+      if (strongSelf == nil || strongSelf.engineTask != terminatedTask) {
+        return;
+      }
+      if (strongSelf.liveUrl == nil) {
+        NSAlert* alert = [[NSAlert alloc] init];
+        alert.messageText =
+            [NSString stringWithFormat:@"Cueframe Engine Exited (code %d)", status];
+        NSString* diag =
+            (strongSelf.stderrBuffer.length > 0)
+                ? strongSelf.stderrBuffer
+                : @"Check Microphone permission in System Settings > Privacy & Security > Microphone.";
+        alert.informativeText = diag;
+        [alert runModal];
+      }
+    });
+  };
+  pipe.fileHandleForReading.readabilityHandler = ^(NSFileHandle* handle) {
+    NSData* data = [handle availableData];
+    if (data.length == 0) {
+      handle.readabilityHandler = nil;
+      return;
+    }
+    NSString* chunk = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if (chunk == nil) {
+      return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+      CueframeAppDelegate* strongSelf = weakSelf;
+      if (strongSelf == nil || strongSelf.liveUrl != nil) {
+        return;
+      }
+      [strongSelf.stdoutBuffer appendString:chunk];
+      NSRange marker = [strongSelf.stdoutBuffer rangeOfString:@"OPEN UI     "];
+      if (marker.location == NSNotFound) {
+        return;
+      }
+      NSUInteger startIdx = NSMaxRange(marker);
+      NSRange nl = [strongSelf.stdoutBuffer
+          rangeOfString:@"\n"
+                options:0
+                  range:NSMakeRange(startIdx, strongSelf.stdoutBuffer.length - startIdx)];
+      if (nl.location == NSNotFound) {
+        return;
+      }
+      NSString* urlStr = [[strongSelf.stdoutBuffer
+          substringWithRange:NSMakeRange(startIdx, nl.location - startIdx)]
+          stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+      if ([urlStr hasPrefix:@"http://127.0.0.1:"]) {
+        strongSelf.liveUrl = urlStr;
+        NSURL* url = [NSURL URLWithString:urlStr];
+        if (url != nil) {
+          [strongSelf.mainWebView loadRequest:[NSURLRequest requestWithURL:url]];
+          if (strongSelf.stageWebView != nil) {
+            NSString* stageUrlStr = [urlStr stringByAppendingString:@"&mode=stage"];
+            [strongSelf.stageWebView
+                loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:stageUrlStr]]];
+          }
+        }
+      }
+    });
+  };
+
+  NSError* launchErr = nil;
+  if (![task launchAndReturnError:&launchErr]) {
+    NSAlert* alert = [[NSAlert alloc] init];
+    alert.messageText = @"Failed to Start Cueframe Engine";
+    alert.informativeText =
+        (launchErr.localizedDescription != nil) ? launchErr.localizedDescription
+                                                : @"Unknown launch error.";
+    [alert runModal];
+  }
+}
+
+- (void)buildMenuBar {
+  NSMenu* mainMenu = [[NSMenu alloc] init];
+
+  // 1. App Menu
+  NSMenuItem* appItem = [[NSMenuItem alloc] init];
+  NSMenu* appMenu = [[NSMenu alloc] initWithTitle:@"Cueframe"];
+  [appMenu addItemWithTitle:@"About Cueframe"
+                     action:@selector(orderFrontStandardAboutPanel:)
+              keyEquivalent:@""];
+  [appMenu addItem:[NSMenuItem separatorItem]];
+  [appMenu addItemWithTitle:@"Quit Cueframe" action:@selector(terminate:) keyEquivalent:@"q"];
+  appItem.submenu = appMenu;
+  [mainMenu addItem:appItem];
+
+  // 2. File Menu
+  NSMenuItem* fileItem = [[NSMenuItem alloc] init];
+  NSMenu* fileMenu = [[NSMenu alloc] initWithTitle:@"File"];
+  [fileMenu addItemWithTitle:@"Import Presentation (PPTX / PDF)…"
+                      action:@selector(menuImportPresentation:)
+               keyEquivalent:@"o"];
+  NSMenuItem* openProj = [[NSMenuItem alloc] initWithTitle:@"Open Deck Project (.cfm / .deck.json)…"
+                                                    action:@selector(menuOpenDeckProject:)
+                                             keyEquivalent:@"O"];
+  openProj.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+  [fileMenu addItem:openProj];
+  NSMenuItem* revealFolder =
+      [[NSMenuItem alloc] initWithTitle:@"Reveal Projects Folder in Finder"
+                                 action:@selector(menuRevealProjectsFolder:)
+                          keyEquivalent:@"F"];
+  revealFolder.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+  [fileMenu addItem:revealFolder];
+  [fileMenu addItem:[NSMenuItem separatorItem]];
+  [fileMenu addItemWithTitle:@"Save Deck" action:@selector(menuSaveDeck:) keyEquivalent:@"s"];
+  fileItem.submenu = fileMenu;
+  [mainMenu addItem:fileItem];
+
+  // 3. Edit Menu
+  NSMenuItem* editItem = [[NSMenuItem alloc] init];
+  NSMenu* editMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
+  [editMenu addItemWithTitle:@"Undo" action:@selector(menuUndo:) keyEquivalent:@"z"];
+  NSMenuItem* redoItem = [[NSMenuItem alloc] initWithTitle:@"Redo"
+                                                    action:@selector(menuRedo:)
+                                             keyEquivalent:@"Z"];
+  redoItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+  [editMenu addItem:redoItem];
+  [editMenu addItem:[NSMenuItem separatorItem]];
+  [editMenu addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+  [editMenu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+  [editMenu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+  [editMenu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+  editItem.submenu = editMenu;
+  [mainMenu addItem:editItem];
+
+  // 4. View Menu (with Dual-Monitor Stage Window!)
+  NSMenuItem* viewItem = [[NSMenuItem alloc] init];
+  NSMenu* viewMenu = [[NSMenu alloc] initWithTitle:@"View"];
+  [viewMenu addItemWithTitle:@"Edit Studio" action:@selector(menuModeEdit:) keyEquivalent:@"1"];
+  [viewMenu addItemWithTitle:@"Presenter Mode"
+                      action:@selector(menuModePresenter:)
+               keyEquivalent:@"2"];
+  [viewMenu addItemWithTitle:@"Stage Mode" action:@selector(menuModeStage:) keyEquivalent:@"3"];
+  [viewMenu addItem:[NSMenuItem separatorItem]];
+  NSMenuItem* startPres = [[NSMenuItem alloc] initWithTitle:@"Start Presentation"
+                                                     action:@selector(menuStartPresentation:)
+                                              keyEquivalent:@"\r"];
+  startPres.keyEquivalentModifierMask = NSEventModifierFlagCommand;
+  [viewMenu addItem:startPres];
+  NSMenuItem* dualStage = [[NSMenuItem alloc] initWithTitle:@"Open Dual-Monitor Stage Window"
+                                                     action:@selector(menuOpenDualStage:)
+                                              keyEquivalent:@"P"];
+  dualStage.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+  [viewMenu addItem:dualStage];
+  viewItem.submenu = viewMenu;
+  [mainMenu addItem:viewItem];
+
+  // 5. Voice Menu
+  NSMenuItem* voiceItem = [[NSMenuItem alloc] init];
+  NSMenu* voiceMenu = [[NSMenu alloc] initWithTitle:@"Voice"];
+  [voiceMenu addItemWithTitle:@"Freeze / Resume Voice"
+                       action:@selector(menuToggleFreeze:)
+                keyEquivalent:@"."];
+  voiceItem.submenu = voiceMenu;
+  [mainMenu addItem:voiceItem];
+
+  [NSApp setMainMenu:mainMenu];
+}
+
+- (void)evalMainJS:(NSString*)js {
+  if (self.mainWebView != nil) {
+    [self.mainWebView evaluateJavaScript:js completionHandler:nil];
+  }
+}
+
+- (void)menuImportPresentation:(id)sender {
+  (void)sender;
+  [self evalMainJS:@"window.CueframeAppBridge && window.CueframeAppBridge.openImport();"];
+}
+
+- (void)menuOpenDeckProject:(id)sender {
+  (void)sender;
+  NSOpenPanel* panel = [NSOpenPanel openPanel];
+  panel.canChooseFiles = YES;
+  panel.canChooseDirectories = NO;
+  panel.allowsMultipleSelection = NO;
+  NSString* projectsDir = [self userProjectsDirectory];
+  if ([[NSFileManager defaultManager] fileExistsAtPath:projectsDir]) {
+    panel.directoryURL = [NSURL fileURLWithPath:projectsDir isDirectory:YES];
+  }
+  NSMutableArray<UTType*>* allowed = [NSMutableArray arrayWithObject:UTTypeJSON];
+  UTType* cfmType = [UTType typeWithFilenameExtension:@"cfm"];
+  if (cfmType != nil) {
+    [allowed insertObject:cfmType atIndex:0];
+  }
+  panel.allowedContentTypes = allowed;
+  if ([panel runModal] == NSModalResponseOK && panel.URL != nil) {
+    [self startEngineWithDeck:panel.URL.path];
+  }
+}
+
+- (void)menuRevealProjectsFolder:(id)sender {
+  (void)sender;
+  [self ensureUserProjectsWorkspace];
+  NSString* projectsDir = [self userProjectsDirectory];
+  [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:projectsDir isDirectory:YES]];
+}
+
+- (void)menuSaveDeck:(id)sender {
+  (void)sender;
+  [self evalMainJS:@"window.CueframeAppBridge && window.CueframeAppBridge.save();"];
+}
+
+- (void)menuUndo:(id)sender {
+  (void)sender;
+  [self evalMainJS:@"window.CueframeAppBridge && window.CueframeAppBridge.undo();"];
+}
+
+- (void)menuRedo:(id)sender {
+  (void)sender;
+  [self evalMainJS:@"window.CueframeAppBridge && window.CueframeAppBridge.redo();"];
+}
+
+- (void)menuModeEdit:(id)sender {
+  (void)sender;
+  [self evalMainJS:@"window.CueframeAppBridge && window.CueframeAppBridge.setMode('edit');"];
+}
+
+- (void)menuModePresenter:(id)sender {
+  (void)sender;
+  [self evalMainJS:@"window.CueframeAppBridge && window.CueframeAppBridge.setMode('presenter');"];
+}
+
+- (void)menuModeStage:(id)sender {
+  (void)sender;
+  [self evalMainJS:@"window.CueframeAppBridge && window.CueframeAppBridge.setMode('stage');"];
+}
+
+- (void)menuToggleFreeze:(id)sender {
+  (void)sender;
+  [self evalMainJS:@"window.CueframeAppBridge && window.CueframeAppBridge.toggleFreeze();"];
+}
+
+- (void)menuStartPresentation:(id)sender {
+  (void)sender;
+  [self startNativePresentation];
+}
+
+- (void)startNativePresentation {
+  if (self.liveUrl == nil) {
+    return;
+  }
+  NSArray<NSScreen*>* screens = [NSScreen screens];
+  if (screens.count > 1) {
+    // Dual-monitor / projector connected: Stage fullscreen on external screen, Presenter on MacBook
+    [self menuOpenDualStage:nil];
+    [self evalMainJS:
+              @"window.CueframeAppBridge && window.CueframeAppBridge.setPresenting(true, 'presenter');"];
+  } else {
+    // Single-screen: full-bleed Stage right on the main window in macOS fullscreen!
+    [self evalMainJS:
+              @"window.CueframeAppBridge && window.CueframeAppBridge.setPresenting(true, 'stage');"];
+    if (self.mainWindow != nil &&
+        (self.mainWindow.styleMask & NSWindowStyleMaskFullScreen) == 0) {
+      [self.mainWindow toggleFullScreen:nil];
+    }
+  }
+}
+
+- (void)closeStageWindowSafely {
+  if (self.stageWebView != nil) {
+    [self.stageWebView.configuration.userContentController
+        removeScriptMessageHandlerForName:@"cueframeHost"];
+    self.stageWebView.UIDelegate = nil;
+    self.stageWebView = nil;
+  }
+  if (self.stageWindow != nil) {
+    NSWindow* winToClose = self.stageWindow;
+    winToClose.delegate = nil;
+    self.stageWindow = nil;
+    [winToClose orderOut:nil];
+    [winToClose close];
+  }
+}
+
+- (void)stopNativePresentation {
+  [self closeStageWindowSafely];
+  if (self.mainWindow != nil && (self.mainWindow.styleMask & NSWindowStyleMaskFullScreen) != 0) {
+    [self.mainWindow toggleFullScreen:nil];
+  }
+  if (self.mainWindow != nil) {
+    [self.mainWindow makeKeyAndOrderFront:nil];
+  }
+  [self evalMainJS:
+            @"window.CueframeAppBridge && window.CueframeAppBridge.setPresenting(false, 'edit');"];
+}
+
+- (void)userContentController:(WKUserContentController*)userContentController
+      didReceiveScriptMessage:(WKScriptMessage*)message {
+  (void)userContentController;
+  if (![message.name isEqualToString:@"cueframeHost"]) {
+    return;
+  }
+  if (![message.body isKindOfClass:[NSDictionary class]]) {
+    return;
+  }
+  NSDictionary* dict = (NSDictionary*)message.body;
+  NSString* action = dict[@"action"];
+  if ([action isEqualToString:@"start_present"]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self startNativePresentation];
+    });
+  } else if ([action isEqualToString:@"stop_present"]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self stopNativePresentation];
+    });
+  }
+}
+
+- (void)menuOpenDualStage:(id)sender {
+  (void)sender;
+  if (self.liveUrl == nil) {
+    return;
+  }
+  if (self.stageWindow != nil) {
+    [self.stageWindow makeKeyAndOrderFront:nil];
+    return;
+  }
+
+  // Place automatically on external monitor/projector if connected!
+  NSArray<NSScreen*>* screens = [NSScreen screens];
+  NSScreen* targetScreen = (screens.count > 1) ? screens.lastObject : [NSScreen mainScreen];
+  NSRect frame = (screens.count > 1)
+                     ? targetScreen.frame
+                     : NSMakeRect(160, 120, 1120, 660);
+
+  NSWindowStyleMask style =
+      (screens.count > 1)
+          ? (NSWindowStyleMaskBorderless | NSWindowStyleMaskResizable)
+          : (NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable |
+             NSWindowStyleMaskMiniaturizable);
+  NSWindow* win = [[NSWindow alloc] initWithContentRect:frame
+                                              styleMask:style
+                                                backing:NSBackingStoreBuffered
+                                                  defer:NO];
+  win.title = @"Cueframe — Audience Stage";
+  win.releasedWhenClosed = NO;
+  win.backgroundColor = [NSColor blackColor];
+  win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+  win.delegate = self;
+
+  WKWebViewConfiguration* cfg = [[WKWebViewConfiguration alloc] init];
+  [cfg.userContentController addScriptMessageHandler:self name:@"cueframeHost"];
+  WKWebView* wv = [[WKWebView alloc] initWithFrame:win.contentView.bounds configuration:cfg];
+  wv.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  wv.UIDelegate = self;
+  [win.contentView addSubview:wv];
+
+  NSString* stageUrlStr = [self.liveUrl stringByAppendingString:@"&mode=stage&presenting=1"];
+  [wv loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:stageUrlStr]]];
+
+  self.stageWindow = win;
+  self.stageWebView = wv;
+  [win orderFront:nil];
+  if (self.mainWindow != nil) {
+    [self.mainWindow makeKeyAndOrderFront:nil];
+  }
+
+  // Auto-switch main MacBook window to Presenter mode for dual-monitor talks!
+  [self evalMainJS:
+            @"window.CueframeAppBridge && window.CueframeAppBridge.setPresenting(true, 'presenter');"];
+}
+
+- (void)windowWillClose:(NSNotification*)notification {
+  if (notification.object == self.stageWindow) {
+    if (self.stageWebView != nil) {
+      [self.stageWebView.configuration.userContentController
+          removeScriptMessageHandlerForName:@"cueframeHost"];
+      self.stageWebView.UIDelegate = nil;
+      self.stageWebView = nil;
+    }
+    self.stageWindow = nil;
+  }
+}
+
+// Enable native <input type="file"> picker inside WKWebView
+- (void)webView:(WKWebView*)webView
+    runOpenPanelWithParameters:(WKOpenPanelParameters*)parameters
+              initiatedByFrame:(WKFrameInfo*)frame
+             completionHandler:(void (^)(NSArray<NSURL*>* _Nullable URLs))completionHandler {
+  (void)webView;
+  (void)frame;
+  NSOpenPanel* panel = [NSOpenPanel openPanel];
+  panel.canChooseFiles = YES;
+  panel.canChooseDirectories = NO;
+  panel.allowsMultipleSelection = parameters.allowsMultipleSelection;
+  [panel beginSheetModalForWindow:self.mainWindow
+                completionHandler:^(NSModalResponse result) {
+                  if (result == NSModalResponseOK) {
+                    completionHandler(panel.URLs);
+                  } else {
+                    completionHandler(nil);
+                  }
+                }];
+}
+
+// Enable native Save As prompt inside WKWebView
+- (void)webView:(WKWebView*)webView
+    runJavaScriptTextInputPanelWithPrompt:(NSString*)prompt
+                              defaultText:(NSString*)defaultText
+                         initiatedByFrame:(WKFrameInfo*)frame
+                        completionHandler:(void (^)(NSString* _Nullable result))completionHandler {
+  (void)webView;
+  (void)frame;
+  NSAlert* alert = [[NSAlert alloc] init];
+  alert.messageText = (prompt != nil) ? prompt : @"Input";
+  [alert addButtonWithTitle:@"Save"];
+  [alert addButtonWithTitle:@"Cancel"];
+  NSTextField* field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 280, 24)];
+  field.stringValue = (defaultText != nil) ? defaultText : @"";
+  alert.accessoryView = field;
+  [alert.window setInitialFirstResponder:field];
+  if ([alert runModal] == NSAlertFirstButtonReturn) {
+    completionHandler(field.stringValue);
+  } else {
+    completionHandler(nil);
+  }
+}
+
+- (void)applicationDidFinishLaunching:(NSNotification*)notification {
+  (void)notification;
+  [self buildMenuBar];
+
+  NSRect frame = NSMakeRect(80, 80, 1440, 900);
+  NSWindowStyleMask style =
+      NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
+      NSWindowStyleMaskResizable;
+  NSWindow* win = [[NSWindow alloc] initWithContentRect:frame
+                                              styleMask:style
+                                                backing:NSBackingStoreBuffered
+                                                  defer:NO];
+  win.title = @"Cueframe Studio";
+  win.releasedWhenClosed = NO;
+  win.backgroundColor = [NSColor colorWithRed:0.043 green:0.051 blue:0.063 alpha:1.0];
+  win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+  win.titlebarAppearsTransparent = YES;
+  [win center];
+
+  WKWebViewConfiguration* cfg = [[WKWebViewConfiguration alloc] init];
+  [cfg.userContentController addScriptMessageHandler:self name:@"cueframeHost"];
+  WKWebView* wv = [[WKWebView alloc] initWithFrame:win.contentView.bounds configuration:cfg];
+  wv.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  wv.UIDelegate = self;
+  [win.contentView addSubview:wv];
+
+  self.mainWindow = win;
+  self.mainWebView = wv;
+  self.didFinishLaunching = YES;
+  [win makeKeyAndOrderFront:nil];
+  [NSApp activateIgnoringOtherApps:YES];
+
+  NSString* initialDeck =
+      (self.pendingOpenDeckPath.length > 0) ? self.pendingOpenDeckPath : [self resolveDefaultDeckPath];
+  self.pendingOpenDeckPath = nil;
+  [self startEngineWithDeck:initialDeck];
+}
+
+// Handle Finder double-click or "Open With Cueframe" on .cfm / .deck.json files
+- (void)application:(NSApplication*)application openURLs:(NSArray<NSURL*>*)urls {
+  (void)application;
+  for (NSURL* url in urls) {
+    if (!url.isFileURL) {
+      continue;
+    }
+    NSString* path = url.path;
+    if (path.length == 0) {
+      continue;
+    }
+    if (self.didFinishLaunching) {
+      [self startEngineWithDeck:path];
+    } else {
+      self.pendingOpenDeckPath = path;
+    }
+    break;
+  }
+}
+
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)sender {
+  (void)sender;
+  return YES;
+}
+
+- (void)applicationWillTerminate:(NSNotification*)notification {
+  (void)notification;
+  [self stopEngine];
+}
+
+@end
+
+int main(int argc, const char* argv[]) {
+  (void)argc;
+  (void)argv;
+  @autoreleasepool {
+    NSApplication* app = [NSApplication sharedApplication];
+    [app setActivationPolicy:NSApplicationActivationPolicyRegular];
+    CueframeAppDelegate* delegate = [[CueframeAppDelegate alloc] init];
+    app.delegate = delegate;
+    [app run];
+  }
+  return 0;
+}
