@@ -11,10 +11,23 @@
 namespace cueframe::ipc {
 
 struct ClientCommandMessage {
-  std::string type;      // "load_slide", "set_freeze", "manual_focus", "manual_reset", "run_preflight"
+  std::string type; // "load_slide", "set_freeze", "manual_focus", "manual_reset", "calibrate_target"
   std::string slide_id;
   std::string target_id;
   bool frozen{false};
+};
+
+struct HttpPostRequest {
+  std::string path;      // e.g. "/api/import", "/api/detect-pdf", "/api/save-deck"
+  std::string query;     // raw query string after '?'
+  std::string filename;  // optional X-Cueframe-Filename header
+  std::vector<std::uint8_t> body;
+};
+
+struct HttpPostResponse {
+  std::string status{"200 OK"};
+  std::string content_type{"application/json; charset=utf-8"};
+  std::string body{"{}"};
 };
 
 struct BridgeServerConfig {
@@ -28,11 +41,13 @@ struct BridgeServerConfig {
 //   1) Confined UI files (GET /, /src/...) & confined deck assets (GET /deck-asset/...)
 //   2) Authenticated RFC 6455 WebSocket endpoint (GET /ws) enforcing Origin check and
 //      constant-time 256-bit CSPRNG token authentication before exchanging events.
+//   3) Authenticated POST /api/* endpoints enforcing Origin + constant-time X-Cueframe-Token.
 // Designed to be polled on Thread 2 (poll_once) so zero mutexes are needed with Matcher/FSM.
 class LocalBridgeServer {
 public:
   using CommandCallback = std::function<void(const ClientCommandMessage&)>;
   using ClientAuthenticatedCallback = std::function<void(int client_id)>;
+  using HttpPostCallback = std::function<HttpPostResponse(const HttpPostRequest&)>;
 
   explicit LocalBridgeServer(BridgeServerConfig config);
   ~LocalBridgeServer();
@@ -54,6 +69,7 @@ public:
 
   void set_on_command(CommandCallback cb);
   void set_on_client_authenticated(ClientAuthenticatedCallback cb);
+  void set_on_http_post(HttpPostCallback cb);
 
   [[nodiscard]] std::uint16_t bound_port() const noexcept;
   [[nodiscard]] const std::string& session_token() const noexcept;

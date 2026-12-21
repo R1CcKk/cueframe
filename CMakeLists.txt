@@ -61,6 +61,7 @@ if(NOT CUEFRAME_SANITIZE STREQUAL "")
 endif()
 
 find_package(simdjson CONFIG REQUIRED)
+find_package(ZLIB REQUIRED)
 find_package(
   whisper
   CONFIG
@@ -78,6 +79,7 @@ set(
   engine/src/audio/vad_gate.cpp
   engine/src/audio/wav_reader.cpp
   engine/src/deck/deck_loader.cpp
+  engine/src/import/slide_importer.cpp
   engine/src/ipc/local_bridge_server.cpp
   engine/src/security/security.cpp
   engine/src/nlp/matcher.cpp
@@ -90,9 +92,11 @@ if(APPLE)
     APPEND CUEFRAME_CORE_SOURCES
     engine/src/audio/coreaudio_capture.cpp
     engine/src/asr/apple_speech_asr.mm
+    engine/src/import/pdf_vision_analyzer.mm
   )
   set_source_files_properties(
     engine/src/asr/apple_speech_asr.mm
+    engine/src/import/pdf_vision_analyzer.mm
     PROPERTIES COMPILE_OPTIONS "-fobjc-arc"
   )
 endif()
@@ -107,7 +111,7 @@ target_include_directories(
 target_link_libraries(
   cueframe_core
   PUBLIC cueframe_warnings cueframe_sanitizers
-  PRIVATE simdjson::simdjson
+  PRIVATE simdjson::simdjson ZLIB::ZLIB
 )
 
 if(whisper_FOUND)
@@ -129,6 +133,9 @@ if(APPLE)
       "-framework Foundation"
       "-framework AVFoundation"
       "-framework Speech"
+      "-framework CoreGraphics"
+      "-framework PDFKit"
+      "-framework Vision"
   )
 endif()
 
@@ -149,6 +156,7 @@ if(CUEFRAME_BUILD_TESTS)
     engine/tests/test_main.cpp
     engine/tests/test_local_bridge_server.cpp
     engine/tests/test_audio_and_asr_pipeline.cpp
+    engine/tests/test_importers.cpp
     engine/tests/test_deck_loader.cpp
     engine/tests/test_spsc_ring_buffer.cpp
     engine/tests/test_security.cpp

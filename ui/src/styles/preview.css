@@ -983,3 +983,188 @@
   background: rgba(34, 197, 94, 0.14);
   color: var(--cf-signal-ok);
 }
+
+
+/* Phase 3: Visual Studio EDIT Mode Toolbar, Drag & Drop, Draw Box / Flow Path, Editable Inspector */
+.is-hidden {
+  display: none !important;
+}
+
+.sidebar-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+
+.studio-btn {
+  appearance: none;
+  padding: 6px 9px;
+  border-radius: 4px;
+  border: 1px solid var(--cf-border);
+  background: var(--cf-bg-canvas);
+  color: var(--cf-text-primary);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: border-color 180ms var(--cf-ease), background 180ms var(--cf-ease),
+    color 180ms var(--cf-ease);
+}
+
+.studio-btn:hover {
+  border-color: var(--cf-accent);
+  color: var(--cf-accent);
+}
+
+.studio-btn.is-primary {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.1);
+  color: #7dd3fc;
+}
+
+.studio-btn.is-save.is-dirty {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.18);
+  color: #f8fafc;
+}
+
+.studio-btn.is-danger {
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
+.studio-btn.is-danger:hover {
+  border-color: #ef4444;
+  background: rgba(239, 68, 68, 0.14);
+}
+
+.studio-toolbar {
+  width: 100%;
+  max-width: 1120px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 6px 10px;
+  background: var(--cf-bg-panel);
+  border: 1px solid var(--cf-border);
+  border-radius: 6px;
+}
+
+.workspace[data-mode="presenter"] .studio-toolbar,
+.workspace[data-mode="stage"] .studio-toolbar {
+  display: none;
+}
+
+.toolbar-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tool-btn {
+  appearance: none;
+  padding: 4px 8px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cf-text-muted);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.tool-btn:hover {
+  color: var(--cf-text-primary);
+  border-color: var(--cf-border);
+}
+
+.tool-btn.is-active {
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.5);
+  background: rgba(56, 189, 248, 0.1);
+}
+
+.studio-status {
+  font-size: 10.5px;
+  color: var(--cf-text-muted);
+}
+
+.stage-viewport.is-drag-over {
+  outline: 2px dashed #38bdf8;
+  outline-offset: -8px;
+}
+
+/* Show interactive editable inspector in EDIT, read-only live telemetry in PRESENTER */
+.workspace[data-mode="edit"] .presenter-inspector {
+  display: none;
+}
+
+.workspace[data-mode="presenter"] .edit-inspector {
+  display: none;
+}
+
+.edit-inspector,
+.ed-target-fields,
+.ed-chart-group,
+.presenter-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.ed-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.ed-row-3 {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 6px;
+}
+
+.ed-input {
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 11px;
+  color: var(--cf-text-primary);
+  background: var(--cf-bg-canvas);
+  border: 1px solid var(--cf-border);
+  border-radius: 4px;
+  padding: 5px 7px;
+}
+
+.ed-input:focus {
+  outline: none;
+  border-color: var(--cf-accent);
+}
+
+.ed-textarea {
+  resize: vertical;
+  min-height: 42px;
+}
+
+/* Interactive Drawing Overlay on PDF / Diagram Stages */
+.slide-frame[data-edit-tool="draw-box"] .hotspot-overlay-svg,
+.slide-frame[data-edit-tool="flow-path"] .hotspot-overlay-svg {
+  cursor: crosshair;
+}
+
+.draft-box-rect {
+  fill: rgba(56, 189, 248, 0.16);
+  stroke: #38bdf8;
+  stroke-width: 2.5;
+  stroke-dasharray: 6 4;
+}
+
+.draft-flow-line {
+  fill: none;
+  stroke: #f59e0b;
+  stroke-width: 3;
+  stroke-dasharray: 6 4;
+}

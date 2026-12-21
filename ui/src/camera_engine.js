@@ -112,7 +112,11 @@
         const pdfSrc = options.isConnected
           ? `/deck-asset/${el.asset_path}`
           : `../examples/${el.asset_path}`;
-        obj.setAttribute("data", `${pdfSrc}#toolbar=0&navpanes=0&scrollbar=0&view=Fit`);
+        const pageNum = Math.max(1, Number(el.page) || 1);
+        obj.setAttribute(
+          "data",
+          `${pdfSrc}#page=${pageNum}&toolbar=0&navpanes=0&scrollbar=0&view=Fit`
+        );
         obj.className = "pdf-embed";
         cameraRig.appendChild(obj);
       }
@@ -168,6 +172,126 @@
 
       const flowLayer = svgEl("g", { class: "hotspot-flow-layer" });
       svg.appendChild(flowLayer);
+
+      // Interactive Studio EDIT drawing layer (Draw Box & Flow Path waypoints)
+      const draftLayer = svgEl("g", { class: "studio-draft-layer" });
+      svg.appendChild(draftLayer);
+
+      let dragStart = null;
+      let draftRect = null;
+      let draftWaypoints = [];
+      let draftPolyline = null;
+
+      function clientToNormalized(ev) {
+        const rect = svg.getBoundingClientRect();
+        if (rect.width <= 1 || rect.height <= 1) {
+          return { x: 0.5, y: 0.5 };
+        }
+        return {
+          x: clamp((ev.clientX - rect.left) / rect.width, 0, 1),
+          y: clamp((ev.clientY - rect.top) / rect.height, 0, 1),
+        };
+      }
+
+      svg.addEventListener("pointerdown", (ev) => {
+        const tool = options.getEditTool ? options.getEditTool() : "select";
+        if (tool === "draw-box") {
+          ev.preventDefault();
+          dragStart = clientToNormalized(ev);
+          draftLayer.textContent = "";
+          draftRect = svgEl("rect", {
+            x: (dragStart.x * STAGE_W).toFixed(1),
+            y: (dragStart.y * STAGE_H).toFixed(1),
+            width: "2",
+            height: "2",
+            rx: "6",
+            class: "draft-box-rect",
+          });
+          draftLayer.appendChild(draftRect);
+        } else if (tool === "flow-path") {
+          ev.preventDefault();
+          const pt = clientToNormalized(ev);
+          draftWaypoints.push([Number(pt.x.toFixed(4)), Number(pt.y.toFixed(4))]);
+          if (!draftPolyline) {
+            draftLayer.textContent = "";
+            draftPolyline = svgEl("polyline", { points: "", class: "draft-flow-line" });
+            draftLayer.appendChild(draftPolyline);
+          }
+          draftPolyline.setAttribute(
+            "points",
+            draftWaypoints
+              .map((p) => `${(p[0] * STAGE_W).toFixed(1)},${(p[1] * STAGE_H).toFixed(1)}`)
+              .join(" ")
+          );
+          draftLayer.appendChild(
+            svgEl("circle", {
+              cx: (pt.x * STAGE_W).toFixed(1),
+              cy: (pt.y * STAGE_H).toFixed(1),
+              r: "6",
+              class: "flow-waypoint-node",
+            })
+          );
+          if (options.onFlowPathProgress) {
+            options.onFlowPathProgress(draftWaypoints.length);
+          }
+          if (draftWaypoints.length >= 4 && options.onCreateFlowPath) {
+            const finalized = draftWaypoints.slice();
+            draftWaypoints = [];
+            draftPolyline = null;
+            draftLayer.textContent = "";
+            options.onCreateFlowPath(el.id, finalized);
+          }
+        }
+      });
+
+      svg.addEventListener("pointermove", (ev) => {
+        if (!dragStart || !draftRect) {
+          return;
+        }
+        const cur = clientToNormalized(ev);
+        const rx = Math.min(dragStart.x, cur.x);
+        const ry = Math.min(dragStart.y, cur.y);
+        const rw = Math.abs(cur.x - dragStart.x);
+        const rh = Math.abs(cur.y - dragStart.y);
+        draftRect.setAttribute("x", (rx * STAGE_W).toFixed(1));
+        draftRect.setAttribute("y", (ry * STAGE_H).toFixed(1));
+        draftRect.setAttribute("width", (rw * STAGE_W).toFixed(1));
+        draftRect.setAttribute("height", (rh * STAGE_H).toFixed(1));
+      });
+
+      svg.addEventListener("pointerup", (ev) => {
+        if (!dragStart || !draftRect) {
+          return;
+        }
+        const cur = clientToNormalized(ev);
+        const rx = Math.min(dragStart.x, cur.x);
+        const ry = Math.min(dragStart.y, cur.y);
+        const rw = Math.abs(cur.x - dragStart.x);
+        const rh = Math.abs(cur.y - dragStart.y);
+        dragStart = null;
+        draftRect = null;
+        draftLayer.textContent = "";
+        if (rw >= 0.03 && rh >= 0.03 && options.onCreateBoxRegion) {
+          options.onCreateBoxRegion(el.id, {
+            x: Number(rx.toFixed(4)),
+            y: Number(ry.toFixed(4)),
+            w: Number(rw.toFixed(4)),
+            h: Number(rh.toFixed(4)),
+          });
+        }
+      });
+
+      svg.addEventListener("dblclick", (ev) => {
+        const tool = options.getEditTool ? options.getEditTool() : "select";
+        if (tool === "flow-path" && draftWaypoints.length >= 2 && options.onCreateFlowPath) {
+          ev.preventDefault();
+          const finalized = draftWaypoints.slice();
+          draftWaypoints = [];
+          draftPolyline = null;
+          draftLayer.textContent = "";
+          options.onCreateFlowPath(el.id, finalized);
+        }
+      });
 
       cameraRig.appendChild(svg);
       stageWrap.appendChild(cameraRig);

@@ -514,6 +514,14 @@ DeckLoadResult load_deck_from_string(std::string_view json_payload,
         element.auto_ast = auto_ast_val;
       }
 
+      std::int64_t page_val = 1;
+      if (el_obj["page"].get(page_val) == simdjson::SUCCESS) {
+        if (page_val < 1 || page_val > 1000) {
+          return make_error(DeckErrorCode::kInvalidField, "Element 'page' out of bounds [1, 1000]");
+        }
+        element.page = static_cast<int>(page_val);
+      }
+
       // Enforce path-traversal confinement on every external asset (CSV, PDF, SVG, images).
       if (!element.asset_path.empty()) {
         const auto confined =

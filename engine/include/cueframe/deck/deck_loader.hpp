@@ -112,6 +112,7 @@ struct SlideElement {
   std::string source;
   std::string asset_path;
   std::optional<std::filesystem::path> resolved_asset_path;
+  int page{1};
   bool auto_ast{true};
   ChartKind chart_kind{ChartKind::kBar};
   std::string x_column;

@@ -79,6 +79,7 @@
         "lang": { "type": "string" },
         "source": { "type": "string" },
         "asset_path": { "type": "string" },
+        "page": { "type": "integer", "minimum": 1, "default": 1 },
         "auto_ast": { "type": "boolean", "default": true },
         "chart_kind": {
           "type": "string",

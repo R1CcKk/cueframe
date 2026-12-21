@@ -254,6 +254,7 @@ std::string json_escape(std::string_view raw) {
 struct LocalBridgeServer::Impl {
   enum class ConnMode {
     kHttpHandshake,
+    kHttpBody,
     kWebSocketUnauthed,
     kWebSocketAuthed,
     kClosing
@@ -266,6 +267,10 @@ struct LocalBridgeServer::Impl {
     std::vector<std::uint8_t> rx_buf;
     std::vector<std::uint8_t> tx_buf;
     bool close_after_tx{false};
+    std::size_t expected_body_len{0U};
+    std::string post_path;
+    std::string post_query;
+    std::string post_filename;
   };
 
   BridgeServerConfig config;
@@ -277,6 +282,7 @@ struct LocalBridgeServer::Impl {
 
   CommandCallback on_command;
   ClientAuthenticatedCallback on_client_authed;
+  HttpPostCallback on_http_post;
 
   explicit Impl(BridgeServerConfig cfg)
       : config(std::move(cfg)), session_token(security::generate_session_token_hex()) {}
@@ -314,15 +320,21 @@ struct LocalBridgeServer::Impl {
     const std::size_t sp1 = req_line.find(' ');
     const std::size_t sp2 = (sp1 != std::string_view::npos) ? req_line.find(' ', sp1 + 1U)
                                                             : std::string_view::npos;
-    if (sp1 == std::string_view::npos || sp2 == std::string_view::npos ||
-        req_line.substr(0U, sp1) != "GET") {
-      queue_http_response(c, "405 Method Not Allowed", "text/plain", "Only GET allowed");
+    if (sp1 == std::string_view::npos || sp2 == std::string_view::npos) {
+      queue_http_response(c, "400 Bad Request", "text/plain", "Bad Request");
+      return;
+    }
+    const std::string_view method = req_line.substr(0U, sp1);
+    if (method != "GET" && method != "POST") {
+      queue_http_response(c, "405 Method Not Allowed", "text/plain", "Only GET/POST allowed");
       return;
     }
 
     std::string_view target_uri = req_line.substr(sp1 + 1U, sp2 - sp1 - 1U);
+    std::string_view query_str;
     const std::size_t qpos = target_uri.find('?');
     if (qpos != std::string_view::npos) {
+      query_str = target_uri.substr(qpos + 1U);
       target_uri = target_uri.substr(0U, qpos);
     }
 
@@ -330,6 +342,10 @@ struct LocalBridgeServer::Impl {
     std::string upgrade_hdr;
     std::string ws_key_hdr;
     std::string origin_hdr;
+    std::string token_hdr;
+    std::string filename_hdr;
+    std::size_t content_length = 0U;
+    bool has_content_length = false;
 
     std::size_t pos = line_end + 2U;
     while (pos < header_block.size()) {
@@ -350,12 +366,57 @@ struct LocalBridgeServer::Impl {
           ws_key_hdr = val;
         } else if (name == "origin") {
           origin_hdr = val;
+        } else if (name == "x-cueframe-token") {
+          token_hdr = val;
+        } else if (name == "x-cueframe-filename") {
+          filename_hdr = val;
+        } else if (name == "content-length") {
+          try {
+            content_length = static_cast<std::size_t>(std::stoull(val));
+            has_content_length = true;
+          } catch (...) {
+            queue_http_response(c, "400 Bad Request", "text/plain", "Invalid Content-Length");
+            return;
+          }
         }
       }
       if (next_end == std::string_view::npos) {
         break;
       }
       pos = next_end + 2U;
+    }
+
+    // Branch 0: Authenticated POST /api/* endpoints (Origin + constant-time 256-bit token guard)
+    if (method == "POST") {
+      if (target_uri.rfind("/api/", 0U) != 0U) {
+        queue_http_response(c, "404 Not Found", "application/json", "{\"error\":\"Not Found\"}");
+        return;
+      }
+      const std::string o1 = "http://127.0.0.1:" + std::to_string(actual_port);
+      const std::string o2 = "http://localhost:" + std::to_string(actual_port);
+      const std::array<std::string_view, 2> allowed = {o1, o2};
+      if (!origin_hdr.empty() && !security::validate_origin(origin_hdr, allowed)) {
+        queue_http_response(c, "403 Forbidden", "application/json",
+                            "{\"error\":\"Forbidden Origin\"}");
+        return;
+      }
+      if (!security::verify_token_constant_time(session_token, token_hdr)) {
+        queue_http_response(c, "403 Forbidden", "application/json",
+                            "{\"error\":\"Invalid X-Cueframe-Token\"}");
+        return;
+      }
+      constexpr std::size_t kMaxPostBodyBytes = 32U * 1024U * 1024U; // 32 MB cap
+      if (has_content_length && content_length > kMaxPostBodyBytes) {
+        queue_http_response(c, "413 Payload Too Large", "application/json",
+                            "{\"error\":\"Payload exceeds 32 MB limit\"}");
+        return;
+      }
+      c.expected_body_len = has_content_length ? content_length : 0U;
+      c.post_path = std::string(target_uri);
+      c.post_query = std::string(query_str);
+      c.post_filename = std::move(filename_hdr);
+      c.mode = ConnMode::kHttpBody;
+      return;
     }
 
     // Branch 1: WebSocket Upgrade on /ws
@@ -487,6 +548,31 @@ struct LocalBridgeServer::Impl {
       c.rx_buf.erase(c.rx_buf.begin(),
                      c.rx_buf.begin() + static_cast<std::ptrdiff_t>(hdr_end + 4U));
       handle_http_request(c, hdr_copy);
+    }
+
+    if (c.mode == ConnMode::kHttpBody) {
+      if (c.rx_buf.size() < c.expected_body_len) {
+        return;
+      }
+      HttpPostRequest req;
+      req.path = std::move(c.post_path);
+      req.query = std::move(c.post_query);
+      req.filename = std::move(c.post_filename);
+      req.body.assign(c.rx_buf.begin(),
+                      c.rx_buf.begin() + static_cast<std::ptrdiff_t>(c.expected_body_len));
+      c.rx_buf.erase(c.rx_buf.begin(),
+                     c.rx_buf.begin() + static_cast<std::ptrdiff_t>(c.expected_body_len));
+      c.expected_body_len = 0U;
+
+      if (on_http_post) {
+        const HttpPostResponse resp = on_http_post(req);
+        queue_http_response(c, resp.status, resp.content_type, resp.body);
+      } else {
+        queue_http_response(c, "501 Not Implemented", "application/json",
+                            "{\"error\":\"No POST handler configured\"}");
+      }
+      c.mode = ConnMode::kHttpHandshake;
+      return;
     }
 
     // Parse zero or more RFC 6455 WebSocket frames.
@@ -672,8 +758,8 @@ void LocalBridgeServer::poll_once(int timeout_ms) {
     }
   }
 
-  // 2. Service existing client sockets.
-  std::array<std::uint8_t, 4096> io_buf{};
+  // 2. Service existing client sockets (64 KB buffer for fast local PDF/PPTX uploads).
+  std::vector<std::uint8_t> io_buf(65536U);
   for (std::size_t i = 0U; i < impl_->clients.size() && (i + 1U) < pfds.size(); ++i) {
     auto& c = impl_->clients[i];
     const short rev = pfds[i + 1U].revents;
@@ -683,14 +769,23 @@ void LocalBridgeServer::poll_once(int timeout_ms) {
     }
 
     if (c.mode != Impl::ConnMode::kClosing && (rev & POLLIN) != 0) {
-      const ssize_t n = ::recv(c.fd, io_buf.data(), io_buf.size(), 0);
-      if (n <= 0) {
-        if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
-          c.mode = Impl::ConnMode::kClosing;
+      while (true) {
+        const ssize_t n = ::recv(c.fd, io_buf.data(), io_buf.size(), 0);
+        if (n < 0) {
+          if (errno != EAGAIN && errno != EWOULDBLOCK) {
+            c.mode = Impl::ConnMode::kClosing;
+          }
+          break;
         }
-      } else {
+        if (n == 0) {
+          c.mode = Impl::ConnMode::kClosing;
+          break;
+        }
         c.rx_buf.insert(c.rx_buf.end(), io_buf.data(), io_buf.data() + n);
         impl_->process_rx_buffer(c);
+        if (c.mode == Impl::ConnMode::kClosing || c.close_after_tx) {
+          break;
+        }
       }
     }
 
@@ -746,6 +841,10 @@ void LocalBridgeServer::set_on_command(CommandCallback cb) { impl_->on_command =
 
 void LocalBridgeServer::set_on_client_authenticated(ClientAuthenticatedCallback cb) {
   impl_->on_client_authed = std::move(cb);
+}
+
+void LocalBridgeServer::set_on_http_post(HttpPostCallback cb) {
+  impl_->on_http_post = std::move(cb);
 }
 
 std::uint16_t LocalBridgeServer::bound_port() const noexcept { return impl_->actual_port; }

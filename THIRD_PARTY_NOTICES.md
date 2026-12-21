@@ -13,6 +13,7 @@ To preserve full commercial distribution and acquisition due-diligence readiness
 | On-Device Embeddings & Reranker | Native `HashedNgramEmbedder` + `ONNX Runtime` (planned) | MIT | Yes |
 | AST Code Parsing | `tree-sitter` | MIT | Yes |
 | JSON Serialization | `simdjson` (v4.6.11, active) | Apache-2.0 | Yes |
+| PPTX/ZIP Extraction & PDF Vision | `zlib` (macOS System SDK, active) + Apple `PDFKit` / `Vision.framework` | zlib / Apple System SDK | Yes |
 | Dynamic Charts & Camera | Native SVG2 (`pathLength`) + Web Animations API (`chart_engine.js`, `camera_engine.js`) | Proprietary / MIT | Yes |
 | UI Motion | Native CSS GPU Compositor + WAAPI | MIT | Yes |
 

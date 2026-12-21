@@ -118,6 +118,8 @@ let currentMode = "edit";
 let stageTheme = "studio-dark";
 let ws = null;
 let isConnected = false;
+let sessionTokenValue = "";
+let studioEditor = null;
 const csvTableCache = new Map();
 let elementControllers = [];
 
@@ -390,6 +392,10 @@ function rebuildSlideDom() {
       const built = window.CueframeCameraEngine.buildPdfStageElement(el, {
         isConnected,
         onTargetClick: triggerManualFocus,
+        getEditTool: () => (studioEditor ? studioEditor.getEditTool() : "select"),
+        onCreateBoxRegion: (elId, reg) => studioEditor && studioEditor.onCreateBoxRegion(elId, reg),
+        onCreateFlowPath: (elId, wps) => studioEditor && studioEditor.onCreateFlowPath(elId, wps),
+        onFlowPathProgress: (n) => studioEditor && studioEditor.onFlowPathProgress(n),
       });
       slideGridEl.appendChild(built.card);
       elementControllers.push(built.controller);
@@ -506,6 +512,9 @@ function updateFocusClasses() {
     activeFooterEl.textContent = "FOCUS: OVERVIEW";
   }
   refreshCalibrateButton();
+  if (studioEditor) {
+    studioEditor.syncInspector();
+  }
 }
 
 function triggerManualFocus(targetId) {
@@ -538,6 +547,7 @@ function initLiveBridge() {
   if (!token) {
     return;
   }
+  sessionTokenValue = token;
   sessionStorage.setItem("cf_session_token", token);
   if (params.has("token")) {
     window.history.replaceState(null, "", window.location.pathname);
@@ -626,6 +636,9 @@ function initLiveBridge() {
         const hit = flat.find((e) => e.target.id === msg.target_id);
         if (hit && Array.isArray(hit.target.triggers) && !hit.target.triggers.includes(msg.phrase)) {
           hit.target.triggers.push(msg.phrase);
+          if (studioEditor) {
+            studioEditor.markDirty(true);
+          }
           updateFocusClasses();
         }
       }
@@ -673,6 +686,10 @@ document.getElementById("theme-toggle").addEventListener("click", () => {
 });
 
 window.addEventListener("keydown", (ev) => {
+  const tag = ev.target && ev.target.tagName ? ev.target.tagName.toUpperCase() : "";
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+    return;
+  }
   if (ev.code === "Space") {
     ev.preventDefault();
     toggleFreeze();
@@ -711,6 +728,38 @@ window.addEventListener("keydown", (ev) => {
     }
   }
 });
+
+if (window.CueframeStudioEditor) {
+  studioEditor = window.CueframeStudioEditor.create({
+    getDeck: () => deck,
+    getActiveSlide,
+    getSlideTargetsFlat,
+    getActiveTargetId: () => activeTargetId,
+    setActiveTarget: (tid) => {
+      activeTargetId = tid;
+      activeConfidence = tid ? 1.0 : null;
+    },
+    selectSlide: (sid) => {
+      activeSlideId = sid;
+      activeTargetId = null;
+      activeConfidence = null;
+      rebuildSlideDom();
+      sendCommand({ type: "load_slide", slide_id: sid });
+    },
+    rebuildAndKeepFocus: () => rebuildSlideDom(),
+    replayTargetAnimation: (tid) => {
+      activeTargetId = null;
+      updateFocusClasses();
+      requestAnimationFrame(() => {
+        activeTargetId = tid;
+        activeConfidence = 1.0;
+        updateFocusClasses();
+      });
+    },
+    isConnected: () => isConnected,
+    getSessionToken: () => sessionTokenValue,
+  });
+}
 
 rebuildSlideDom();
 initLiveBridge();

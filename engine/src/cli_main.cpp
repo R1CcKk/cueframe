@@ -5,6 +5,8 @@
 #include "cueframe/audio/vad_gate.hpp"
 #include "cueframe/audio/wav_reader.hpp"
 #include "cueframe/deck/deck_loader.hpp"
+#include "cueframe/import/pdf_vision_analyzer.hpp"
+#include "cueframe/import/slide_importer.hpp"
 #include "cueframe/ipc/local_bridge_server.hpp"
 #include "cueframe/nlp/matcher.hpp"
 #include "cueframe/nlp/pre_analyzer.hpp"
@@ -238,6 +240,288 @@ std::string tail_words(std::string_view text, std::size_t max_words) {
   return out;
 }
 
+std::string url_decode_param(std::string_view raw) {
+  std::string out;
+  out.reserve(raw.size());
+  for (std::size_t i = 0U; i < raw.size(); ++i) {
+    if (raw[i] == '%' && i + 2U < raw.size()) {
+      const auto hex = [](char ch) -> int {
+        if (ch >= '0' && ch <= '9') {
+          return ch - '0';
+        }
+        if (ch >= 'a' && ch <= 'f') {
+          return 10 + (ch - 'a');
+        }
+        if (ch >= 'A' && ch <= 'F') {
+          return 10 + (ch - 'A');
+        }
+        return -1;
+      };
+      const int hi = hex(raw[i + 1U]);
+      const int lo = hex(raw[i + 2U]);
+      if (hi >= 0 && lo >= 0) {
+        out.push_back(static_cast<char>((hi << 4) | lo));
+        i += 2U;
+        continue;
+      }
+    } else if (raw[i] == '+') {
+      out.push_back(' ');
+      continue;
+    }
+    out.push_back(raw[i]);
+  }
+  return out;
+}
+
+std::string get_query_param(std::string_view query, std::string_view key) {
+  std::size_t pos = 0U;
+  while (pos < query.size()) {
+    const std::size_t amp = query.find('&', pos);
+    const std::string_view pair =
+        (amp == std::string_view::npos) ? query.substr(pos) : query.substr(pos, amp - pos);
+    const std::size_t eq = pair.find('=');
+    if (eq != std::string_view::npos && pair.substr(0U, eq) == key) {
+      return url_decode_param(pair.substr(eq + 1U));
+    }
+    if (amp == std::string_view::npos) {
+      break;
+    }
+    pos = amp + 1U;
+  }
+  return {};
+}
+
+std::string serialize_vision_regions_json(const std::vector<cueframe::import::VisionDetectedRegion>& regions) {
+  std::ostringstream oss;
+  oss << "[";
+  for (std::size_t i = 0U; i < regions.size(); ++i) {
+    if (i > 0U) {
+      oss << ",";
+    }
+    const auto& r = regions[i];
+    oss << "{\"x\":" << std::fixed << std::setprecision(4) << r.x << ",\"y\":" << r.y
+        << ",\"w\":" << r.w << ",\"h\":" << r.h << ",\"label\":\""
+        << cueframe::ipc::json_escape(r.label) << "\",\"kind\":\""
+        << cueframe::ipc::json_escape(r.kind) << "\",\"triggers\":[";
+    for (std::size_t ti = 0U; ti < r.triggers.size(); ++ti) {
+      if (ti > 0U) {
+        oss << ",";
+      }
+      oss << "\"" << cueframe::ipc::json_escape(r.triggers[ti]) << "\"";
+    }
+    oss << "]}";
+  }
+  oss << "]";
+  return oss.str();
+}
+
+std::string build_pdf_slides_json(const std::filesystem::path& pdf_abs_path,
+                                  std::string_view rel_asset_path, std::string_view stem) {
+  const int total_pages = std::max(1, cueframe::import::get_pdf_page_count(pdf_abs_path));
+  const int pages_to_import = std::min(total_pages, 8);
+
+  std::ostringstream oss;
+  oss << "[";
+  for (int p = 1; p <= pages_to_import; ++p) {
+    if (p > 1) {
+      oss << ",";
+    }
+    const auto vis = cueframe::import::analyze_pdf_page_vision(pdf_abs_path, p);
+    const std::string sid = "pdf-" + cueframe::import::sanitize_import_filename(stem).substr(0U, 24U) +
+                            "-p" + std::to_string(p);
+    std::string clean_sid;
+    for (const char c : sid) {
+      const auto uc = static_cast<unsigned char>(c);
+      clean_sid.push_back((std::isalnum(uc) != 0 || c == '-' || c == '_')
+                              ? static_cast<char>(std::tolower(uc))
+                              : '-');
+    }
+    const std::string title =
+        (vis.ok && !vis.page_title.empty())
+            ? vis.page_title
+            : (std::string(stem) + " — Page " + std::to_string(p));
+
+    oss << "{\"id\":\"" << cueframe::ipc::json_escape(clean_sid) << "\",\"title\":\""
+        << cueframe::ipc::json_escape(title) << "\",\"layout\":\"single\",\"hotwords\":[],\"elements\":[{"
+        << "\"id\":\"pdf-el-p" << p << "\",\"type\":\"pdf_hotspot\",\"asset_path\":\""
+        << cueframe::ipc::json_escape(rel_asset_path) << "\",\"page\":" << p << ",\"targets\":[";
+    for (std::size_t ri = 0U; ri < vis.regions.size(); ++ri) {
+      if (ri > 0U) {
+        oss << ",";
+      }
+      const auto& r = vis.regions[ri];
+      oss << "{\"id\":\"pdf-p" << p << "-r" << (ri + 1U) << "\",\"label\":\""
+          << cueframe::ipc::json_escape(r.label) << "\",\"triggers\":[";
+      for (std::size_t ti = 0U; ti < r.triggers.size(); ++ti) {
+        if (ti > 0U) {
+          oss << ",";
+        }
+        oss << "\"" << cueframe::ipc::json_escape(r.triggers[ti]) << "\"";
+      }
+      oss << "],\"transition\":{\"action\":\"zoom\",\"region\":{\"x\":" << std::fixed
+          << std::setprecision(4) << r.x << ",\"y\":" << r.y << ",\"w\":" << r.w << ",\"h\":" << r.h
+          << "},\"zoom\":1.6,\"duration_ms\":360}}";
+    }
+    oss << "]}]}";
+  }
+  oss << "]";
+  return oss.str();
+}
+
+// Shared authenticated POST /api/* dispatcher for Studio EDIT mode (import, PDF Vision, save-deck).
+cueframe::ipc::HttpPostResponse handle_studio_api_post(
+    const cueframe::ipc::HttpPostRequest& req, cueframe::deck::Deck& deck,
+    std::string& raw_deck_json, const std::filesystem::path& deck_file_path,
+    std::size_t& slide_idx, const std::function<void(std::size_t)>& activate_slide,
+    const std::function<void(int)>& send_full_sync) {
+  if (req.path == "/api/detect-pdf") {
+    const std::string rel = get_query_param(req.query, "asset");
+    int page_num = 1;
+    const std::string p_str = get_query_param(req.query, "page");
+    if (!p_str.empty()) {
+      try {
+        page_num = std::max(1, std::stoi(p_str));
+      } catch (...) {
+      }
+    }
+    const auto confined = cueframe::security::resolve_confined_path(deck.root_dir, rel);
+    if (!confined.has_value() || !std::filesystem::exists(*confined)) {
+      return {.status = "404 Not Found", .body = "{\"ok\":false,\"error\":\"PDF asset not found\"}"};
+    }
+    const auto vis = cueframe::import::analyze_pdf_page_vision(*confined, page_num);
+    if (!vis.ok) {
+      return {.status = "500 Internal Server Error",
+              .body = "{\"ok\":false,\"error\":\"" + cueframe::ipc::json_escape(vis.error) + "\"}"};
+    }
+    std::ostringstream oss;
+    oss << "{\"ok\":true,\"page_count\":" << vis.page_count << ",\"page\":" << vis.page_number
+        << ",\"page_title\":\"" << cueframe::ipc::json_escape(vis.page_title)
+        << "\",\"regions\":" << serialize_vision_regions_json(vis.regions) << "}";
+    return {.status = "200 OK", .body = oss.str()};
+  }
+
+  if (req.path == "/api/import") {
+    const std::string raw_name =
+        !req.filename.empty() ? req.filename : get_query_param(req.query, "filename");
+    const std::string safe_name = cueframe::import::sanitize_import_filename(raw_name);
+    const std::filesystem::path imports_abs = deck.root_dir / "imports";
+    std::error_code ec;
+    std::filesystem::create_directories(imports_abs, ec);
+
+    const std::filesystem::path rel_path = std::filesystem::path("imports") / safe_name;
+    const auto confined = cueframe::security::resolve_confined_path(deck.root_dir, rel_path);
+    if (!confined.has_value()) {
+      return {.status = "403 Forbidden", .body = "{\"ok\":false,\"error\":\"Unsafe import path\"}"};
+    }
+
+    {
+      std::ofstream out(*confined, std::ios::out | std::ios::binary);
+      if (!out.is_open()) {
+        return {.status = "500 Internal Server Error",
+                .body = "{\"ok\":false,\"error\":\"Cannot write imported file\"}"};
+      }
+      out.write(reinterpret_cast<const char*>(req.body.data()),
+                static_cast<std::streamsize>(req.body.size()));
+    }
+
+    std::string ext = confined->extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    const std::string stem = confined->stem().string();
+    const std::string rel_str = "imports/" + safe_name;
+
+    if (ext == ".pdf") {
+      const int pages = cueframe::import::get_pdf_page_count(*confined);
+      const std::string slides_json = build_pdf_slides_json(*confined, rel_str, stem);
+      std::ostringstream oss;
+      oss << "{\"ok\":true,\"kind\":\"pdf\",\"asset_path\":\"" << cueframe::ipc::json_escape(rel_str)
+          << "\",\"page_count\":" << pages << ",\"slides\":" << slides_json << "}";
+      return {.status = "200 OK", .body = oss.str()};
+    }
+
+    if (ext == ".pptx") {
+      const auto res = cueframe::import::import_pptx_bytes(req.body, imports_abs, "imports", stem);
+      if (!res.ok) {
+        return {.status = "400 Bad Request",
+                .body = "{\"ok\":false,\"error\":\"" + cueframe::ipc::json_escape(res.error) + "\"}"};
+      }
+      std::ostringstream oss;
+      oss << "{\"ok\":true,\"kind\":\"pptx\",\"extracted_slides\":" << res.extracted_slides
+          << ",\"extracted_charts\":" << res.extracted_charts
+          << ",\"slides\":" << res.slides_json << "}";
+      return {.status = "200 OK", .body = oss.str()};
+    }
+
+    if (ext == ".csv") {
+      const std::string csv_txt(reinterpret_cast<const char*>(req.body.data()), req.body.size());
+      const auto res = cueframe::import::build_csv_chart_element_json(csv_txt, rel_str, stem);
+      if (!res.ok) {
+        return {.status = "400 Bad Request",
+                .body = "{\"ok\":false,\"error\":\"" + cueframe::ipc::json_escape(res.error) + "\"}"};
+      }
+      return {.status = "200 OK",
+              .body = "{\"ok\":true,\"kind\":\"csv\",\"asset_path\":\"" +
+                      cueframe::ipc::json_escape(rel_str) + "\",\"element\":" + res.element_json +
+                      "}"};
+    }
+
+    // Source code import (.cpp, .cu, .hpp, .py, .rs, .js, .ts, .txt)
+    const std::string src_txt(reinterpret_cast<const char*>(req.body.data()), req.body.size());
+    const auto res = cueframe::import::build_code_element_json(src_txt, ext, stem);
+    if (!res.ok) {
+      return {.status = "400 Bad Request",
+              .body = "{\"ok\":false,\"error\":\"" + cueframe::ipc::json_escape(res.error) + "\"}"};
+    }
+    return {.status = "200 OK",
+            .body = "{\"ok\":true,\"kind\":\"code\",\"element\":" + res.element_json + "}"};
+  }
+
+  if (req.path == "/api/save-deck") {
+    const std::string candidate_json(reinterpret_cast<const char*>(req.body.data()),
+                                     req.body.size());
+    const auto validated =
+        cueframe::deck::load_deck_from_string(candidate_json, deck.root_dir,
+                                              /*require_assets_exist=*/true);
+    if (!validated.ok()) {
+      return {.status = "400 Bad Request",
+              .body = "{\"ok\":false,\"error\":\"" +
+                      cueframe::ipc::json_escape(validated.error_message) + "\"}"};
+    }
+
+    const std::filesystem::path tmp_path = deck_file_path.string() + ".tmp";
+    {
+      std::ofstream out(tmp_path, std::ios::out | std::ios::binary);
+      if (!out.is_open()) {
+        return {.status = "500 Internal Server Error",
+                .body = "{\"ok\":false,\"error\":\"Cannot write deck file on disk\"}"};
+      }
+      out << candidate_json;
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmp_path, deck_file_path, ec);
+    if (ec) {
+      return {.status = "500 Internal Server Error",
+              .body = "{\"ok\":false,\"error\":\"Atomic deck rename failed\"}"};
+    }
+
+    deck = *validated.deck;
+    raw_deck_json = candidate_json;
+    slide_idx = std::min(slide_idx, deck.slides.size() - 1U);
+    activate_slide(slide_idx);
+    send_full_sync(0);
+
+    const cueframe::nlp::HashedNgramEmbedder emb(256U);
+    const cueframe::nlp::SlidePreAnalyzer pre(emb);
+    const auto rep = pre.analyze(deck.slides[slide_idx].collect_target_specs());
+    std::ostringstream oss;
+    oss << "{\"ok\":true,\"readiness_score\":" << rep.readiness_score
+        << ",\"diagnostics_count\":" << rep.diagnostics.size() << "}";
+    return {.status = "200 OK", .body = oss.str()};
+  }
+
+  return {.status = "404 Not Found", .body = "{\"ok\":false,\"error\":\"Unknown API endpoint\"}"};
+}
+
 int run_preflight_on_deck(const cueframe::deck::Deck& deck) {
   const cueframe::nlp::HashedNgramEmbedder embedder(256U);
   const cueframe::nlp::SlidePreAnalyzer analyzer(embedder);
@@ -332,7 +616,7 @@ int run_simulation_on_deck(const cueframe::deck::Deck& deck) {
   return 0;
 }
 
-int run_interactive_on_deck(const cueframe::deck::Deck& deck,
+int run_interactive_on_deck(cueframe::deck::Deck deck,
                             const std::filesystem::path& deck_file_path, std::uint16_t port) {
   std::size_t slide_idx = 0U;
   const cueframe::nlp::HashedNgramEmbedder embedder(256U);
@@ -350,7 +634,7 @@ int run_interactive_on_deck(const cueframe::deck::Deck& deck,
   };
   activate_slide(0U);
 
-  const std::string raw_deck_json = read_raw_file_text(deck_file_path);
+  std::string raw_deck_json = read_raw_file_text(deck_file_path);
   cueframe::ipc::LocalBridgeServer bridge({
       .bind_host = "127.0.0.1",
       .port = port,
@@ -376,6 +660,10 @@ int run_interactive_on_deck(const cueframe::deck::Deck& deck,
   };
 
   bridge.set_on_client_authenticated([&](int client_id) { send_full_sync(client_id); });
+  bridge.set_on_http_post([&](const cueframe::ipc::HttpPostRequest& req) {
+    return handle_studio_api_post(req, deck, raw_deck_json, deck_file_path, slide_idx,
+                                  activate_slide, send_full_sync);
+  });
   bridge.set_on_command([&](const cueframe::ipc::ClientCommandMessage& cmd) {
     if (cmd.type == "set_freeze") {
       fsm.set_frozen(cmd.frozen);
@@ -515,7 +803,7 @@ int run_interactive_on_deck(const cueframe::deck::Deck& deck,
 }
 
 #ifdef __APPLE__
-int run_live_microphone_on_deck(const cueframe::deck::Deck& deck,
+int run_live_microphone_on_deck(cueframe::deck::Deck deck,
                                 const std::filesystem::path& deck_file_path,
                                 const std::string& locale_id, std::uint16_t port,
                                 const std::string& asr_choice,
@@ -598,7 +886,7 @@ int run_live_microphone_on_deck(const cueframe::deck::Deck& deck,
   };
   activate_slide(0U);
 
-  const std::string raw_deck_json = read_raw_file_text(deck_file_path);
+  std::string raw_deck_json = read_raw_file_text(deck_file_path);
   cueframe::ipc::LocalBridgeServer bridge({
       .bind_host = "127.0.0.1",
       .port = port,
@@ -663,6 +951,15 @@ int run_live_microphone_on_deck(const cueframe::deck::Deck& deck,
               << "[UI CONNECTED] Browser surface authenticated (active tabs: "
               << bridge.authenticated_client_count() << ")\n"
               << std::flush;
+  });
+
+  bridge.set_on_http_post([&](const cueframe::ipc::HttpPostRequest& req) {
+    const auto resp = handle_studio_api_post(req, deck, raw_deck_json, deck_file_path, slide_idx,
+                                             activate_slide, send_full_sync);
+    std::cout << "\r                                                                              \r"
+              << "[STUDIO API] POST " << req.path << " -> " << resp.status << "\n"
+              << std::flush;
+    return resp;
   });
 
   bridge.set_on_command([&](const cueframe::ipc::ClientCommandMessage& cmd) {

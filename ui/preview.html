@@ -7,7 +7,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; object-src 'self'; frame-src 'self'; connect-src ws://127.0.0.1:* http://127.0.0.1:*;"
     />
-    <title>Cueframe</title>
+    <title>Cueframe Studio</title>
     <link rel="stylesheet" href="./src/styles/tokens.css" />
     <link rel="stylesheet" href="./src/styles/preview.css" />
   </head>
@@ -41,20 +41,57 @@
       <main class="workspace" id="workspace" data-mode="edit">
         <aside class="sidebar-slides">
           <div class="section-label">SLIDES</div>
+          <div class="sidebar-actions">
+            <button class="studio-btn mono is-primary" id="btn-import-file" type="button">
+              + IMPORT
+            </button>
+            <button class="studio-btn mono" id="btn-add-slide" type="button">+ SLIDE</button>
+          </div>
+          <input
+            type="file"
+            id="import-file-input"
+            class="is-hidden"
+            accept=".pdf,.pptx,.csv,.cpp,.cc,.cu,.h,.hpp,.py,.rs,.js,.ts,.txt"
+          />
           <div id="slides-list" class="slides-list"></div>
         </aside>
 
-        <section class="stage-viewport">
+        <section class="stage-viewport" id="stage-viewport">
+          <div class="studio-toolbar" id="studio-toolbar">
+            <div class="toolbar-group">
+              <button class="tool-btn mono is-active" data-tool="select" type="button">
+                SELECT
+              </button>
+              <button class="tool-btn mono" data-tool="draw-box" type="button">+ DRAW BOX</button>
+              <button class="tool-btn mono" data-tool="flow-path" type="button">+ FLOW PATH</button>
+              <button class="tool-btn mono" id="btn-detect-pdf" type="button">
+                AUTO-DETECT M2
+              </button>
+              <button class="tool-btn mono" id="btn-add-target" type="button">+ TARGET</button>
+              <button class="tool-btn mono" id="btn-layout-toggle" type="button">
+                LAYOUT: SPLIT-2
+              </button>
+            </div>
+            <div class="toolbar-group">
+              <span class="studio-status mono" id="studio-status">Drop PDF / PPTX / CSV / Code</span>
+              <button class="studio-btn mono is-save" id="btn-save-deck" type="button">
+                SAVE DECK
+              </button>
+            </div>
+          </div>
+
           <div class="slide-frame" id="slide-frame" data-stage-theme="studio-dark">
             <div class="slide-header">
-              <h1 class="slide-title" id="slide-title">Shared-Memory Synchronization &amp; P99 Latency</h1>
+              <h1 class="slide-title" id="slide-title">
+                Multi-Node GPU Strong Scaling &amp; AllReduce Overlap
+              </h1>
               <span class="slide-index mono" id="slide-index">01 / 01</span>
             </div>
 
             <div class="slide-grid" id="slide-grid" data-layout="split-2"></div>
 
             <div class="slide-footer">
-              <span id="deck-footer-title">CUDA REDUCTION BENCHMARK</span>
+              <span id="deck-footer-title">MULTI-NODE GPU STRONG SCALING</span>
               <span id="active-footer">FOCUS: OVERVIEW</span>
             </div>
           </div>
@@ -65,22 +102,118 @@
             <div class="section-label">TARGETS</div>
             <div class="target-pills" id="target-pills"></div>
 
-            <div class="field">
-              <span class="field-key">ACTIVE ID</span>
-              <span class="field-val" id="insp-id">overview (none)</span>
+            <!-- Interactive Studio Inspector (shown in EDIT mode) -->
+            <div class="edit-inspector" id="edit-inspector">
+              <div class="field">
+                <label class="field-key" for="ed-slide-title">SLIDE TITLE</label>
+                <input class="ed-input mono" id="ed-slide-title" type="text" />
+              </div>
+
+              <div class="ed-target-fields" id="ed-target-fields">
+                <div class="field">
+                  <label class="field-key" for="ed-label">TARGET LABEL</label>
+                  <input class="ed-input mono" id="ed-label" type="text" />
+                </div>
+
+                <div class="ed-row-2">
+                  <div class="field">
+                    <label class="field-key" for="ed-action">EFFECT</label>
+                    <select class="ed-input mono" id="ed-action">
+                      <option value="spotlight">spotlight</option>
+                      <option value="trace_segment">trace_segment</option>
+                      <option value="callout_delta">callout_delta</option>
+                      <option value="isolate_series">isolate_series</option>
+                      <option value="zoom">zoom</option>
+                      <option value="flow_path">flow_path</option>
+                      <option value="next_slide">next_slide</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label class="field-key" for="ed-zoom">ZOOM</label>
+                    <input
+                      class="ed-input mono"
+                      id="ed-zoom"
+                      type="number"
+                      min="1.0"
+                      max="2.8"
+                      step="0.05"
+                    />
+                  </div>
+                </div>
+
+                <div class="ed-row-2 is-hidden" id="ed-lines-group">
+                  <div class="field">
+                    <label class="field-key" for="ed-line-start">LINE START</label>
+                    <input class="ed-input mono" id="ed-line-start" type="number" min="1" />
+                  </div>
+                  <div class="field">
+                    <label class="field-key" for="ed-line-end">LINE END</label>
+                    <input class="ed-input mono" id="ed-line-end" type="number" min="1" />
+                  </div>
+                </div>
+
+                <div class="ed-chart-group is-hidden" id="ed-chart-group">
+                  <div class="field">
+                    <label class="field-key" for="ed-series">CHART SERIES</label>
+                    <input class="ed-input mono" id="ed-series" type="text" />
+                  </div>
+                  <div class="ed-row-3">
+                    <div class="field">
+                      <label class="field-key" for="ed-x0">X START</label>
+                      <input class="ed-input mono" id="ed-x0" type="text" />
+                    </div>
+                    <div class="field">
+                      <label class="field-key" for="ed-x1">X END</label>
+                      <input class="ed-input mono" id="ed-x1" type="text" />
+                    </div>
+                    <div class="field">
+                      <label class="field-key" for="ed-callout-x">KNEE X</label>
+                      <input class="ed-input mono" id="ed-callout-x" type="text" />
+                    </div>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label class="field-key" for="ed-linked">LINKED CROSS-HIGHLIGHT</label>
+                  <select class="ed-input mono" id="ed-linked"></select>
+                </div>
+
+                <div class="field">
+                  <label class="field-key" for="ed-triggers">VOICE TRIGGERS (comma separated)</label>
+                  <textarea class="ed-input ed-textarea mono" id="ed-triggers" rows="2"></textarea>
+                </div>
+
+                <div class="ed-row-2">
+                  <button class="studio-btn mono is-primary" id="btn-preview-effect" type="button">
+                    PREVIEW
+                  </button>
+                  <button class="studio-btn mono is-danger" id="btn-delete-target" type="button">
+                    DELETE
+                  </button>
+                </div>
+              </div>
             </div>
-            <div class="field">
-              <span class="field-key">SCOPE</span>
-              <span class="field-val" id="insp-range">Full Slide</span>
+
+            <!-- Read-Only Live Telemetry (shown in PRESENTER mode) -->
+            <div class="presenter-inspector" id="presenter-inspector">
+              <div class="field">
+                <span class="field-key">ACTIVE ID</span>
+                <span class="field-val" id="insp-id">overview (none)</span>
+              </div>
+              <div class="field">
+                <span class="field-key">SCOPE</span>
+                <span class="field-val" id="insp-range">Full Slide</span>
+              </div>
+              <div class="field">
+                <span class="field-key">TRIGGERS</span>
+                <span class="field-val" id="insp-triggers">—</span>
+              </div>
+              <div class="field">
+                <span class="field-key">TRANSITION</span>
+                <span class="field-val" id="insp-transition">Overview 1.00x</span>
+              </div>
             </div>
-            <div class="field">
-              <span class="field-key">TRIGGERS</span>
-              <span class="field-val" id="insp-triggers">—</span>
-            </div>
-            <div class="field">
-              <span class="field-key">TRANSITION</span>
-              <span class="field-val" id="insp-transition">Overview 1.00x</span>
-            </div>
+
             <div class="field">
               <span class="field-key">VOICE STREAM</span>
               <span class="field-val voice-box" id="insp-transcript">Waiting for voice cue...</span>
@@ -106,6 +239,7 @@
     </div>
     <script src="./src/chart_engine.js"></script>
     <script src="./src/camera_engine.js"></script>
+    <script src="./src/studio_editor.js"></script>
     <script src="./src/preview.js"></script>
   </body>
 </html>

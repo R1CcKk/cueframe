@@ -200,5 +200,54 @@ CUEFRAME_TEST(local_bridge_server_http_csp_ws_origin_auth_and_bidirectional_ipc)
     ::close(ws_fd);
   }
 
+  // 4. Authenticated POST /api/* rejects invalid X-Cueframe-Token (403) and accepts valid token (200).
+  {
+    std::string received_body;
+    srv.set_on_http_post([&](const cueframe::ipc::HttpPostRequest& req) {
+      received_body.assign(req.body.begin(), req.body.end());
+      return cueframe::ipc::HttpPostResponse{
+          .status = "200 OK",
+          .content_type = "application/json",
+          .body = "{\"ok\":true}",
+      };
+    });
+
+    const int bad_post_fd = connect_loopback(port);
+    CF_REQUIRE(bad_post_fd >= 0);
+    const std::string bad_post = "POST /api/save-deck HTTP/1.1\r\n"
+                                 "Host: 127.0.0.1\r\n"
+                                 "X-Cueframe-Token: wrong-token\r\n"
+                                 "Content-Length: 2\r\n\r\n{}";
+    CF_REQUIRE(::send(bad_post_fd, bad_post.data(), bad_post.size(), 0) > 0);
+    for (int i = 0; i < 5; ++i) {
+      srv.poll_once(5);
+    }
+    std::array<char, 512> resp_buf{};
+    const ssize_t bn = ::recv(bad_post_fd, resp_buf.data(), resp_buf.size() - 1U, 0);
+    CF_REQUIRE(bn > 0);
+    CF_REQUIRE(std::string(resp_buf.data(), static_cast<std::size_t>(bn)).find("403 Forbidden") !=
+               std::string::npos);
+    ::close(bad_post_fd);
+
+    const int ok_post_fd = connect_loopback(port);
+    CF_REQUIRE(ok_post_fd >= 0);
+    const std::string ok_post = "POST /api/save-deck HTTP/1.1\r\n"
+                                "Host: 127.0.0.1\r\n"
+                                "X-Cueframe-Token: " +
+                                srv.session_token() +
+                                "\r\n"
+                                "Content-Length: 11\r\n\r\n{\"test\":42}";
+    CF_REQUIRE(::send(ok_post_fd, ok_post.data(), ok_post.size(), 0) > 0);
+    for (int i = 0; i < 8; ++i) {
+      srv.poll_once(5);
+    }
+    const ssize_t gn = ::recv(ok_post_fd, resp_buf.data(), resp_buf.size() - 1U, 0);
+    CF_REQUIRE(gn > 0);
+    CF_REQUIRE(std::string(resp_buf.data(), static_cast<std::size_t>(gn)).find("200 OK") !=
+               std::string::npos);
+    CF_REQUIRE_EQ(received_body, std::string("{\"test\":42}"));
+    ::close(ok_post_fd);
+  }
+
   srv.stop();
 }
