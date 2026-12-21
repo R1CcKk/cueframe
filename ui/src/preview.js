@@ -118,6 +118,7 @@ let isAutoAdvanceEnabled = true;
 let isPresenting = false;
 let hasReceivedInitialSync = false;
 let currentMode = "edit";
+let openHubOnConnect = false;
 let slideJumpActive = false;
 let slideJumpBuffer = "";
 let slideJumpTimeout = null;
@@ -712,6 +713,9 @@ function initLiveBridge() {
   if (initialMode === "stage" || initialMode === "presenter" || initialMode === "edit") {
     currentMode = initialMode;
   }
+  if (params.get("view") === "hub" && currentMode === "edit") {
+    openHubOnConnect = true;
+  }
   if (params.get("presenting") === "1") {
     isPresenting = true;
     document.body.classList.toggle("is-presenting-stage", currentMode === "stage");
@@ -799,6 +803,44 @@ function initLiveBridge() {
       }
 
       rebuildSlideDom();
+      if (openHubOnConnect) {
+        openHubOnConnect = false;
+        openProjectHub();
+      }
+      return;
+    }
+
+    if (msg.type === "audio_devices" && Array.isArray(msg.devices)) {
+      renderAudioDevicesList(msg);
+      return;
+    }
+
+    if (msg.type === "noise_calibration_started") {
+      if (noiseCalibTextEl) {
+        noiseCalibTextEl.textContent = "Stay quiet (2s)…";
+      }
+      if (calibrateNoiseBtnEl) {
+        calibrateNoiseBtnEl.disabled = true;
+      }
+      return;
+    }
+
+    if (msg.type === "noise_calibrated") {
+      if (calibrateNoiseBtnEl) {
+        calibrateNoiseBtnEl.disabled = false;
+      }
+      const thr = typeof msg.threshold === "number" ? msg.threshold.toFixed(3) : "0.010";
+      if (noiseGateLabelEl) {
+        noiseGateLabelEl.textContent = `${thr} RMS`;
+      }
+      if (noiseCalibTextEl) {
+        noiseCalibTextEl.textContent = `Calibrated ✓ (${thr})`;
+        setTimeout(() => {
+          if (noiseCalibTextEl) {
+            noiseCalibTextEl.textContent = "Calibrate Room Noise (2s)";
+          }
+        }, 2800);
+      }
       return;
     }
 
@@ -949,6 +991,293 @@ const fileMenuPopoverEl = document.getElementById("file-menu-popover");
 const audioMenuBtnEl = document.getElementById("btn-audio-menu");
 const audioPopoverEl = document.getElementById("audio-popover");
 const menuImportBtnEl = document.getElementById("btn-menu-import");
+const menuHubBtnEl = document.getElementById("btn-menu-hub");
+const brandHubBtnEl = document.getElementById("btn-brand-hub");
+const audioDeviceSelectEl = document.getElementById("audio-device-select");
+const calibrateNoiseBtnEl = document.getElementById("btn-calibrate-noise");
+const noiseCalibTextEl = document.getElementById("noise-calib-text");
+const noiseGateLabelEl = document.getElementById("noise-gate-label");
+
+const projectHubEl = document.getElementById("project-hub");
+const hubGridEl = document.getElementById("hub-projects-grid");
+const hubWorkspacePathEl = document.getElementById("hub-workspace-path");
+const hubStatusBarEl = document.getElementById("hub-status-bar");
+const hubCloseBtnEl = document.getElementById("btn-hub-close");
+const hubImportBtnEl = document.getElementById("btn-hub-import");
+
+function renderAudioDevicesList(payload) {
+  if (!audioDeviceSelectEl || !payload || !Array.isArray(payload.devices)) {
+    return;
+  }
+  audioDeviceSelectEl.textContent = "";
+  const defOpt = document.createElement("option");
+  defOpt.value = "";
+  defOpt.textContent = "System Default Microphone";
+  audioDeviceSelectEl.appendChild(defOpt);
+
+  payload.devices.forEach((d) => {
+    const opt = document.createElement("option");
+    opt.value = d.uid || "";
+    opt.textContent = d.is_default ? `${d.name} (Default)` : d.name;
+    audioDeviceSelectEl.appendChild(opt);
+  });
+  if (typeof payload.active_uid === "string") {
+    audioDeviceSelectEl.value = payload.active_uid;
+  }
+  if (noiseGateLabelEl && typeof payload.noise_threshold === "number") {
+    noiseGateLabelEl.textContent = `${payload.noise_threshold.toFixed(3)} RMS`;
+  }
+}
+
+if (audioDeviceSelectEl) {
+  audioDeviceSelectEl.addEventListener("change", () => {
+    sendCommand({ type: "select_audio_device", device_uid: audioDeviceSelectEl.value || "" });
+  });
+}
+
+if (calibrateNoiseBtnEl) {
+  calibrateNoiseBtnEl.addEventListener("click", () => {
+    sendCommand({ type: "calibrate_noise_floor" });
+  });
+}
+
+function setHubStatus(text) {
+  if (!hubStatusBarEl) return;
+  if (!text) {
+    hubStatusBarEl.classList.add("is-hidden");
+    hubStatusBarEl.textContent = "";
+  } else {
+    hubStatusBarEl.textContent = text;
+    hubStatusBarEl.classList.remove("is-hidden");
+  }
+}
+
+function formatBytesShort(n) {
+  if (!n || n < 1024) return `${n || 0} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function closeProjectHub() {
+  if (projectHubEl) {
+    projectHubEl.classList.add("is-hidden");
+  }
+}
+
+function renderHubProjects(data) {
+  if (!hubGridEl) return;
+  if (hubWorkspacePathEl && data.workspace_dir) {
+    hubWorkspacePathEl.textContent = data.workspace_dir;
+  }
+  hubGridEl.textContent = "";
+  const list = Array.isArray(data.projects) ? data.projects : [];
+  if (list.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "hub-empty";
+    empty.textContent = "No Cueframe projects yet — click '+ Import PPTX / PDF' or drag a file here.";
+    hubGridEl.appendChild(empty);
+    return;
+  }
+
+  list.forEach((p) => {
+    const card = document.createElement("article");
+    card.className = p.is_active ? "hub-card is-active" : "hub-card";
+
+    const thumb = document.createElement("div");
+    thumb.className = "hub-card-thumb";
+    if (p.preview_asset) {
+      const img = document.createElement("img");
+      img.setAttribute(
+        "src",
+        `/deck-pdf-page?asset=${encodeURIComponent(p.preview_asset)}&page=${p.preview_page || 1}&w=420`
+      );
+      img.setAttribute("alt", p.title || p.filename);
+      thumb.appendChild(img);
+    } else {
+      const ph = document.createElement("span");
+      ph.className = "hub-card-placeholder";
+      ph.textContent = `${p.slide_count || 1} SLIDE DECK`;
+      thumb.appendChild(ph);
+    }
+    if (p.is_portable) {
+      const badge = document.createElement("span");
+      badge.className = "hub-badge-portable";
+      badge.textContent = "PORTABLE .CFM";
+      thumb.appendChild(badge);
+    }
+
+    const openThis = async () => {
+      setHubStatus(`Opening ${p.filename}…`);
+      try {
+        const resp = await fetch(`/api/projects/open?file=${encodeURIComponent(p.filename)}`, {
+          method: "POST",
+          headers: { "X-Cueframe-Token": sessionTokenValue },
+        });
+        const res = await resp.json();
+        if (!resp.ok || !res.ok) {
+          setHubStatus(`Open failed: ${res.error || resp.status}`);
+          return;
+        }
+        try {
+          sessionStorage.removeItem(`cf_draft_${sessionTokenValue}`);
+        } catch (_) {}
+        if (studioEditor) {
+          studioEditor.markDirty(false);
+        }
+        setHubStatus("");
+        closeProjectHub();
+      } catch (err) {
+        setHubStatus(`Open error: ${String(err)}`);
+      }
+    };
+
+    thumb.addEventListener("click", openThis);
+
+    const body = document.createElement("div");
+    body.className = "hub-card-body";
+    const titleEl = document.createElement("div");
+    titleEl.className = "hub-card-title";
+    titleEl.textContent = p.title || p.filename;
+    const metaEl = document.createElement("div");
+    metaEl.className = "hub-card-meta";
+    metaEl.textContent = `${p.filename} · ${p.slide_count || 0} slides · ${formatBytesShort(p.size_bytes)}`;
+    body.appendChild(titleEl);
+    body.appendChild(metaEl);
+    body.addEventListener("click", openThis);
+
+    const actions = document.createElement("div");
+    actions.className = "hub-card-actions";
+
+    const btnOpen = document.createElement("button");
+    btnOpen.type = "button";
+    btnOpen.className = "hub-act-btn is-open";
+    btnOpen.textContent = "Open";
+    btnOpen.addEventListener("click", openThis);
+
+    const btnRename = document.createElement("button");
+    btnRename.type = "button";
+    btnRename.className = "hub-act-btn";
+    btnRename.textContent = "Rename";
+    btnRename.addEventListener("click", async () => {
+      const base = p.filename.replace(/(\.cfm|\.deck\.json)$/i, "");
+      const nextName = window.prompt("Rename project (.cfm):", base);
+      if (!nextName || !nextName.trim()) return;
+      const resp = await fetch(
+        `/api/projects/rename?file=${encodeURIComponent(p.filename)}&to=${encodeURIComponent(nextName.trim())}`,
+        { method: "POST", headers: { "X-Cueframe-Token": sessionTokenValue } }
+      );
+      const res = await resp.json();
+      if (!resp.ok || !res.ok) {
+        setHubStatus(`Rename failed: ${res.error || resp.status}`);
+        return;
+      }
+      setHubStatus("");
+      renderHubProjects(res);
+    });
+
+    const btnDup = document.createElement("button");
+    btnDup.type = "button";
+    btnDup.className = "hub-act-btn";
+    btnDup.textContent = "Copy";
+    btnDup.addEventListener("click", async () => {
+      const resp = await fetch(`/api/projects/duplicate?file=${encodeURIComponent(p.filename)}`, {
+        method: "POST",
+        headers: { "X-Cueframe-Token": sessionTokenValue },
+      });
+      const res = await resp.json();
+      if (resp.ok && res.ok) {
+        renderHubProjects(res);
+      }
+    });
+
+    const btnDel = document.createElement("button");
+    btnDel.type = "button";
+    btnDel.className = "hub-act-btn is-del";
+    btnDel.textContent = "Delete";
+    btnDel.addEventListener("click", async () => {
+      if (!window.confirm(`Delete "${p.filename}" permanently?`)) return;
+      const resp = await fetch(`/api/projects/delete?file=${encodeURIComponent(p.filename)}`, {
+        method: "POST",
+        headers: { "X-Cueframe-Token": sessionTokenValue },
+      });
+      const res = await resp.json();
+      if (!resp.ok || !res.ok) {
+        setHubStatus(`Delete failed: ${res.error || resp.status}`);
+        return;
+      }
+      setHubStatus("");
+      renderHubProjects(res);
+    });
+
+    actions.appendChild(btnOpen);
+    actions.appendChild(btnRename);
+    actions.appendChild(btnDup);
+    actions.appendChild(btnDel);
+
+    card.appendChild(thumb);
+    card.appendChild(body);
+    card.appendChild(actions);
+    hubGridEl.appendChild(card);
+  });
+}
+
+async function openProjectHub() {
+  if (!projectHubEl) return;
+  closeTopbarPopovers();
+  projectHubEl.classList.remove("is-hidden");
+  setHubStatus("");
+  if (!isConnected) {
+    renderHubProjects({ workspace_dir: "Offline preview", projects: [] });
+    return;
+  }
+  try {
+    const resp = await fetch("/api/projects", {
+      method: "POST",
+      headers: { "X-Cueframe-Token": sessionTokenValue },
+    });
+    const data = await resp.json();
+    if (resp.ok && data.ok) {
+      renderHubProjects(data);
+    } else {
+      setHubStatus(`Could not list projects: ${data.error || resp.status}`);
+    }
+  } catch (err) {
+    setHubStatus(`Projects error: ${String(err)}`);
+  }
+}
+
+if (menuHubBtnEl) menuHubBtnEl.addEventListener("click", openProjectHub);
+if (brandHubBtnEl) brandHubBtnEl.addEventListener("click", openProjectHub);
+if (hubCloseBtnEl) hubCloseBtnEl.addEventListener("click", closeProjectHub);
+if (hubImportBtnEl) {
+  hubImportBtnEl.addEventListener("click", () => {
+    if (studioEditor && typeof studioEditor.triggerImportDialog === "function") {
+      studioEditor.triggerImportDialog();
+    }
+  });
+}
+if (projectHubEl) {
+  projectHubEl.addEventListener("dragover", (ev) => {
+    ev.preventDefault();
+    projectHubEl.classList.add("is-drag-over");
+  });
+  projectHubEl.addEventListener("dragleave", () => {
+    projectHubEl.classList.remove("is-drag-over");
+  });
+  projectHubEl.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    projectHubEl.classList.remove("is-drag-over");
+    if (
+      ev.dataTransfer &&
+      ev.dataTransfer.files &&
+      ev.dataTransfer.files[0] &&
+      studioEditor &&
+      typeof studioEditor.importFile === "function"
+    ) {
+      studioEditor.importFile(ev.dataTransfer.files[0]);
+    }
+  });
+}
 
 function closeTopbarPopovers() {
   if (fileMenuPopoverEl) fileMenuPopoverEl.classList.add("is-hidden");
@@ -983,6 +1312,17 @@ if (audioMenuBtnEl && audioPopoverEl) {
     if (opening) {
       audioPopoverEl.classList.remove("is-hidden");
       audioMenuBtnEl.setAttribute("aria-expanded", "true");
+      if (isConnected) {
+        fetch("/api/audio-devices", {
+          method: "POST",
+          headers: { "X-Cueframe-Token": sessionTokenValue },
+        })
+          .then((r) => r.json())
+          .then((d) => {
+            if (d && d.ok) renderAudioDevicesList(d);
+          })
+          .catch(() => {});
+      }
     }
   });
   audioPopoverEl.addEventListener("click", (ev) => {
@@ -1331,6 +1671,7 @@ if (window.CueframeStudioEditor) {
     },
     isConnected: () => isConnected,
     getSessionToken: () => sessionTokenValue,
+    closeProjectHub,
   });
 }
 

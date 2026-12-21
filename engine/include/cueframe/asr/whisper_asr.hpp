@@ -40,6 +40,10 @@ public:
 
   void reset() override;
 
+  // Updates the dynamic room-noise voice onset threshold (clamped to [0.004, 0.06]).
+  void set_voice_rms_threshold(float rms_threshold) noexcept;
+  [[nodiscard]] float voice_rms_threshold() const noexcept;
+
   // Synchronous offline decode helper used in unit/replay verification suites.
   [[nodiscard]] std::string transcribe_buffer_sync(std::span<const float> pcm_16khz);
 

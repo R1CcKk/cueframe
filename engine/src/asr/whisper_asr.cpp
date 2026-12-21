@@ -29,7 +29,6 @@ constexpr std::size_t kMaxWindowSamples = kSampleRateHz * 4U; // 4.0 s rolling s
 constexpr std::size_t kPreRollSamples = kSampleRateHz / 8U;   // 125 ms pre-roll to preserve first syllable
 constexpr std::size_t kMinDecodeSamples = kSampleRateHz / 2U; // 0.5 s minimum speech to decode
 constexpr float kVoiceRmsThreshold = 0.010F;
-constexpr float kMinWindowRms = 0.0075F;
 constexpr int kMinConsecutiveVoiceChunks = 2;
 constexpr std::int64_t kDecodeStepMs = 260;
 constexpr std::int64_t kUtterancePauseMs = 560;
@@ -185,6 +184,7 @@ struct WhisperStreamingAsr::Impl {
 #endif
 
   std::atomic<bool> running{false};
+  std::atomic<float> voice_rms_threshold{kVoiceRmsThreshold};
   std::mutex mtx;
   std::condition_variable cv;
   std::thread worker;
@@ -298,7 +298,8 @@ struct WhisperStreamingAsr::Impl {
         }
       }
 
-      if (compute_rms(pcm_copy) < kMinWindowRms) {
+      const float min_win_rms = std::max(0.004F, voice_rms_threshold.load(std::memory_order_relaxed) * 0.72F);
+      if (compute_rms(pcm_copy) < min_win_rms) {
         if (finalize_utterance) {
           std::lock_guard<std::mutex> lock(mtx);
           last_emitted_text.clear();
@@ -462,7 +463,8 @@ void WhisperStreamingAsr::push_audio(std::span<const float> pcm_16khz, std::int6
   {
     std::lock_guard<std::mutex> lock(impl_->mtx);
     impl_->latest_audio_ms = now_ms;
-    if (rms >= kVoiceRmsThreshold) {
+    const float onset_thresh = impl_->voice_rms_threshold.load(std::memory_order_relaxed);
+    if (rms >= onset_thresh) {
       ++impl_->voice_onset_streak;
       impl_->last_voice_ms = now_ms;
       if (!impl_->speech_active && impl_->voice_onset_streak >= kMinConsecutiveVoiceChunks) {
@@ -518,6 +520,15 @@ void WhisperStreamingAsr::reset() {
   impl_->voice_onset_streak = 0;
   impl_->speech_active = false;
   impl_->dirty = false;
+}
+
+void WhisperStreamingAsr::set_voice_rms_threshold(float rms_threshold) noexcept {
+  const float clamped = std::clamp(rms_threshold, 0.004F, 0.060F);
+  impl_->voice_rms_threshold.store(clamped, std::memory_order_relaxed);
+}
+
+float WhisperStreamingAsr::voice_rms_threshold() const noexcept {
+  return impl_->voice_rms_threshold.load(std::memory_order_relaxed);
 }
 
 std::string WhisperStreamingAsr::transcribe_buffer_sync(std::span<const float> pcm_16khz) {

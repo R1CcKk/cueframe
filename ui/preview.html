@@ -15,15 +15,25 @@
     <div class="app-shell">
       <header class="topbar">
         <div class="brand-group">
-          <span class="brand">CUEFRAME</span>
+          <button class="brand brand-btn" id="btn-brand-hub" type="button" title="Open Projects Home">
+            <svg class="brand-logo-svg" viewBox="0 0 100 70" aria-hidden="true">
+              <polygon points="0,0 72,0 39,49 0,49" fill="#2563eb"></polygon>
+              <polygon points="68,19 100,19 100,70 34,70" fill="#2563eb"></polygon>
+            </svg>
+            <span>Cueframe</span>
+          </button>
           <span class="divider"></span>
 
-          <!-- Dedicated File Dropdown Menu (Import, Save, Save As, Undo/Redo, Theme) -->
+          <!-- Dedicated File Dropdown Menu (Projects Home, Import, Save, Save As, Undo/Redo, Theme) -->
           <div class="topbar-dropdown" id="file-dropdown">
             <button class="topbar-menu-btn" id="btn-file-menu" type="button" aria-haspopup="true" aria-expanded="false">
               File <span class="caret">&#9662;</span>
             </button>
             <div class="topbar-popover is-hidden" id="file-menu-popover" role="menu">
+              <button class="popover-item" id="btn-menu-hub" type="button" role="menuitem">
+                <span>All Projects (Home)</span>
+                <span class="popover-kbd mono">Hub</span>
+              </button>
               <button class="popover-item" id="btn-menu-import" type="button" role="menuitem">
                 <span>Import PPTX / PDF…</span>
                 <span class="popover-kbd mono">Cmd+O</span>
@@ -85,9 +95,23 @@
                   <span class="audio-metric-lbl">Match Latency</span>
                   <span class="metric mono" id="latency-label">— us</span>
                 </div>
+                <div class="audio-metric-row">
+                  <span class="audio-metric-lbl">Noise Gate</span>
+                  <span class="metric mono" id="noise-gate-label">0.010 RMS</span>
+                </div>
+              </div>
+              <div class="audio-device-box">
+                <label class="audio-field-lbl" for="audio-device-select">Input Microphone</label>
+                <select class="audio-device-select" id="audio-device-select">
+                  <option value="">macOS Default Input</option>
+                </select>
               </div>
               <div class="popover-sep"></div>
               <div class="audio-pop-controls">
+                <button class="audio-ctrl-btn" id="btn-calibrate-noise" type="button">
+                  <span id="noise-calib-text">Calibrate Room Noise (2s)</span>
+                  <span class="audio-ctrl-state mono">AUTO</span>
+                </button>
                 <button class="audio-ctrl-btn" id="freeze-toggle" type="button">
                   <span>Voice Listening</span>
                   <span class="audio-ctrl-state mono" id="status-text">LIVE</span>
@@ -626,6 +650,35 @@
         </aside>
       </main>
       <div class="slide-jump-hud mono is-hidden" id="slide-jump-hud"></div>
+
+      <!-- Project Hub Home Overlay (manage .cfm presentations, drag & drop new PPTX/PDF) -->
+      <section class="project-hub is-hidden" id="project-hub" aria-label="Projects Home">
+        <div class="hub-container">
+          <div class="hub-header">
+            <div class="hub-title-block">
+              <div class="hub-brand-row">
+                <svg class="hub-logo-svg" viewBox="0 0 100 70" aria-hidden="true">
+                  <polygon points="0,0 72,0 39,49 0,49" fill="#2563eb"></polygon>
+                  <polygon points="68,19 100,19 100,70 34,70" fill="#2563eb"></polygon>
+                </svg>
+                <h1 class="hub-title">Cueframe Projects</h1>
+              </div>
+              <span class="hub-subtitle mono" id="hub-workspace-path">~/Documents/Cueframe</span>
+            </div>
+            <div class="hub-actions">
+              <button class="hub-btn is-secondary" id="btn-hub-close" type="button">
+                Back to Editor
+              </button>
+              <button class="hub-btn is-primary" id="btn-hub-import" type="button">
+                + Import PPTX / PDF
+              </button>
+            </div>
+          </div>
+
+          <div class="hub-status-bar is-hidden" id="hub-status-bar"></div>
+          <div class="hub-grid" id="hub-projects-grid"></div>
+        </div>
+      </section>
     </div>
     <script src="./src/chart_engine.js"></script>
     <script src="./src/camera_engine.js"></script>

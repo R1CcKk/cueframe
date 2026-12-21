@@ -1,9 +1,12 @@
+#include "cueframe/deck/cfm_archive.hpp"
 #include "cueframe/deck/deck_loader.hpp"
 #include "cueframe/nlp/matcher.hpp"
 #include "cueframe/nlp/pre_analyzer.hpp"
 #include "test_harness.hpp"
 
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 
 #ifndef CUEFRAME_SOURCE_DIR
@@ -205,4 +208,60 @@ CUEFRAME_TEST(deck_loader_loads_hpc_scaling_deck_linked_targets_and_flow_waypoin
       cueframe::deck::load_deck_from_string(broken_link_json, std::filesystem::temp_directory_path(), false);
   CF_REQUIRE(!bad_link.ok());
   CF_REQUIRE(bad_link.error_code == cueframe::deck::DeckErrorCode::kInvalidField);
+}
+
+CUEFRAME_TEST(cfm_archive_portable_roundtrip_and_asset_extraction) {
+  const std::filesystem::path repo_root(CUEFRAME_SOURCE_DIR);
+  const std::filesystem::path examples_dir = repo_root / "examples";
+  const std::filesystem::path src_deck = examples_dir / "hpc_strong_scaling.deck.json";
+
+  std::ifstream in(src_deck, std::ios::in | std::ios::binary);
+  CF_REQUIRE(in.is_open());
+  std::ostringstream ss;
+  ss << in.rdbuf();
+  const std::string raw_json = ss.str();
+
+  const std::filesystem::path tmp_root =
+      std::filesystem::temp_directory_path() / "cueframe_cfm_test";
+  std::error_code ec;
+  std::filesystem::remove_all(tmp_root, ec);
+  std::filesystem::create_directories(tmp_root, ec);
+
+  const std::filesystem::path cfm_path = tmp_root / "portable_talk.cfm";
+  const std::vector<std::string> assets = {
+      "benchmarks/allreduce_scaling.csv",
+      "slides/canva_system_arch.pdf",
+  };
+
+  // Write portable single-file .cfm archive (DEFLATE deck.json + CSV, STORE PDF)
+  const std::string write_err =
+      cueframe::deck::write_portable_cfm_archive(cfm_path, raw_json, examples_dir, assets);
+  CF_REQUIRE(write_err.empty());
+  CF_REQUIRE(cueframe::deck::is_cfm_zip_archive(cfm_path));
+
+  // Fast metadata read (< 1 ms) without extracting assets
+  const auto meta = cueframe::deck::read_cfm_deck_json_only(cfm_path);
+  CF_REQUIRE(meta.ok);
+  CF_REQUIRE(meta.is_portable_archive);
+  CF_REQUIRE_EQ(meta.raw_deck_json, raw_json);
+
+  // Extract into a brand-new empty directory (simulating another Mac!) and load with assets check
+  const std::filesystem::path other_mac_dir = tmp_root / "other_mac_workspace";
+  const auto opened = cueframe::deck::open_cfm_or_json_deck(cfm_path, other_mac_dir);
+  CF_REQUIRE(opened.ok);
+  CF_REQUIRE(opened.is_portable_archive);
+  CF_REQUIRE(std::filesystem::exists(other_mac_dir / "benchmarks" / "allreduce_scaling.csv"));
+  CF_REQUIRE(std::filesystem::exists(other_mac_dir / "slides" / "canva_system_arch.pdf"));
+
+  const auto loaded = cueframe::deck::load_deck_from_string(
+      opened.raw_deck_json, opened.asset_root_dir, /*require_assets_exist=*/true);
+  CF_REQUIRE(loaded.ok());
+  CF_REQUIRE_EQ(loaded.deck->slides.size(), std::size_t{2U});
+
+  // Path-traversal assets must be rejected when packaging
+  const std::string bad_err = cueframe::deck::write_portable_cfm_archive(
+      tmp_root / "bad.cfm", raw_json, examples_dir, {"../CMakeLists.txt"});
+  CF_REQUIRE(!bad_err.empty());
+
+  std::filesystem::remove_all(tmp_root, ec);
 }

@@ -4,6 +4,7 @@
 #include "cueframe/audio/audio_capture.hpp"
 #include "cueframe/audio/vad_gate.hpp"
 #include "cueframe/audio/wav_reader.hpp"
+#include "cueframe/deck/cfm_archive.hpp"
 #include "cueframe/deck/deck_loader.hpp"
 #include "cueframe/import/pdf_vision_analyzer.hpp"
 #include "cueframe/import/pptx_converter.hpp"
@@ -61,12 +62,118 @@ std::string render_vu_bar(float rms) {
 }
 
 std::string read_raw_file_text(const std::filesystem::path& p) {
-  std::ifstream in(p, std::ios::in | std::ios::binary);
-  if (!in.is_open()) {
-    return "{}";
+  const auto res = cueframe::deck::read_cfm_deck_json_only(p);
+  return res.ok ? res.raw_deck_json : std::string("{}");
+}
+
+std::vector<std::string> collect_deck_asset_paths(const cueframe::deck::Deck& deck) {
+  std::vector<std::string> paths;
+  for (const auto& s : deck.slides) {
+    for (const auto& el : s.elements) {
+      if (!el.asset_path.empty()) {
+        paths.push_back(el.asset_path);
+      }
+    }
   }
+  return paths;
+}
+
+bool has_project_extension(const std::filesystem::path& p) {
+  const std::string name = p.filename().string();
+  if (name.size() >= 4U && name.substr(name.size() - 4U) == ".cfm") {
+    return true;
+  }
+  if (name.size() >= 10U && name.substr(name.size() - 10U) == ".deck.json") {
+    return true;
+  }
+  return false;
+}
+
+std::string build_projects_list_json(const std::filesystem::path& root_dir,
+                                     const std::filesystem::path& active_deck_path) {
+  struct ProjEntry {
+    std::string filename;
+    std::string title;
+    std::size_t slide_count{0U};
+    std::string preview_asset;
+    int preview_page{1};
+    bool is_portable{false};
+    bool is_active{false};
+    std::uintmax_t size_bytes{0U};
+    std::int64_t modified_ms{0};
+  };
+
+  std::vector<ProjEntry> items;
+  std::error_code ec;
+  const std::string active_name = active_deck_path.filename().string();
+  if (std::filesystem::exists(root_dir, ec)) {
+    for (const auto& entry : std::filesystem::directory_iterator(root_dir, ec)) {
+      if (!entry.is_regular_file(ec)) {
+        continue;
+      }
+      const auto p = entry.path();
+      if (!has_project_extension(p)) {
+        continue;
+      }
+      const auto meta = cueframe::deck::read_cfm_deck_json_only(p);
+      if (!meta.ok) {
+        continue;
+      }
+      const auto parsed = cueframe::deck::load_deck_from_string(
+          meta.raw_deck_json, root_dir, /*require_assets_exist=*/false);
+      ProjEntry item;
+      item.filename = p.filename().string();
+      item.is_portable = meta.is_portable_archive;
+      item.is_active = (item.filename == active_name);
+      item.size_bytes = entry.file_size(ec);
+      const auto ftime = entry.last_write_time(ec);
+      if (!ec) {
+        item.modified_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                               ftime.time_since_epoch())
+                               .count();
+      }
+      if (parsed.ok()) {
+        item.title = parsed.deck->title;
+        item.slide_count = parsed.deck->slides.size();
+        if (!parsed.deck->slides.empty() && !parsed.deck->slides.front().elements.empty()) {
+          const auto& el0 = parsed.deck->slides.front().elements.front();
+          if (el0.type == cueframe::deck::ElementType::kPdfHotspot && !el0.asset_path.empty()) {
+            const auto confined = cueframe::security::resolve_confined_path(root_dir, el0.asset_path);
+            if (confined.has_value() && std::filesystem::exists(*confined, ec)) {
+              item.preview_asset = el0.asset_path;
+              item.preview_page = el0.page;
+            }
+          }
+        }
+      } else {
+        item.title = p.stem().string();
+      }
+      items.push_back(std::move(item));
+    }
+  }
+
+  std::sort(items.begin(), items.end(), [](const ProjEntry& a, const ProjEntry& b) {
+    return a.modified_ms > b.modified_ms;
+  });
+
   std::ostringstream oss;
-  oss << in.rdbuf();
+  oss << "{\"ok\":true,\"workspace_dir\":\"" << cueframe::ipc::json_escape(root_dir.string())
+      << "\",\"active_file\":\"" << cueframe::ipc::json_escape(active_name)
+      << "\",\"projects\":[";
+  for (std::size_t i = 0U; i < items.size(); ++i) {
+    if (i > 0U) {
+      oss << ",";
+    }
+    const auto& it = items[i];
+    oss << "{\"filename\":\"" << cueframe::ipc::json_escape(it.filename) << "\",\"title\":\""
+        << cueframe::ipc::json_escape(it.title) << "\",\"slide_count\":" << it.slide_count
+        << ",\"preview_asset\":\"" << cueframe::ipc::json_escape(it.preview_asset)
+        << "\",\"preview_page\":" << it.preview_page
+        << ",\"is_portable\":" << (it.is_portable ? "true" : "false")
+        << ",\"is_active\":" << (it.is_active ? "true" : "false")
+        << ",\"size_bytes\":" << it.size_bytes << ",\"modified_ms\":" << it.modified_ms << "}";
+  }
+  oss << "]}";
   return oss.str();
 }
 
@@ -422,6 +529,131 @@ cueframe::ipc::HttpPostResponse handle_studio_api_post(
     std::string& raw_deck_json, std::filesystem::path& deck_file_path,
     std::size_t& slide_idx, const std::function<void(std::size_t)>& activate_slide,
     const std::function<void(int, bool)>& send_full_sync) {
+  if (req.path == "/api/projects") {
+    return {.status = "200 OK", .body = build_projects_list_json(deck.root_dir, deck_file_path)};
+  }
+
+  if (req.path == "/api/projects/open") {
+    const std::string fname =
+        cueframe::import::sanitize_import_filename(get_query_param(req.query, "file"));
+    const auto confined = cueframe::security::resolve_confined_path(deck.root_dir, fname);
+    if (!confined.has_value() || !std::filesystem::exists(*confined) ||
+        !has_project_extension(*confined)) {
+      return {.status = "404 Not Found",
+              .body = "{\"ok\":false,\"error\":\"Project file not found\"}"};
+    }
+    const auto opened = cueframe::deck::open_cfm_or_json_deck(*confined, deck.root_dir);
+    if (!opened.ok) {
+      return {.status = "400 Bad Request",
+              .body = "{\"ok\":false,\"error\":\"" + cueframe::ipc::json_escape(opened.error) +
+                      "\"}"};
+    }
+    const auto validated = cueframe::deck::load_deck_from_string(
+        opened.raw_deck_json, opened.asset_root_dir, /*require_assets_exist=*/true);
+    if (!validated.ok()) {
+      return {.status = "400 Bad Request",
+              .body = "{\"ok\":false,\"error\":\"" +
+                      cueframe::ipc::json_escape(validated.error_message) + "\"}"};
+    }
+    deck = *validated.deck;
+    raw_deck_json = opened.raw_deck_json;
+    deck_file_path = *confined;
+    slide_idx = 0U;
+    activate_slide(0U);
+    send_full_sync(0, false);
+    return {.status = "200 OK",
+            .body = "{\"ok\":true,\"opened_file\":\"" +
+                    cueframe::ipc::json_escape(confined->filename().string()) + "\"}"};
+  }
+
+  if (req.path == "/api/projects/rename") {
+    const std::string old_name =
+        cueframe::import::sanitize_import_filename(get_query_param(req.query, "file"));
+    std::string new_name =
+        cueframe::import::sanitize_import_filename(get_query_param(req.query, "to"));
+    const bool has_cfm =
+        (new_name.size() >= 4U && new_name.substr(new_name.size() - 4U) == ".cfm");
+    const bool has_dj =
+        (new_name.size() >= 10U && new_name.substr(new_name.size() - 10U) == ".deck.json");
+    if (!has_cfm && !has_dj) {
+      new_name += ".cfm";
+    }
+    const auto src = cueframe::security::resolve_confined_path(deck.root_dir, old_name);
+    const auto dst = cueframe::security::resolve_confined_path(deck.root_dir, new_name);
+    if (!src.has_value() || !dst.has_value() || !std::filesystem::exists(*src) ||
+        !has_project_extension(*src)) {
+      return {.status = "400 Bad Request",
+              .body = "{\"ok\":false,\"error\":\"Invalid project rename parameters\"}"};
+    }
+    if (std::filesystem::exists(*dst) && *src != *dst) {
+      return {.status = "409 Conflict",
+              .body = "{\"ok\":false,\"error\":\"A project with that name already exists\"}"};
+    }
+    std::error_code ec;
+    std::filesystem::rename(*src, *dst, ec);
+    if (ec) {
+      return {.status = "500 Internal Server Error",
+              .body = "{\"ok\":false,\"error\":\"Failed to rename project file\"}"};
+    }
+    if (deck_file_path.filename() == src->filename()) {
+      deck_file_path = *dst;
+    }
+    return {.status = "200 OK", .body = build_projects_list_json(deck.root_dir, deck_file_path)};
+  }
+
+  if (req.path == "/api/projects/duplicate") {
+    const std::string src_name =
+        cueframe::import::sanitize_import_filename(get_query_param(req.query, "file"));
+    const auto src = cueframe::security::resolve_confined_path(deck.root_dir, src_name);
+    if (!src.has_value() || !std::filesystem::exists(*src) || !has_project_extension(*src)) {
+      return {.status = "404 Not Found",
+              .body = "{\"ok\":false,\"error\":\"Source project not found\"}"};
+    }
+    std::string stem = src->stem().string();
+    if (stem.size() > 5U && stem.substr(stem.size() - 5U) == ".deck") {
+      stem.resize(stem.size() - 5U);
+    }
+    std::filesystem::path dst;
+    for (int n = 1; n <= 99; ++n) {
+      const std::string cand =
+          (n == 1) ? (stem + "_copy.cfm") : (stem + "_copy_" + std::to_string(n) + ".cfm");
+      const auto conf = cueframe::security::resolve_confined_path(deck.root_dir, cand);
+      if (conf.has_value() && !std::filesystem::exists(*conf)) {
+        dst = *conf;
+        break;
+      }
+    }
+    if (dst.empty()) {
+      return {.status = "500 Internal Server Error",
+              .body = "{\"ok\":false,\"error\":\"Could not allocate duplicate filename\"}"};
+    }
+    std::error_code ec;
+    std::filesystem::copy_file(*src, dst, ec);
+    if (ec) {
+      return {.status = "500 Internal Server Error",
+              .body = "{\"ok\":false,\"error\":\"Failed to duplicate project\"}"};
+    }
+    return {.status = "200 OK", .body = build_projects_list_json(deck.root_dir, deck_file_path)};
+  }
+
+  if (req.path == "/api/projects/delete") {
+    const std::string del_name =
+        cueframe::import::sanitize_import_filename(get_query_param(req.query, "file"));
+    const auto target = cueframe::security::resolve_confined_path(deck.root_dir, del_name);
+    if (!target.has_value() || !std::filesystem::exists(*target) ||
+        !has_project_extension(*target)) {
+      return {.status = "404 Not Found",
+              .body = "{\"ok\":false,\"error\":\"Project file not found\"}"};
+    }
+    std::error_code ec;
+    std::filesystem::remove(*target, ec);
+    if (ec) {
+      return {.status = "500 Internal Server Error",
+              .body = "{\"ok\":false,\"error\":\"Failed to delete project\"}"};
+    }
+    return {.status = "200 OK", .body = build_projects_list_json(deck.root_dir, deck_file_path)};
+  }
+
   if (req.path == "/api/detect-pdf") {
     const std::string rel = get_query_param(req.query, "asset");
     int page_num = 1;
@@ -618,20 +850,32 @@ cueframe::ipc::HttpPostResponse handle_studio_api_post(
     }
 
     if (persist_to_disk) {
-      const std::filesystem::path tmp_path = write_target.string() + ".tmp";
-      {
-        std::ofstream out(tmp_path, std::ios::out | std::ios::binary);
-        if (!out.is_open()) {
+      const bool write_as_portable_cfm = (write_target.extension() == ".cfm");
+      if (write_as_portable_cfm) {
+        const auto asset_paths = collect_deck_asset_paths(*validated.deck);
+        const std::string arch_err = cueframe::deck::write_portable_cfm_archive(
+            write_target, candidate_json, deck.root_dir, asset_paths);
+        if (!arch_err.empty()) {
           return {.status = "500 Internal Server Error",
-                  .body = "{\"ok\":false,\"error\":\"Cannot write deck file on disk\"}"};
+                  .body = "{\"ok\":false,\"error\":\"" + cueframe::ipc::json_escape(arch_err) +
+                          "\"}"};
         }
-        out << candidate_json;
-      }
-      std::error_code ec;
-      std::filesystem::rename(tmp_path, write_target, ec);
-      if (ec) {
-        return {.status = "500 Internal Server Error",
-                .body = "{\"ok\":false,\"error\":\"Atomic deck rename failed\"}"};
+      } else {
+        const std::filesystem::path tmp_path = write_target.string() + ".tmp";
+        {
+          std::ofstream out(tmp_path, std::ios::out | std::ios::binary);
+          if (!out.is_open()) {
+            return {.status = "500 Internal Server Error",
+                    .body = "{\"ok\":false,\"error\":\"Cannot write deck file on disk\"}"};
+          }
+          out << candidate_json;
+        }
+        std::error_code ec;
+        std::filesystem::rename(tmp_path, write_target, ec);
+        if (ec) {
+          return {.status = "500 Internal Server Error",
+                  .body = "{\"ok\":false,\"error\":\"Atomic deck rename failed\"}"};
+        }
       }
       deck_file_path = write_target;
     }
@@ -1103,8 +1347,42 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
     }
   };
 
+  cueframe::audio::EnergyVadGate vad(
+      cueframe::audio::VadConfig{.rms_threshold = 0.003F, .hangover_chunks = 6});
+  bool noise_calib_active = false;
+  std::int64_t noise_calib_end_ms = 0;
+  double noise_rms_sum = 0.0;
+  std::size_t noise_rms_samples = 0U;
+  float noise_rms_peak = 0.0F;
+
+  auto build_audio_devices_payload = [&](bool as_ws_event) -> std::string {
+    const auto devs = cueframe::audio::CoreAudioCapture::list_input_devices();
+    const float gate_rms =
+        whisper_asr ? whisper_asr->voice_rms_threshold() : vad.rms_threshold();
+    std::ostringstream oss;
+    oss << "{\"v\":1,\"ok\":true";
+    if (as_ws_event) {
+      oss << ",\"type\":\"audio_devices\"";
+    }
+    oss << ",\"active_uid\":\"" << cueframe::ipc::json_escape(mic.active_device_uid())
+        << "\",\"active_name\":\"" << cueframe::ipc::json_escape(mic.device_name())
+        << "\",\"noise_threshold\":" << std::fixed << std::setprecision(4) << gate_rms
+        << ",\"devices\":[";
+    for (std::size_t i = 0U; i < devs.size(); ++i) {
+      if (i > 0U) {
+        oss << ",";
+      }
+      oss << "{\"uid\":\"" << cueframe::ipc::json_escape(devs[i].uid) << "\",\"name\":\""
+          << cueframe::ipc::json_escape(devs[i].name)
+          << "\",\"is_default\":" << (devs[i].is_default ? "true" : "false") << "}";
+    }
+    oss << "]}";
+    return oss.str();
+  };
+
   bridge.set_on_client_authenticated([&](int client_id) {
     send_full_sync(client_id, false);
+    bridge.send_to_client(client_id, build_audio_devices_payload(true));
     std::cout << "\r                                                                              \r"
               << "[UI CONNECTED] Browser surface authenticated (active tabs: "
               << bridge.authenticated_client_count() << ")\n"
@@ -1112,6 +1390,10 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
   });
 
   bridge.set_on_http_post([&](const cueframe::ipc::HttpPostRequest& req) {
+    if (req.path == "/api/audio-devices") {
+      return cueframe::ipc::HttpPostResponse{.status = "200 OK",
+                                             .body = build_audio_devices_payload(false)};
+    }
     const auto resp = handle_studio_api_post(req, deck, raw_deck_json, deck_file_path, slide_idx,
                                              activate_slide, send_full_sync);
     std::cout << "\r                                                                              \r"
@@ -1134,6 +1416,22 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
                                               fsm.active_target_id(), 0.0F, now_ms,
                                               navigator.auto_advance_enabled(),
                                               navigator.is_armed_for_next(now_ms)));
+    } else if (cmd.type == "select_audio_device") {
+      const std::string dev_err = mic.set_input_device_uid(cmd.device_uid);
+      asr->reset();
+      transcript_buf.clear();
+      bridge.broadcast_json(build_audio_devices_payload(true));
+      std::cout << "\r                                                                              \r"
+                << "[AUDIO DEVICE] Switched to: " << mic.device_name()
+                << (dev_err.empty() ? "" : (" (warn: " + dev_err + ")")) << "\n"
+                << std::flush;
+    } else if (cmd.type == "calibrate_noise_floor") {
+      noise_calib_active = true;
+      noise_calib_end_ms = now_ms + 1800;
+      noise_rms_sum = 0.0;
+      noise_rms_samples = 0U;
+      noise_rms_peak = 0.0F;
+      bridge.broadcast_json("{\"v\":1,\"type\":\"noise_calibration_started\"}");
     } else if (cmd.type == "manual_focus") {
       const auto u = fsm.manual_focus(cmd.target_id, now_ms);
       navigator.on_target_visited(u.active_target_id);
@@ -1199,8 +1497,6 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
   std::cout << "============================================================================\n"
             << std::flush;
 
-  cueframe::audio::EnergyVadGate vad(
-      cueframe::audio::VadConfig{.rms_threshold = 0.003F, .hangover_chunks = 6});
   std::array<float, 640> pcm_chunk{};
   std::int64_t last_meter_print_ms = 0;
   std::string latest_short_win;
@@ -1220,7 +1516,35 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
       did_work = true;
       const std::span<const float> slice(pcm_chunk.data(), n);
       (void)vad.process_chunk(slice);
-      asr->push_audio(slice, now_ms);
+      if (noise_calib_active) {
+        const float r = vad.last_rms();
+        noise_rms_sum += static_cast<double>(r);
+        ++noise_rms_samples;
+        if (r > noise_rms_peak) {
+          noise_rms_peak = r;
+        }
+        if (now_ms >= noise_calib_end_ms) {
+          noise_calib_active = false;
+          const float avg_rms = (noise_rms_samples > 0U)
+                                    ? static_cast<float>(noise_rms_sum /
+                                                         static_cast<double>(noise_rms_samples))
+                                    : 0.004F;
+          const float calibrated =
+              std::clamp(std::max(avg_rms * 2.8F, noise_rms_peak * 1.65F), 0.006F, 0.045F);
+          vad.set_rms_threshold(std::max(0.003F, calibrated * 0.65F));
+          if (whisper_asr) {
+            whisper_asr->set_voice_rms_threshold(calibrated);
+          }
+          asr->reset();
+          std::ostringstream cal_oss;
+          cal_oss << "{\"v\":1,\"type\":\"noise_calibrated\",\"threshold\":" << std::fixed
+                  << std::setprecision(4) << calibrated << ",\"ambient_rms\":" << avg_rms << "}";
+          bridge.broadcast_json(cal_oss.str());
+          bridge.broadcast_json(build_audio_devices_payload(true));
+        }
+      } else {
+        asr->push_audio(slice, now_ms);
+      }
     }
 
     const auto tokens = asr->poll_tokens();
@@ -1400,7 +1724,13 @@ int main(int argc, char** argv) {
     }
   }
 
-  const auto loaded = cueframe::deck::load_deck_from_file(deck_path, /*require_assets_exist=*/true);
+  const auto opened = cueframe::deck::open_cfm_or_json_deck(deck_path, deck_path.parent_path());
+  if (!opened.ok) {
+    std::cerr << "DECK LOAD ERROR: " << opened.error << "\n";
+    return 2;
+  }
+  const auto loaded = cueframe::deck::load_deck_from_string(
+      opened.raw_deck_json, opened.asset_root_dir, /*require_assets_exist=*/true);
   if (!loaded.ok()) {
     std::cerr << "DECK LOAD ERROR: " << loaded.error_message << "\n";
     return 2;

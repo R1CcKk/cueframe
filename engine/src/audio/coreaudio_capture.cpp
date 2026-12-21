@@ -9,13 +9,67 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <array>
 #include <atomic>
+#include <cstdlib>
 #include <string>
+#include <vector>
 
 namespace cueframe::audio {
 
 namespace {
 
-std::string query_default_input_device_name() {
+std::string cfstring_to_utf8(CFStringRef cf) {
+  if (cf == nullptr) {
+    return {};
+  }
+  std::array<char, 256> buf{};
+  if (CFStringGetCString(cf, buf.data(), static_cast<CFIndex>(buf.size()), kCFStringEncodingUTF8) !=
+      0) {
+    return std::string(buf.data());
+  }
+  return {};
+}
+
+std::string query_device_string_prop(AudioDeviceID dev_id, AudioObjectPropertySelector sel) {
+  CFStringRef cf_val = nullptr;
+  UInt32 prop_size = sizeof(cf_val);
+  AudioObjectPropertyAddress addr{
+      sel,
+      kAudioObjectPropertyScopeGlobal,
+      kAudioObjectPropertyElementMain,
+  };
+  if (AudioObjectGetPropertyData(dev_id, &addr, 0U, nullptr, &prop_size, &cf_val) != noErr ||
+      cf_val == nullptr) {
+    return {};
+  }
+  std::string out = cfstring_to_utf8(cf_val);
+  CFRelease(cf_val);
+  return out;
+}
+
+bool device_has_input_channels(AudioDeviceID dev_id) {
+  AudioObjectPropertyAddress addr{
+      kAudioDevicePropertyStreamConfiguration,
+      kAudioDevicePropertyScopeInput,
+      kAudioObjectPropertyElementMain,
+  };
+  UInt32 prop_size = 0U;
+  if (AudioObjectGetPropertyDataSize(dev_id, &addr, 0U, nullptr, &prop_size) != noErr ||
+      prop_size < sizeof(AudioBufferList)) {
+    return false;
+  }
+  std::vector<std::uint8_t> raw(prop_size, 0U);
+  auto* abl = reinterpret_cast<AudioBufferList*>(raw.data());
+  if (AudioObjectGetPropertyData(dev_id, &addr, 0U, nullptr, &prop_size, abl) != noErr) {
+    return false;
+  }
+  UInt32 total_ch = 0U;
+  for (UInt32 i = 0U; i < abl->mNumberBuffers; ++i) {
+    total_ch += abl->mBuffers[i].mNumberChannels;
+  }
+  return total_ch > 0U;
+}
+
+AudioDeviceID query_default_input_device_id() {
   AudioDeviceID dev_id = kAudioObjectUnknown;
   UInt32 prop_size = sizeof(dev_id);
   AudioObjectPropertyAddress addr{
@@ -24,28 +78,19 @@ std::string query_default_input_device_name() {
       kAudioObjectPropertyElementMain,
   };
   if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0U, nullptr, &prop_size,
-                                 &dev_id) != noErr ||
-      dev_id == kAudioObjectUnknown) {
+                                 &dev_id) != noErr) {
+    return kAudioObjectUnknown;
+  }
+  return dev_id;
+}
+
+std::string query_default_input_device_name() {
+  const AudioDeviceID dev_id = query_default_input_device_id();
+  if (dev_id == kAudioObjectUnknown) {
     return "macOS Default Input";
   }
-
-  CFStringRef cf_name = nullptr;
-  prop_size = sizeof(cf_name);
-  AudioObjectPropertyAddress name_addr{
-      kAudioObjectPropertyName,
-      kAudioObjectPropertyScopeGlobal,
-      kAudioObjectPropertyElementMain,
-  };
-  if (AudioObjectGetPropertyData(dev_id, &name_addr, 0U, nullptr, &prop_size, &cf_name) != noErr ||
-      cf_name == nullptr) {
-    return "macOS Default Input";
-  }
-
-  std::array<char, 256> buf{};
-  const Boolean ok = CFStringGetCString(cf_name, buf.data(),
-                                        static_cast<CFIndex>(buf.size()), kCFStringEncodingUTF8);
-  CFRelease(cf_name);
-  return (ok != 0) ? std::string(buf.data()) : std::string("macOS Default Input");
+  const std::string name = query_device_string_prop(dev_id, kAudioObjectPropertyName);
+  return name.empty() ? std::string("macOS Default Input") : name;
 }
 
 } // namespace
@@ -59,6 +104,8 @@ struct CoreAudioCapture::Impl {
   std::array<AudioQueueBufferRef, kNumBuffers> buffers{};
   std::atomic<bool> running{false};
   std::atomic<std::size_t> dropped{0U};
+  std::string requested_device_uid;
+  std::string active_device_uid;
   std::string active_device_name{"macOS Default Input"};
 
   Impl(std::size_t rb_capacity, std::uint32_t frames_per_chunk)
@@ -94,6 +141,46 @@ CoreAudioCapture::CoreAudioCapture(std::size_t ring_buffer_samples, std::uint32_
 
 CoreAudioCapture::~CoreAudioCapture() { stop(); }
 
+std::vector<AudioInputDeviceInfo> CoreAudioCapture::list_input_devices() {
+  std::vector<AudioInputDeviceInfo> out;
+  AudioObjectPropertyAddress addr{
+      kAudioHardwarePropertyDevices,
+      kAudioObjectPropertyScopeGlobal,
+      kAudioObjectPropertyElementMain,
+  };
+  UInt32 prop_size = 0U;
+  if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &addr, 0U, nullptr, &prop_size) !=
+          noErr ||
+      prop_size < sizeof(AudioDeviceID)) {
+    return out;
+  }
+
+  const std::size_t count = prop_size / sizeof(AudioDeviceID);
+  std::vector<AudioDeviceID> dev_ids(count, kAudioObjectUnknown);
+  if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0U, nullptr, &prop_size,
+                                 dev_ids.data()) != noErr) {
+    return out;
+  }
+
+  const AudioDeviceID def_id = query_default_input_device_id();
+  for (const AudioDeviceID id : dev_ids) {
+    if (id == kAudioObjectUnknown || !device_has_input_channels(id)) {
+      continue;
+    }
+    const std::string uid = query_device_string_prop(id, kAudioDevicePropertyDeviceUID);
+    const std::string name = query_device_string_prop(id, kAudioObjectPropertyName);
+    if (uid.empty() || name.empty()) {
+      continue;
+    }
+    out.push_back(AudioInputDeviceInfo{
+        .uid = uid,
+        .name = name,
+        .is_default = (id == def_id),
+    });
+  }
+  return out;
+}
+
 std::string CoreAudioCapture::start() {
   if (impl_->running.load(std::memory_order_acquire)) {
     return {};
@@ -116,6 +203,32 @@ std::string CoreAudioCapture::start() {
            "). Check macOS Microphone permissions for your Terminal.";
   }
 
+  std::string chosen_name = query_default_input_device_name();
+  std::string chosen_uid;
+  const AudioDeviceID def_id = query_default_input_device_id();
+  if (def_id != kAudioObjectUnknown) {
+    chosen_uid = query_device_string_prop(def_id, kAudioDevicePropertyDeviceUID);
+  }
+
+  if (!impl_->requested_device_uid.empty()) {
+    CFStringRef cf_uid = CFStringCreateWithCString(
+        kCFAllocatorDefault, impl_->requested_device_uid.c_str(), kCFStringEncodingUTF8);
+    if (cf_uid != nullptr) {
+      const OSStatus set_st = AudioQueueSetProperty(impl_->queue, kAudioQueueProperty_CurrentDevice,
+                                                    &cf_uid, sizeof(cf_uid));
+      CFRelease(cf_uid);
+      if (set_st == noErr) {
+        chosen_uid = impl_->requested_device_uid;
+        for (const auto& d : list_input_devices()) {
+          if (d.uid == chosen_uid) {
+            chosen_name = d.name;
+            break;
+          }
+        }
+      }
+    }
+  }
+
   const UInt32 byte_size = impl_->chunk_frames * static_cast<UInt32>(sizeof(float));
   for (std::size_t i = 0U; i < Impl::kNumBuffers; ++i) {
     status = AudioQueueAllocateBuffer(impl_->queue, byte_size, &impl_->buffers[i]);
@@ -132,7 +245,8 @@ std::string CoreAudioCapture::start() {
     }
   }
 
-  impl_->active_device_name = query_default_input_device_name();
+  impl_->active_device_name = std::move(chosen_name);
+  impl_->active_device_uid = std::move(chosen_uid);
   impl_->running.store(true, std::memory_order_release);
   status = AudioQueueStart(impl_->queue, nullptr);
   if (status != noErr) {
@@ -144,6 +258,25 @@ std::string CoreAudioCapture::start() {
   }
 
   return {};
+}
+
+std::string CoreAudioCapture::set_input_device_uid(std::string_view device_uid) {
+  const bool was_running = is_running();
+  const std::string prev_uid = impl_->requested_device_uid;
+  if (was_running) {
+    stop();
+  }
+  impl_->requested_device_uid = std::string(device_uid);
+  if (!was_running) {
+    return {};
+  }
+  std::string err = start();
+  if (!err.empty() && !impl_->requested_device_uid.empty()) {
+    // Fallback cleanly to previous/default device if requested device failed to open.
+    impl_->requested_device_uid = prev_uid;
+    (void)start();
+  }
+  return err;
 }
 
 void CoreAudioCapture::stop() noexcept {
@@ -171,6 +304,8 @@ bool CoreAudioCapture::is_running() const noexcept {
 }
 
 std::string CoreAudioCapture::device_name() const { return impl_->active_device_name; }
+
+std::string CoreAudioCapture::active_device_uid() const { return impl_->active_device_uid; }
 
 } // namespace cueframe::audio
 

@@ -36,6 +36,7 @@
 @property(copy) NSString* activeDeckPath;
 @property(copy) NSString* pendingOpenDeckPath;
 @property(assign) BOOL didFinishLaunching;
+@property(assign) BOOL openInProjectHub;
 @end
 
 @implementation CueframeAppDelegate
@@ -299,7 +300,10 @@
           stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
       if ([urlStr hasPrefix:@"http://127.0.0.1:"]) {
         strongSelf.liveUrl = urlStr;
-        NSURL* url = [NSURL URLWithString:urlStr];
+        NSString* mainUrlStr = strongSelf.openInProjectHub
+                                   ? [urlStr stringByAppendingString:@"&view=hub"]
+                                   : urlStr;
+        NSURL* url = [NSURL URLWithString:mainUrlStr];
         if (url != nil) {
           [strongSelf.mainWebView loadRequest:[NSURLRequest requestWithURL:url]];
           if (strongSelf.stageWebView != nil) {
@@ -438,6 +442,7 @@
   }
   panel.allowedContentTypes = allowed;
   if ([panel runModal] == NSModalResponseOK && panel.URL != nil) {
+    self.openInProjectHub = NO;
     [self startEngineWithDeck:panel.URL.path];
   }
 }
@@ -647,7 +652,7 @@
                 }];
 }
 
-// Enable native Save As prompt inside WKWebView
+// Enable native Save As / Rename prompt inside WKWebView
 - (void)webView:(WKWebView*)webView
     runJavaScriptTextInputPanelWithPrompt:(NSString*)prompt
                               defaultText:(NSString*)defaultText
@@ -657,7 +662,7 @@
   (void)frame;
   NSAlert* alert = [[NSAlert alloc] init];
   alert.messageText = (prompt != nil) ? prompt : @"Input";
-  [alert addButtonWithTitle:@"Save"];
+  [alert addButtonWithTitle:@"OK"];
   [alert addButtonWithTitle:@"Cancel"];
   NSTextField* field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 280, 24)];
   field.stringValue = (defaultText != nil) ? defaultText : @"";
@@ -668,6 +673,20 @@
   } else {
     completionHandler(nil);
   }
+}
+
+// Enable native Delete confirmation dialog inside WKWebView
+- (void)webView:(WKWebView*)webView
+    runJavaScriptConfirmPanelWithMessage:(NSString*)message
+                        initiatedByFrame:(WKFrameInfo*)frame
+                       completionHandler:(void (^)(BOOL result))completionHandler {
+  (void)webView;
+  (void)frame;
+  NSAlert* alert = [[NSAlert alloc] init];
+  alert.messageText = (message != nil) ? message : @"Confirm";
+  [alert addButtonWithTitle:@"Confirm"];
+  [alert addButtonWithTitle:@"Cancel"];
+  completionHandler([alert runModal] == NSAlertFirstButtonReturn);
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification*)notification {
@@ -702,8 +721,10 @@
   [win makeKeyAndOrderFront:nil];
   [NSApp activateIgnoringOtherApps:YES];
 
+  const BOOL hasDirectFile = (self.pendingOpenDeckPath.length > 0);
+  self.openInProjectHub = !hasDirectFile;
   NSString* initialDeck =
-      (self.pendingOpenDeckPath.length > 0) ? self.pendingOpenDeckPath : [self resolveDefaultDeckPath];
+      hasDirectFile ? self.pendingOpenDeckPath : [self resolveDefaultDeckPath];
   self.pendingOpenDeckPath = nil;
   [self startEngineWithDeck:initialDeck];
 }
@@ -719,6 +740,7 @@
     if (path.length == 0) {
       continue;
     }
+    self.openInProjectHub = NO;
     if (self.didFinishLaunching) {
       [self startEngineWithDeck:path];
     } else {

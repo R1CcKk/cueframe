@@ -627,6 +627,9 @@ struct LocalBridgeServer::Impl {
     if (obj["target_id"].get(sv) == simdjson::SUCCESS) {
       cmd.target_id = std::string(sv);
     }
+    if (obj["device_uid"].get(sv) == simdjson::SUCCESS) {
+      cmd.device_uid = std::string(sv);
+    }
     bool frozen_val = false;
     if (obj["frozen"].get(frozen_val) == simdjson::SUCCESS) {
       cmd.frozen = frozen_val;

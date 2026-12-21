@@ -19,6 +19,8 @@ public:
   [[nodiscard]] bool process_chunk(std::span<const float> pcm_chunk) noexcept;
 
   [[nodiscard]] float last_rms() const noexcept { return last_rms_; }
+  [[nodiscard]] float rms_threshold() const noexcept { return config_.rms_threshold; }
+  void set_rms_threshold(float threshold) noexcept { config_.rms_threshold = threshold; }
 
   void reset() noexcept {
     remaining_hangover_ = 0;

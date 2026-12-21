@@ -800,6 +800,9 @@
             if (firstNew) {
               ctx.selectSlide(firstNew.id);
             }
+            if (ctx.closeProjectHub) {
+              ctx.closeProjectHub();
+            }
             syncLiveDeck(true);
             const via = data.renderer ? ` via ${data.renderer}` : "";
             const chartNote =
@@ -1438,6 +1441,7 @@
         redo: performRedo,
         saveDeck: () => saveDeckToDisk(""),
         triggerImportDialog: () => importInputEl && importInputEl.click(),
+        importFile: (f) => uploadFile(f),
         exitEditTools() {
           closeEffectsMenu();
           clearPendingDetections();

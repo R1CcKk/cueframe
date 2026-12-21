@@ -132,6 +132,7 @@ set(
   engine/src/asr/whisper_asr.cpp
   engine/src/audio/vad_gate.cpp
   engine/src/audio/wav_reader.cpp
+  engine/src/deck/cfm_archive.cpp
   engine/src/deck/deck_loader.cpp
   engine/src/import/pptx_converter.cpp
   engine/src/import/slide_importer.cpp
@@ -209,7 +210,12 @@ target_compile_definitions(
 target_link_libraries(cueframe_cli PRIVATE cueframe_core)
 
 if(APPLE)
-  add_executable(Cueframe MACOSX_BUNDLE app/macos/cueframe_app.mm)
+  set(CUEFRAME_APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/app/macos/Cueframe.icns")
+  set_source_files_properties(
+    ${CUEFRAME_APP_ICON}
+    PROPERTIES MACOSX_PACKAGE_LOCATION "Resources"
+  )
+  add_executable(Cueframe MACOSX_BUNDLE app/macos/cueframe_app.mm ${CUEFRAME_APP_ICON})
   set_source_files_properties(
     app/macos/cueframe_app.mm
     PROPERTIES COMPILE_OPTIONS "-fobjc-arc"

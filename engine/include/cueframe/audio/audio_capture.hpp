@@ -5,8 +5,16 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace cueframe::audio {
+
+struct AudioInputDeviceInfo {
+  std::string uid;
+  std::string name;
+  bool is_default{false};
+};
 
 class IAudioCapture {
 public:
@@ -41,12 +49,18 @@ public:
   CoreAudioCapture(const CoreAudioCapture&) = delete;
   CoreAudioCapture& operator=(const CoreAudioCapture&) = delete;
 
+  [[nodiscard]] static std::vector<AudioInputDeviceInfo> list_input_devices();
+
   [[nodiscard]] std::string start() override;
   void stop() noexcept override;
+  // Switches input microphone live (empty UID = macOS system default). Returns empty on success.
+  [[nodiscard]] std::string set_input_device_uid(std::string_view device_uid);
+
   [[nodiscard]] std::size_t read_samples(std::span<float> dest) noexcept override;
   [[nodiscard]] std::size_t dropped_samples() const noexcept override;
   [[nodiscard]] bool is_running() const noexcept override;
   [[nodiscard]] std::string device_name() const override;
+  [[nodiscard]] std::string active_device_uid() const;
 
 private:
   struct Impl;

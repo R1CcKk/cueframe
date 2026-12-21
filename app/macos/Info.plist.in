@@ -8,6 +8,8 @@
   <string>Cueframe</string>
   <key>CFBundleExecutable</key>
   <string>Cueframe</string>
+  <key>CFBundleIconFile</key>
+  <string>Cueframe</string>
   <key>CFBundleIdentifier</key>
   <string>io.cueframe.studio</string>
   <key>CFBundleInfoDictionaryVersion</key>
