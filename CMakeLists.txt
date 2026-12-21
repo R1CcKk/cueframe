@@ -8,7 +8,7 @@ if(APPLE)
     cueframe
     VERSION 0.1.0
     DESCRIPTION "Local-first ultra-low-latency voice-directed presentation engine"
-    LANGUAGES CXX OBJCXX
+    LANGUAGES C CXX OBJC OBJCXX
   )
   set(CMAKE_OBJCXX_STANDARD 20)
   set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
@@ -18,7 +18,7 @@ else()
     cueframe
     VERSION 0.1.0
     DESCRIPTION "Local-first ultra-low-latency voice-directed presentation engine"
-    LANGUAGES CXX
+    LANGUAGES C CXX
   )
 endif()
 
@@ -29,6 +29,11 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(CUEFRAME_BUILD_TESTS "Build Cueframe C++20 unit and replay tests" ON)
 option(CUEFRAME_WERROR "Treat compiler warnings as errors" ON)
+option(
+  CUEFRAME_STANDALONE_STATIC
+  "Build simdjson + whisper.cpp/ggml statically from source for universal macOS 13+ M1-M5+ distribution"
+  OFF
+)
 set(CUEFRAME_SANITIZE "" CACHE STRING "Sanitizer flags (e.g. 'address,undefined' or 'thread')")
 
 add_library(cueframe_warnings INTERFACE)
@@ -63,17 +68,63 @@ if(NOT CUEFRAME_SANITIZE STREQUAL "")
   )
 endif()
 
-find_package(simdjson CONFIG REQUIRED)
 find_package(ZLIB REQUIRED)
-find_package(
-  whisper
-  CONFIG
-  QUIET
-  HINTS
-    /opt/homebrew/opt/whisper.cpp/lib/cmake
-    /opt/homebrew/lib/cmake
-    /usr/local/opt/whisper.cpp/lib/cmake
-)
+
+set(CUEFRAME_ENABLE_WHISPER OFF)
+if(CUEFRAME_STANDALONE_STATIC)
+  include(FetchContent)
+  set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+  if(APPLE AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
+    # Compile every static dependency (simdjson, ggml, whisper) with universal M1-M5+ ISA & macOS 13.0+
+    add_compile_options(-mcpu=apple-m1)
+  endif()
+
+  set(SIMDJSON_JUST_LIBRARY ON CACHE BOOL "" FORCE)
+  FetchContent_Declare(
+    simdjson
+    GIT_REPOSITORY https://github.com/simdjson/simdjson.git
+    GIT_TAG v4.6.11
+    GIT_SHALLOW TRUE
+    SYSTEM
+  )
+
+  set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+  set(WHISPER_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+  set(GGML_BACKEND_DL OFF CACHE BOOL "" FORCE)
+  set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+  set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+  if(APPLE)
+    set(GGML_METAL ON CACHE BOOL "" FORCE)
+    set(GGML_METAL_EMBED_LIBRARY ON CACHE BOOL "" FORCE)
+    set(GGML_BLAS ON CACHE BOOL "" FORCE)
+  endif()
+  FetchContent_Declare(
+    whisper_cpp
+    GIT_REPOSITORY https://github.com/ggml-org/whisper.cpp.git
+    GIT_TAG v1.9.6
+    GIT_SHALLOW TRUE
+    SYSTEM
+  )
+
+  FetchContent_MakeAvailable(simdjson whisper_cpp)
+  set(CUEFRAME_ENABLE_WHISPER ON)
+  set(WHISPER_VERSION "1.9.6-static")
+else()
+  find_package(simdjson CONFIG REQUIRED)
+  find_package(
+    whisper
+    CONFIG
+    QUIET
+    HINTS
+      /opt/homebrew/opt/whisper.cpp/lib/cmake
+      /opt/homebrew/lib/cmake
+      /usr/local/opt/whisper.cpp/lib/cmake
+  )
+  if(whisper_FOUND)
+    set(CUEFRAME_ENABLE_WHISPER ON)
+  endif()
+endif()
 
 set(
   CUEFRAME_CORE_SOURCES
@@ -119,10 +170,12 @@ target_link_libraries(
   PRIVATE simdjson::simdjson ZLIB::ZLIB
 )
 
-if(whisper_FOUND)
+if(CUEFRAME_ENABLE_WHISPER)
   message(STATUS "Cueframe: Whisper.cpp Metal GPU backend ENABLED (${WHISPER_VERSION})")
   target_compile_definitions(cueframe_core PRIVATE CUEFRAME_HAS_WHISPER=1)
-  target_include_directories(cueframe_core SYSTEM PRIVATE ${WHISPER_INCLUDE_DIR})
+  if(DEFINED WHISPER_INCLUDE_DIR AND NOT WHISPER_INCLUDE_DIR STREQUAL "")
+    target_include_directories(cueframe_core SYSTEM PRIVATE ${WHISPER_INCLUDE_DIR})
+  endif()
   target_link_libraries(cueframe_core PRIVATE whisper)
 else()
   message(STATUS "Cueframe: Whisper.cpp not found (Apple Neural Engine ASR active; run scripts/setup_whisper_m2.sh for Whisper)")

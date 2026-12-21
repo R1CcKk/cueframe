@@ -363,6 +363,10 @@ std::string WhisperStreamingAsr::start() {
   // 3) Homebrew fallback for local dev builds.
   static std::once_flag ggml_init_flag;
   std::call_once(ggml_init_flag, []() {
+    if (ggml_backend_dev_count() > 0U) {
+      // Static GGML build (GGML_BACKEND_DL=OFF): Metal/CPU/BLAS backends are already registered!
+      return;
+    }
     if (const char* env_dir = std::getenv("CUEFRAME_GGML_BACKEND_DIR");
         env_dir != nullptr && env_dir[0] != '\0' && std::filesystem::exists(env_dir)) {
       ggml_backend_load_all_from_path(env_dir);

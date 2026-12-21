@@ -497,9 +497,23 @@ cueframe::ipc::HttpPostResponse handle_studio_api_post(
       const std::string rel_pdf = "imports/" + pdf_name;
       const auto conv = cueframe::import::convert_pptx_to_pdf_native(*confined, pdf_abs);
       if (!conv.ok) {
-        return {.status = "422 Unprocessable Entity",
-                .body = "{\"ok\":false,\"error\":\"" + cueframe::ipc::json_escape(conv.error) +
-                        "\"}"};
+        // Software-independent fallback: no LibreOffice / Keynote / PowerPoint installed.
+        // Parse the OOXML .pptx purely in C++20 + zlib so slides, code, and live charts still open!
+        const auto fallback =
+            cueframe::import::import_pptx_bytes(req.body, imports_abs, "imports", stem);
+        if (!fallback.ok) {
+          return {.status = "422 Unprocessable Entity",
+                  .body = "{\"ok\":false,\"error\":\"" +
+                          cueframe::ipc::json_escape(conv.error + " (" + fallback.error + ")") +
+                          "\"}"};
+        }
+        std::ostringstream fb;
+        fb << "{\"ok\":true,\"kind\":\"pptx\",\"replace_deck\":true,\"deck_title\":\""
+           << cueframe::ipc::json_escape(stem)
+           << "\",\"renderer\":\"native-cpp (export PDF for exact layout)\",\"page_count\":"
+           << fallback.extracted_slides << ",\"detected_charts\":[],\"slides\":"
+           << fallback.slides_json << "}";
+        return {.status = "200 OK", .body = fb.str()};
       }
       const int pages = cueframe::import::get_pdf_page_count(pdf_abs);
       const std::string slides_json = build_pdf_slides_json(pdf_abs, rel_pdf, stem);
