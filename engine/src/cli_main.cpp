@@ -1298,6 +1298,25 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
       }
     }
 
+    if (!fsm.is_frozen() && calib_target_id.empty()) {
+      const auto pending_nav = navigator.poll_pending(now_ms);
+      if (pending_nav.kind != cueframe::state::NavigationKind::kNone &&
+          pending_nav.target_slide_index < deck.slides.size() &&
+          pending_nav.target_slide_index != slide_idx) {
+        activate_slide(pending_nav.target_slide_index);
+        asr->reset();
+        const auto rep = analyzer.analyze(deck.slides[slide_idx].collect_target_specs());
+        bridge.broadcast_json(build_slide_changed_json(deck.slides[slide_idx].id, slide_idx,
+                                                       pending_nav.reason, rep.readiness_score,
+                                                       rep.diagnostics.size(), now_ms));
+        std::cout << "\r                                                                           "
+                     "                         \r";
+        std::cout << ">>> [VOICE SLIDE NAV | " << pending_nav.reason << "]  -->  Slide "
+                  << (slide_idx + 1U) << ": " << deck.slides[slide_idx].title << "\n"
+                  << std::flush;
+      }
+    }
+
     if (!calib_target_id.empty() && (now_ms - calib_armed_ms) >= 6000) {
       if (!calib_latest_partial.empty()) {
         finish_calibration(calib_latest_partial, now_ms);

@@ -15,8 +15,8 @@ WORK_DIR="$(mktemp -d /tmp/cueframe-pkg.XXXXXX)"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 APP_BUNDLE="${WORK_DIR}/Cueframe.app"
 
-echo "==> Building Release M2 targets (cueframe_cli + Cueframe.app)..."
-cmake --preset release-m2
+echo "==> Building Universal Apple Silicon Release (M1–M5+, macOS 13.0+)..."
+cmake --preset release-m2 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0
 cmake --build --preset release-m2 --target cueframe_cli Cueframe -j 8
 
 ditto --norsrc "${BUILD_DIR}/Cueframe.app" "${APP_BUNDLE}"
@@ -84,13 +84,16 @@ if [[ -d "/opt/homebrew/opt/ggml/libexec" ]]; then
   done
 fi
 
-echo "==> Cleaning extended attributes and ad-hoc code signing Cueframe.app (in /tmp)..."
+echo "==> Setting macOS 13.0+ minos compatibility & ad-hoc code signing (in /tmp)..."
 find "${APP_BUNDLE}" -name '.DS_Store' -delete
 xattr -cr "${APP_BUNDLE}"
 
-# Sign inside-out: Frameworks first, then helper CLI, then outer app bundle
+# Lower Homebrew dylib/plugin minos to 13.0 so Macs on macOS 13..26 can load them too,
+# then sign inside-out: Frameworks first, then helper CLI, then outer app bundle.
 for lib in "${FW_DIR}"/*.dylib "${FW_DIR}"/*.so; do
   if [[ -f "${lib}" ]]; then
+    chmod u+w "${lib}"
+    vtool -set-build-version macos 13.0 27.0 -replace -output "${lib}" "${lib}" 2>/dev/null || true
     codesign --force --sign - "${lib}"
   fi
 done

@@ -203,6 +203,11 @@
   NSMutableDictionary<NSString*, NSString*>* env =
       [[[NSProcessInfo processInfo] environment] mutableCopy];
   env[@"CUEFRAME_UI_DIR"] = [self resolveUiDir];
+  NSString* bundledFw =
+      [[[NSBundle mainBundle] bundlePath] stringByAppendingPathComponent:@"Contents/Frameworks"];
+  if ([[NSFileManager defaultManager] fileExistsAtPath:bundledFw]) {
+    env[@"CUEFRAME_GGML_BACKEND_DIR"] = bundledFw;
+  }
   NSString* modelPath = [self resolveWhisperModelPath];
   if (modelPath.length > 0 && [[NSFileManager defaultManager] fileExistsAtPath:modelPath]) {
     env[@"CUEFRAME_WHISPER_MODEL"] = modelPath;

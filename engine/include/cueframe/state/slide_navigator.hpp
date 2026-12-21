@@ -18,8 +18,9 @@ struct SlideNavSummary {
 };
 
 struct SlideNavigatorConfig {
-  std::int64_t cooldown_ms{2000};       // Prevents double-skip from same spoken phrase
+  std::int64_t cooldown_ms{2000};          // Prevents double-skip from same spoken phrase
   std::int64_t zero_target_dwell_ms{2500}; // Min dwell before natural bridge on 0-target slides
+  std::int64_t partial_confirm_ms{320};    // Stability hold for streaming partials (noisy mic / Apple ASR)
 };
 
 enum class NavigationKind {
@@ -57,6 +58,8 @@ public:
 
   [[nodiscard]] NavigationDecision evaluate_utterance(std::string_view utterance, bool is_stable,
                                                       std::int64_t now_ms);
+  // Confirms a held streaming partial once it stays uncontradicted for >= partial_confirm_ms.
+  [[nodiscard]] NavigationDecision poll_pending(std::int64_t now_ms);
 
 private:
   struct IndexedSlide {
@@ -76,6 +79,10 @@ private:
   bool auto_advance_enabled_{true};
   bool armed_for_next_{false};
   std::unordered_set<std::string> visited_targets_;
+  NavigationKind pending_kind_{NavigationKind::kNone};
+  std::size_t pending_target_idx_{0U};
+  std::string pending_reason_;
+  std::int64_t pending_first_ms_{0};
 };
 
 } // namespace cueframe::state

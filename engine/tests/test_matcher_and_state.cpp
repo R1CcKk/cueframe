@@ -326,4 +326,16 @@ CUEFRAME_TEST(slide_navigator_digression_safety_time_crunch_and_qa_jump) {
   const auto d_back = nav.evaluate_utterance("torna indietro", true, 27000);
   CF_REQUIRE(d_back.kind == cueframe::state::NavigationKind::kPrevious);
   CF_REQUIRE_EQ(d_back.target_slide_index, std::size_t{2U});
+  nav.on_slide_entered(d_back.target_slide_index, 27000);
+
+  // 10) Streaming partial confirmation (noisy mic / AppleSpeechAsr where is_stable stays false):
+  //     must NOT fire on first partial ("slide 1" -> "slide 4"), fires via poll_pending once steady >= 320 ms!
+  CF_REQUIRE(nav.evaluate_utterance("go to slide 1", false, 30000).kind ==
+             cueframe::state::NavigationKind::kNone);
+  CF_REQUIRE(nav.evaluate_utterance("go to slide 4", false, 30200).kind ==
+             cueframe::state::NavigationKind::kNone);
+  CF_REQUIRE(nav.poll_pending(30400).kind == cueframe::state::NavigationKind::kNone);
+  const auto d_part = nav.poll_pending(30550);
+  CF_REQUIRE(d_part.kind == cueframe::state::NavigationKind::kJumpToSlide);
+  CF_REQUIRE_EQ(d_part.target_slide_index, std::size_t{3U});
 }

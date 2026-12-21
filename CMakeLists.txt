@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.24)
 
 if(APPLE)
+  if(NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET OR CMAKE_OSX_DEPLOYMENT_TARGET STREQUAL "")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Minimum macOS deployment target")
+  endif()
   project(
     cueframe
     VERSION 0.1.0
@@ -45,7 +48,7 @@ target_compile_options(
 )
 
 if(CMAKE_BUILD_TYPE STREQUAL "Release" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64" AND APPLE)
-  target_compile_options(cueframe_warnings INTERFACE -O3 -mcpu=apple-m2)
+  target_compile_options(cueframe_warnings INTERFACE -O3 -mcpu=apple-m1)
 endif()
 
 add_library(cueframe_sanitizers INTERFACE)

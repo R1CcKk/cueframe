@@ -146,6 +146,21 @@ std::vector<std::string> filter_content_tokens(std::string_view norm) {
   return out;
 }
 
+std::string keep_tail_words(std::string_view norm, std::size_t max_words) {
+  const auto words = split_words(norm);
+  if (words.size() <= max_words) {
+    return std::string(norm);
+  }
+  std::string out;
+  for (std::size_t i = words.size() - max_words; i < words.size(); ++i) {
+    if (!out.empty()) {
+      out.push_back(' ');
+    }
+    out += words[i];
+  }
+  return out;
+}
+
 bool match_jump_prefix(std::string_view norm, std::string_view& remainder_out,
                        bool& numeric_only_out) {
   numeric_only_out = false;
@@ -162,7 +177,7 @@ bool match_jump_prefix(std::string_view norm, std::string_view& remainder_out,
       "torniamo sul",       "torniamo sulla",
   };
   for (const std::string_view pref : kJumpPrefixes) {
-    const std::size_t pos = norm.find(pref);
+    const std::size_t pos = norm.rfind(pref);
     if (pos == std::string_view::npos) {
       continue;
     }
@@ -185,7 +200,7 @@ bool match_jump_prefix(std::string_view norm, std::string_view& remainder_out,
       "torniamo a", "andiamo alle", "andiamo al", "andiamo alla", "vai alle", "vai al",
   };
   for (const std::string_view pref : kShortVerbPrefixes) {
-    const std::size_t pos = norm.find(pref);
+    const std::size_t pos = norm.rfind(pref);
     if (pos == std::string_view::npos) {
       continue;
     }
@@ -201,7 +216,7 @@ bool match_jump_prefix(std::string_view norm, std::string_view& remainder_out,
       "pagina", "page", "slide",
   };
   for (const std::string_view pref : kNumericOnlyPrefixes) {
-    const std::size_t pos = norm.find(pref);
+    const std::size_t pos = norm.rfind(pref);
     if (pos == std::string_view::npos) {
       continue;
     }
@@ -255,6 +270,27 @@ void SlideNavigator::on_slide_entered(std::size_t slide_index, std::int64_t now_
   slide_entered_ms_ = now_ms;
   visited_targets_.clear();
   armed_for_next_ = false;
+  pending_kind_ = NavigationKind::kNone;
+  pending_target_idx_ = 0U;
+  pending_reason_.clear();
+  pending_first_ms_ = 0;
+}
+
+NavigationDecision SlideNavigator::poll_pending(std::int64_t now_ms) {
+  if (!auto_advance_enabled_ || pending_kind_ == NavigationKind::kNone || slides_.size() <= 1U) {
+    return {};
+  }
+  if ((now_ms - last_nav_ms_) < config_.cooldown_ms) {
+    return {};
+  }
+  if ((now_ms - pending_first_ms_) < config_.partial_confirm_ms) {
+    return {};
+  }
+  NavigationDecision out{pending_kind_, pending_target_idx_, pending_reason_};
+  pending_kind_ = NavigationKind::kNone;
+  pending_reason_.clear();
+  last_nav_ms_ = now_ms;
+  return out;
 }
 
 void SlideNavigator::on_target_visited(std::string_view target_id) {
@@ -292,15 +328,45 @@ NavigationDecision SlideNavigator::evaluate_utterance(std::string_view utterance
     return {};
   }
 
-  const std::string norm = normalize_ascii_lower(utterance);
-  if (norm.empty()) {
+  const std::string full_norm = normalize_ascii_lower(utterance);
+  if (full_norm.empty()) {
     return {};
   }
+  // Inspect the tail 10 words so continuous speech / Apple Speech session transcripts stay responsive.
+  const std::string norm = keep_tail_words(full_norm, 10U);
+
+  auto commit_or_hold = [&](NavigationDecision cand) -> NavigationDecision {
+    if (cand.kind == NavigationKind::kNone) {
+      pending_kind_ = NavigationKind::kNone;
+      return {};
+    }
+    if (is_stable) {
+      pending_kind_ = NavigationKind::kNone;
+      last_nav_ms_ = now_ms;
+      return cand;
+    }
+    // Streaming partial token (e.g. noisy mic preventing 560ms silence pause, or AppleSpeechAsr):
+    // confirm once the exact same navigation decision holds steady for >= partial_confirm_ms (320ms),
+    // preventing premature "slide 1" jumps while the speaker is saying "slide 14".
+    if (cand.kind == pending_kind_ && cand.target_slide_index == pending_target_idx_) {
+      if ((now_ms - pending_first_ms_) >= config_.partial_confirm_ms) {
+        pending_kind_ = NavigationKind::kNone;
+        last_nav_ms_ = now_ms;
+        return cand;
+      }
+    } else {
+      pending_kind_ = cand.kind;
+      pending_target_idx_ = cand.target_slide_index;
+      pending_reason_ = cand.reason;
+      pending_first_ms_ = now_ms;
+    }
+    return {};
+  };
 
   // 1. Q&A Random-Access Jump (requires explicit navigation prefix -> 0% false mid-talk jumps)
   std::string_view jump_rem;
   bool numeric_only = false;
-  if (is_stable && match_jump_prefix(norm, jump_rem, numeric_only)) {
+  if (match_jump_prefix(norm, jump_rem, numeric_only)) {
     const auto rem_words = split_words(jump_rem);
     const int slide_num = extract_leading_slide_number(rem_words);
     if (slide_num >= 1) {
@@ -308,19 +374,20 @@ NavigationDecision SlideNavigator::evaluate_utterance(std::string_view utterance
       if (static_cast<std::size_t>(slide_num) <= slides_.size()) {
         const std::size_t target_idx = static_cast<std::size_t>(slide_num - 1);
         if (target_idx != current_slide_idx_) {
-          last_nav_ms_ = now_ms;
-          return {NavigationKind::kJumpToSlide, target_idx,
-                  "voice_jump_number:" + std::to_string(slide_num)};
+          return commit_or_hold({NavigationKind::kJumpToSlide, target_idx,
+                                 "voice_jump_number:" + std::to_string(slide_num)});
         }
       }
+      pending_kind_ = NavigationKind::kNone;
       return {};
     }
     if (numeric_only) {
       // Bare "page ..." / "slide ..." without a number must NOT trigger topic jump!
+      pending_kind_ = NavigationKind::kNone;
       return {};
     }
 
-    // Topic jump across the full deck (title weighted 2x, keywords weighted 1x)
+    // Topic jump across the full deck (title weighted 1.0, keywords weighted 0.75)
     const auto query_tokens = filter_content_tokens(jump_rem);
     if (!query_tokens.empty()) {
       float best_score = 0.0F;
@@ -363,8 +430,7 @@ NavigationDecision SlideNavigator::evaluate_utterance(std::string_view utterance
         }
       }
       if (best_score >= 0.50F && best_idx != current_slide_idx_) {
-        last_nav_ms_ = now_ms;
-        return {NavigationKind::kJumpToSlide, best_idx, "voice_jump_topic"};
+        return commit_or_hold({NavigationKind::kJumpToSlide, best_idx, "voice_jump_topic"});
       }
     }
   }
@@ -374,16 +440,15 @@ NavigationDecision SlideNavigator::evaluate_utterance(std::string_view utterance
       "previous slide", "go back",           "slide precedente", "torna indietro",
       "indietro",       "torna alla prima",  "back one slide",
   };
-  if (is_stable && current_slide_idx_ > 0U) {
+  if (current_slide_idx_ > 0U) {
     for (const std::string_view p : kPrevPhrases) {
       if (p == "indietro") {
         // Require explicit multi-word context for bare "indietro" so normal speech never misfires.
         continue;
       }
       if (contains_whole_phrase(norm, p)) {
-        last_nav_ms_ = now_ms;
         const std::size_t dst = (p == "torna alla prima") ? 0U : (current_slide_idx_ - 1U);
-        return {NavigationKind::kPrevious, dst, "voice_previous"};
+        return commit_or_hold({NavigationKind::kPrevious, dst, "voice_previous"});
       }
     }
   }
@@ -394,11 +459,11 @@ NavigationDecision SlideNavigator::evaluate_utterance(std::string_view utterance
       "skip this slide",   "skip this",            "saltiamo questa",
       "saltiamo avanti",   "andiamo direttamente", "moving directly on",
   };
-  if (is_stable && current_slide_idx_ + 1U < slides_.size()) {
+  if (current_slide_idx_ + 1U < slides_.size()) {
     for (const std::string_view p : kForceNextPhrases) {
       if (contains_whole_phrase(norm, p)) {
-        last_nav_ms_ = now_ms;
-        return {NavigationKind::kNext, current_slide_idx_ + 1U, "voice_time_crunch_next"};
+        return commit_or_hold(
+            {NavigationKind::kNext, current_slide_idx_ + 1U, "voice_time_crunch_next"});
       }
     }
   }
@@ -410,15 +475,16 @@ NavigationDecision SlideNavigator::evaluate_utterance(std::string_view utterance
       "andiamo avanti",     "passiamo avanti",    "passiamo oltre",      "detto questo vediamo",
       "detto questo passiamo", "ora vediamo",     "ora passiamo",        "quindi passiamo",
   };
-  if (is_stable && is_armed_for_next(now_ms) && current_slide_idx_ + 1U < slides_.size()) {
+  if (is_armed_for_next(now_ms) && current_slide_idx_ + 1U < slides_.size()) {
     for (const std::string_view p : kBridgePhrases) {
       if (contains_whole_phrase(norm, p)) {
-        last_nav_ms_ = now_ms;
-        return {NavigationKind::kNext, current_slide_idx_ + 1U, "voice_end_of_slide_bridge"};
+        return commit_or_hold(
+            {NavigationKind::kNext, current_slide_idx_ + 1U, "voice_end_of_slide_bridge"});
       }
     }
   }
 
+  pending_kind_ = NavigationKind::kNone;
   return {};
 }
 

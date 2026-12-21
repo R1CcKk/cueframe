@@ -6,9 +6,14 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdlib>
 #include <mutex>
 #include <thread>
 #include <vector>
+
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 #ifdef CUEFRAME_HAS_WHISPER
 #include <ggml-backend.h>
@@ -353,15 +358,46 @@ std::string WhisperStreamingAsr::start() {
   whisper_log_set(&silent_ggml_log, nullptr);
   ggml_log_set(&silent_ggml_log, nullptr);
 
-  // Load dynamic GGML backends (Apple M2 Metal GPU + M2/M3 CPU + Accelerate BLAS) once per process.
+  // Load dynamic GGML backends (Apple Metal GPU + M1..M5 CPU + Accelerate BLAS) once per process.
+  // Search order: 1) CUEFRAME_GGML_BACKEND_DIR / bundled ../Frameworks, 2) default ggml paths,
+  // 3) Homebrew fallback for local dev builds.
   static std::once_flag ggml_init_flag;
   std::call_once(ggml_init_flag, []() {
-    ggml_backend_load_all();
+    if (const char* env_dir = std::getenv("CUEFRAME_GGML_BACKEND_DIR");
+        env_dir != nullptr && env_dir[0] != '\0' && std::filesystem::exists(env_dir)) {
+      ggml_backend_load_all_from_path(env_dir);
+    }
+#ifdef __APPLE__
+    if (ggml_backend_dev_count() == 0U) {
+      uint32_t buf_sz = 0U;
+      (void)_NSGetExecutablePath(nullptr, &buf_sz);
+      if (buf_sz > 0U) {
+        std::string exe_buf(buf_sz, '\0');
+        if (_NSGetExecutablePath(exe_buf.data(), &buf_sz) == 0) {
+          std::error_code ec;
+          const auto exe_dir =
+              std::filesystem::weakly_canonical(std::filesystem::path(exe_buf.c_str()), ec)
+                  .parent_path();
+          const auto fw_dir = exe_dir.parent_path() / "Frameworks";
+          if (!ec && std::filesystem::exists(fw_dir)) {
+            ggml_backend_load_all_from_path(fw_dir.c_str());
+          }
+        }
+      }
+    }
+#endif
+    if (ggml_backend_dev_count() == 0U) {
+      ggml_backend_load_all();
+    }
     if (ggml_backend_dev_count() == 0U &&
         std::filesystem::exists("/opt/homebrew/opt/ggml/libexec")) {
       ggml_backend_load_all_from_path("/opt/homebrew/opt/ggml/libexec");
     }
   });
+
+  if (ggml_backend_dev_count() == 0U) {
+    return "No GGML compute backend (Metal/CPU) could be loaded from app bundle";
+  }
 
   whisper_context_params cparams = whisper_context_default_params();
   cparams.use_gpu = impl_->use_gpu;
