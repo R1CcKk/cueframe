@@ -254,7 +254,14 @@
           "table-highlight": "Table Row/Col: drag over the row, column, or winning cell",
           "node-pulse": "Node Pulse: drag around the architecture block to illuminate",
           "flow-path": "Flow Connector: click 2–4 points on the slide (0/4)",
+          "pick-accent": "Eyedropper: click anywhere on the slide to sample Accent Color",
+          "pick-mask": "Eyedropper: click the slide background to match Curtain Color",
         };
+
+        const pickAccBtn = document.getElementById("btn-pick-accent");
+        const pickMaskBtn = document.getElementById("btn-pick-mask");
+        if (pickAccBtn) pickAccBtn.classList.toggle("is-active", tool === "pick-accent");
+        if (pickMaskBtn) pickMaskBtn.classList.toggle("is-active", tool === "pick-mask");
 
         if (tool !== "select" && guideCopy[tool]) {
           if (toolGuideBarEl && toolGuideTextEl) {
@@ -495,10 +502,14 @@
         if (edFeatherFieldEl) edFeatherFieldEl.classList.toggle("is-hidden", !usesSpotlight);
         if (edAccentGroupEl) {
           edAccentGroupEl.classList.toggle("is-hidden", !usesAccent);
-          const curAcc = (tr.accent_color || "").toUpperCase();
+          const curAcc = (tr.accent_color || "#EAB308").toUpperCase();
           document.querySelectorAll("[data-accent]").forEach((s) => {
             s.classList.toggle("is-selected", s.getAttribute("data-accent").toUpperCase() === curAcc);
           });
+          const accRect = document.getElementById("ed-accent-preview-rect");
+          const accHex = document.getElementById("ed-accent-hex");
+          if (accRect) accRect.setAttribute("fill", curAcc);
+          if (accHex) accHex.textContent = curAcc;
         }
         if (edMaskGroupEl) {
           edMaskGroupEl.classList.toggle("is-hidden", !usesMask);
@@ -506,6 +517,10 @@
           document.querySelectorAll("[data-mask]").forEach((s) => {
             s.classList.toggle("is-selected", s.getAttribute("data-mask").toUpperCase() === curM);
           });
+          const maskRect = document.getElementById("ed-mask-preview-rect");
+          const maskHex = document.getElementById("ed-mask-hex");
+          if (maskRect) maskRect.setAttribute("fill", curM);
+          if (maskHex) maskHex.textContent = curM;
         }
         if (edThresholdGroupEl) {
           edThresholdGroupEl.classList.toggle("is-hidden", !isThreshold);
@@ -1106,6 +1121,19 @@
         chartBaseRibbonBtnEl.addEventListener("click", toggleInlineChartBase);
       }
 
+      const pickAccentBtnEl = document.getElementById("btn-pick-accent");
+      const pickMaskBtnEl = document.getElementById("btn-pick-mask");
+      if (pickAccentBtnEl) {
+        pickAccentBtnEl.addEventListener("click", () => {
+          setTool(currentTool === "pick-accent" ? "select" : "pick-accent");
+        });
+      }
+      if (pickMaskBtnEl) {
+        pickMaskBtnEl.addEventListener("click", () => {
+          setTool(currentTool === "pick-mask" ? "select" : "pick-mask");
+        });
+      }
+
       // Color swatch bindings (Accent color & Reveal Curtain background match)
       document.querySelectorAll("[data-accent]").forEach((sw) => {
         sw.addEventListener("click", () => {
@@ -1414,6 +1442,27 @@
           closeEffectsMenu();
           clearPendingDetections();
           setTool("select");
+        },
+        onPickSlideColor(hex, toolName) {
+          const slide = ctx.getActiveSlide();
+          const entry = ctx
+            .getSlideTargetsFlat(slide)
+            .find((e) => e.target.id === ctx.getActiveTargetId());
+          setTool("select");
+          if (!entry || !hex) {
+            return;
+          }
+          pushUndoSnapshot();
+          if (toolName === "pick-mask") {
+            entry.target.transition.mask_color = hex;
+          } else {
+            entry.target.transition.accent_color = hex;
+          }
+          markDirty(true);
+          scheduleLiveSync(160);
+          syncInspector();
+          ctx.replayTargetAnimation(entry.target.id);
+          setStatus(`Sampled slide color ${hex}`);
         },
         onCreateBoxRegion(elId, region, toolName) {
           const slide = ctx.getActiveSlide();

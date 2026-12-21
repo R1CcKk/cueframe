@@ -513,6 +513,7 @@ function rebuildSlideDom() {
           studioEditor && studioEditor.onMultiFocusProgress(n),
         onCreateFlowPath: (elId, wps) => studioEditor && studioEditor.onCreateFlowPath(elId, wps),
         onFlowPathProgress: (n) => studioEditor && studioEditor.onFlowPathProgress(n),
+        onPickSlideColor: (hex, tool) => studioEditor && studioEditor.onPickSlideColor(hex, tool),
       });
       slideGridEl.appendChild(built.card);
       elementControllers.push(built.controller);

@@ -125,6 +125,10 @@
       const cameraRig = document.createElement("div");
       cameraRig.className = "pdf-camera-rig";
 
+      let rasterImgEl = null;
+      let sampleCanvas = null;
+      let sampleCtx = null;
+
       if (el.asset_path) {
         if (options.isConnected) {
           // Crisp single-page PNG rendered by macOS PDFKit + CoreGraphics:
@@ -136,6 +140,7 @@
             "src",
             `/deck-pdf-page?asset=${encodeURIComponent(el.asset_path)}&page=${pageNum}`
           );
+          rasterImgEl = img;
           cameraRig.appendChild(img);
         } else {
           cameraRig.classList.add("is-fallback-obj");
@@ -725,7 +730,12 @@
             class: "hotspot-rect",
             "data-target-el": t.id,
           });
-          rect.addEventListener("click", () => options.onTargetClick(t.id));
+          rect.addEventListener("click", () => {
+            if (options.getEditTool && options.getEditTool() !== "select") {
+              return;
+            }
+            options.onTargetClick(t.id);
+          });
 
           const lbl = svgEl("text", {
             x: Math.round(r.x * STAGE_W) + 10,
@@ -773,8 +783,118 @@
         };
       }
 
+      function sampleSlideHexAt(nx, ny) {
+        if (rasterImgEl && rasterImgEl.complete && rasterImgEl.naturalWidth > 0) {
+          if (
+            !sampleCanvas ||
+            sampleCanvas.width !== rasterImgEl.naturalWidth ||
+            sampleCanvas.height !== rasterImgEl.naturalHeight
+          ) {
+            sampleCanvas = document.createElement("canvas");
+            sampleCanvas.width = rasterImgEl.naturalWidth;
+            sampleCanvas.height = rasterImgEl.naturalHeight;
+            sampleCtx = sampleCanvas.getContext("2d", { willReadFrequently: true });
+            if (sampleCtx) {
+              sampleCtx.drawImage(rasterImgEl, 0, 0);
+            }
+          }
+          if (sampleCtx) {
+            const cx = Math.max(
+              0,
+              Math.min(sampleCanvas.width - 1, Math.round(nx * (sampleCanvas.width - 1)))
+            );
+            const cy = Math.max(
+              0,
+              Math.min(sampleCanvas.height - 1, Math.round(ny * (sampleCanvas.height - 1)))
+            );
+            const x0 = Math.max(0, cx - 1);
+            const y0 = Math.max(0, cy - 1);
+            const w = Math.min(sampleCanvas.width - x0, 3);
+            const h = Math.min(sampleCanvas.height - y0, 3);
+            const data = sampleCtx.getImageData(x0, y0, w, h).data;
+            let rSum = 0;
+            let gSum = 0;
+            let bSum = 0;
+            const count = w * h;
+            for (let i = 0; i < data.length; i += 4) {
+              rSum += data[i];
+              gSum += data[i + 1];
+              bSum += data[i + 2];
+            }
+            const toHex = (v) =>
+              Math.max(0, Math.min(255, Math.round(v)))
+                .toString(16)
+                .padStart(2, "0")
+                .toUpperCase();
+            return `#${toHex(rSum / count)}${toHex(gSum / count)}${toHex(bSum / count)}`;
+          }
+        }
+        return "#38BDF8";
+      }
+
+      let loupeGroup = null;
+      function clearLoupe() {
+        if (loupeGroup) {
+          loupeGroup.remove();
+          loupeGroup = null;
+        }
+      }
+
+      function renderLoupe(nx, ny, hex) {
+        clearLoupe();
+        const px = nx * STAGE_W;
+        const py = ny * STAGE_H;
+        const boxW = 94;
+        const boxH = 26;
+        const ox = px + 16 + boxW > STAGE_W ? px - 16 - boxW : px + 16;
+        const oy = py - 34 < 6 ? py + 16 : py - 34;
+
+        loupeGroup = svgEl("g", { "pointer-events": "none" });
+        loupeGroup.appendChild(
+          svgEl("rect", {
+            x: ox.toFixed(1),
+            y: oy.toFixed(1),
+            width: String(boxW),
+            height: String(boxH),
+            rx: "6",
+            class: "eyedropper-loupe-bg",
+          })
+        );
+        loupeGroup.appendChild(
+          svgEl("rect", {
+            x: (ox + 5).toFixed(1),
+            y: (oy + 5).toFixed(1),
+            width: "16",
+            height: "16",
+            rx: "3",
+            fill: hex,
+            stroke: "#ffffff",
+            "stroke-width": "1",
+          })
+        );
+        const lbl = svgEl("text", {
+          x: (ox + 28).toFixed(1),
+          y: (oy + 17).toFixed(1),
+          class: "eyedropper-loupe-text",
+        });
+        lbl.textContent = hex;
+        loupeGroup.appendChild(lbl);
+        svg.appendChild(loupeGroup);
+      }
+
       svg.addEventListener("pointerdown", (ev) => {
         const tool = options.getEditTool ? options.getEditTool() : "select";
+        if (tool === "pick-accent" || tool === "pick-mask") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const pt = clientToNormalized(ev);
+          const hex = sampleSlideHexAt(pt.x, pt.y);
+          clearLoupe();
+          if (options.onPickSlideColor) {
+            options.onPickSlideColor(hex, tool);
+          }
+          return;
+        }
         if (BOX_TOOLS.has(tool)) {
           ev.preventDefault();
           dragStart = clientToNormalized(ev);
@@ -827,6 +947,15 @@
       });
 
       svg.addEventListener("pointermove", (ev) => {
+        const tool = options.getEditTool ? options.getEditTool() : "select";
+        if (tool === "pick-accent" || tool === "pick-mask") {
+          const cur = clientToNormalized(ev);
+          renderLoupe(cur.x, cur.y, sampleSlideHexAt(cur.x, cur.y));
+          return;
+        }
+        if (loupeGroup) {
+          clearLoupe();
+        }
         if (!dragStart || !draftRect) {
           return;
         }
@@ -839,6 +968,10 @@
         draftRect.setAttribute("y", (ry * STAGE_H).toFixed(1));
         draftRect.setAttribute("width", (rw * STAGE_W).toFixed(1));
         draftRect.setAttribute("height", (rh * STAGE_H).toFixed(1));
+      });
+
+      svg.addEventListener("pointerleave", () => {
+        clearLoupe();
       });
 
       svg.addEventListener("pointerup", (ev) => {

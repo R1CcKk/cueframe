@@ -2060,22 +2060,89 @@ body.is-presenting-stage .slide-frame {
   color: #dbeafe;
 }
 
-/* Crosshair cursor for all slide box/region/flow drawing tools */
+/* Crosshair cursor for all slide box/region/flow/eyedropper tools */
 .slide-frame[data-edit-tool="draw-box"] .hotspot-overlay-svg,
 .slide-frame[data-edit-tool="multi-focus"] .hotspot-overlay-svg,
 .slide-frame[data-edit-tool="reveal-curtain"] .hotspot-overlay-svg,
 .slide-frame[data-edit-tool="term-highlight"] .hotspot-overlay-svg,
 .slide-frame[data-edit-tool="table-highlight"] .hotspot-overlay-svg,
 .slide-frame[data-edit-tool="node-pulse"] .hotspot-overlay-svg,
-.slide-frame[data-edit-tool="flow-path"] .hotspot-overlay-svg {
+.slide-frame[data-edit-tool="flow-path"] .hotspot-overlay-svg,
+.slide-frame[data-edit-tool="pick-accent"] .hotspot-overlay-svg,
+.slide-frame[data-edit-tool="pick-mask"] .hotspot-overlay-svg {
   cursor: crosshair;
 }
 
-/* Color Swatches for Filter Customization (100% CSP pure, zero inline styles) */
+/* Color Swatches + Slide Eyedropper Picker (100% CSP pure, zero inline styles) */
 .color-swatches {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 7px;
+}
+
+.eyedropper-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid #334155;
+  background: #161d29;
+  color: #e2e8f0;
+  font-family: var(--cf-font-sans, -apple-system, BlinkMacSystemFont, sans-serif);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.eyedropper-btn:hover {
+  background: #1f2937;
+  border-color: #64748b;
+  color: #ffffff;
+}
+
+.eyedropper-btn.is-active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+.picked-color-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 7px 0 3px;
+  border-radius: 5px;
+  background: #0d1117;
+  border: 1px solid #263042;
+}
+
+.picked-swatch-svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+.picked-hex {
+  font-size: 10.5px;
+  color: #cbd5e1;
+}
+
+.eyedropper-loupe-bg {
+  fill: #0f172a;
+  stroke: #ffffff;
+  stroke-width: 1.5;
+}
+
+.eyedropper-loupe-text {
+  fill: #f8fafc;
+  font-family: var(--cf-font-mono);
+  font-size: 11px;
+  font-weight: 700;
 }
 
 .swatch {

@@ -468,6 +468,20 @@
                     <button class="swatch sw-violet" data-accent="#A855F7" type="button" title="Violet"></button>
                     <button class="swatch sw-crimson" data-accent="#EF4444" type="button" title="Crimson"></button>
                     <button class="swatch sw-ink" data-accent="#18181B" type="button" title="Ink"></button>
+                    <button
+                      class="eyedropper-btn"
+                      id="btn-pick-accent"
+                      type="button"
+                      title="Sample color directly from the slide"
+                    >
+                      &#9998; Pick
+                    </button>
+                    <span class="picked-color-pill" title="Active color">
+                      <svg class="picked-swatch-svg" viewBox="0 0 18 18" aria-hidden="true">
+                        <rect id="ed-accent-preview-rect" x="0" y="0" width="18" height="18" rx="4" fill="#EAB308"></rect>
+                      </svg>
+                      <span class="picked-hex mono" id="ed-accent-hex">#EAB308</span>
+                    </span>
                   </div>
                 </div>
 
@@ -478,6 +492,20 @@
                     <button class="swatch sw-white" data-mask="#FFFFFF" type="button" title="Pure White"></button>
                     <button class="swatch sw-dark" data-mask="#0B0D10" type="button" title="Studio Dark"></button>
                     <button class="swatch sw-slate" data-mask="#1E293B" type="button" title="Slate"></button>
+                    <button
+                      class="eyedropper-btn"
+                      id="btn-pick-mask"
+                      type="button"
+                      title="Sample exact slide background color"
+                    >
+                      &#9998; Pick
+                    </button>
+                    <span class="picked-color-pill" title="Active curtain color">
+                      <svg class="picked-swatch-svg" viewBox="0 0 18 18" aria-hidden="true">
+                        <rect id="ed-mask-preview-rect" x="0" y="0" width="18" height="18" rx="4" fill="#FFFDF8"></rect>
+                      </svg>
+                      <span class="picked-hex mono" id="ed-mask-hex">#FFFDF8</span>
+                    </span>
                   </div>
                 </div>
 
