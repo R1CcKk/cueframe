@@ -179,9 +179,8 @@
 - (void)startEngineWithDeck:(NSString*)deckPath {
   [self stopEngine];
   self.activeDeckPath = deckPath;
-  if (self.mainWindow != nil && deckPath.length > 0) {
-    self.mainWindow.title =
-        [NSString stringWithFormat:@"Cueframe Studio — %@", deckPath.lastPathComponent];
+  if (self.mainWindow != nil) {
+    self.mainWindow.title = @"Cueframe";
   }
   self.liveUrl = nil;
   self.stdoutBuffer = [NSMutableString string];
@@ -678,7 +677,7 @@
                                               styleMask:style
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
-  win.title = @"Cueframe Studio";
+  win.title = @"Cueframe";
   win.releasedWhenClosed = NO;
   win.backgroundColor = [NSColor colorWithRed:0.043 green:0.051 blue:0.063 alpha:1.0];
   win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
