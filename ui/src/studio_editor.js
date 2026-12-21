@@ -150,7 +150,12 @@
         isDirty = flag;
         if (saveDeckBtnEl) {
           saveDeckBtnEl.classList.toggle("is-dirty", isDirty);
-          saveDeckBtnEl.textContent = isDirty ? "Save Deck *" : "Save Deck";
+          const lbl = document.getElementById("save-deck-label");
+          if (lbl) {
+            lbl.textContent = isDirty ? "Save Deck •" : "Save Deck";
+          } else {
+            saveDeckBtnEl.textContent = isDirty ? "Save Deck *" : "Save Deck";
+          }
         }
         try {
           const tok = ctx.getSessionToken ? ctx.getSessionToken() : "";
@@ -213,6 +218,9 @@
               );
             }
             return true;
+          }
+          if (data && data.error) {
+            setStatus(`Sync warning: ${data.error}`);
           }
         } catch (_) {}
         return false;

@@ -366,7 +366,9 @@ function switchSlideByOffset(delta) {
   activeConfidence = null;
   rebuildSlideDom();
   if (studioEditor && studioEditor.isDirty() && typeof studioEditor.syncLiveDeck === "function") {
-    studioEditor.syncLiveDeck(true);
+    studioEditor.syncLiveDeck(true).then(() => {
+      sendCommand({ type: "load_slide", slide_id: nextSlide.id });
+    });
   } else {
     sendCommand({ type: "load_slide", slide_id: nextSlide.id });
   }
@@ -561,11 +563,17 @@ function updateFocusClasses() {
     btn.classList.toggle("is-active", btn.getAttribute("data-mode-btn") === currentMode);
   });
 
-  document.getElementById("theme-toggle").textContent =
-    stageTheme === "studio-dark" ? "Dark Stage" : "Paper Stage";
+  const themeLabelEl = document.getElementById("theme-toggle-label");
+  if (themeLabelEl) {
+    themeLabelEl.textContent = stageTheme === "studio-dark" ? "Dark Stage" : "Paper Stage";
+  }
 
   statusDotEl.classList.toggle("is-frozen", isFrozen);
   statusTextEl.textContent = isFrozen ? "FROZEN" : "LIVE";
+  const freezeBtn = document.getElementById("freeze-toggle");
+  if (freezeBtn) {
+    freezeBtn.classList.toggle("is-active", !isFrozen);
+  }
   slideFrameEl.classList.toggle("has-focus", activeTargetId !== null);
 
   const slide = getActiveSlide();
@@ -791,6 +799,28 @@ function initLiveBridge() {
       return;
     }
 
+    if (msg.type === "slide_changed" && msg.slide_id) {
+      if (deck && Array.isArray(deck.slides) && deck.slides.some((s) => s.id === msg.slide_id)) {
+        const changed = activeSlideId !== msg.slide_id;
+        activeSlideId = msg.slide_id;
+        activeTargetId = null;
+        activeConfidence = null;
+        if (typeof msg.readiness_score === "number") {
+          preflightScoreEl.textContent = `${msg.readiness_score}% READY`;
+          preflightScoreEl.className = msg.readiness_score >= 85 ? "score-ok" : "score-warn";
+        }
+        if (typeof msg.diagnostics_count === "number") {
+          preflightDiagEl.textContent = `${msg.diagnostics_count} warnings`;
+        }
+        if (changed) {
+          rebuildSlideDom();
+        } else {
+          updateFocusClasses();
+        }
+      }
+      return;
+    }
+
     if (msg.type === "engine_status") {
       if (typeof msg.rms === "number") {
         vuMeterEl.textContent = formatVu(msg.rms);
@@ -800,12 +830,18 @@ function initLiveBridge() {
         isFrozen = nextFrozen;
         statusDotEl.classList.toggle("is-frozen", isFrozen);
         statusTextEl.textContent = isFrozen ? "FROZEN" : "LIVE";
+        const freezeBtn = document.getElementById("freeze-toggle");
+        if (freezeBtn) {
+          freezeBtn.classList.toggle("is-active", !isFrozen);
+        }
       }
       if (typeof msg.auto_advance === "boolean") {
         isAutoAdvanceEnabled = msg.auto_advance;
         if (autoAdvanceBtnEl) {
-          autoAdvanceBtnEl.textContent = isAutoAdvanceEnabled ? "Auto-Slide: ON" : "Auto-Slide: OFF";
           autoAdvanceBtnEl.classList.toggle("is-active", isAutoAdvanceEnabled);
+        }
+        if (autoAdvanceStateEl) {
+          autoAdvanceStateEl.textContent = isAutoAdvanceEnabled ? "ON" : "OFF";
         }
       }
       if (readyNextBadgeEl) {
@@ -902,8 +938,73 @@ document.querySelectorAll("[data-mode-btn]").forEach((btn) => {
 
 const presentBtnEl = document.getElementById("btn-present");
 const autoAdvanceBtnEl = document.getElementById("auto-advance-toggle");
+const autoAdvanceStateEl = document.getElementById("auto-advance-state");
 const readyNextBadgeEl = document.getElementById("ready-next-badge");
 const slideJumpHudEl = document.getElementById("slide-jump-hud");
+const fileMenuBtnEl = document.getElementById("btn-file-menu");
+const fileMenuPopoverEl = document.getElementById("file-menu-popover");
+const audioMenuBtnEl = document.getElementById("btn-audio-menu");
+const audioPopoverEl = document.getElementById("audio-popover");
+const menuImportBtnEl = document.getElementById("btn-menu-import");
+
+function closeTopbarPopovers() {
+  if (fileMenuPopoverEl) fileMenuPopoverEl.classList.add("is-hidden");
+  if (fileMenuBtnEl) fileMenuBtnEl.setAttribute("aria-expanded", "false");
+  if (audioPopoverEl) audioPopoverEl.classList.add("is-hidden");
+  if (audioMenuBtnEl) audioMenuBtnEl.setAttribute("aria-expanded", "false");
+}
+
+if (fileMenuBtnEl && fileMenuPopoverEl) {
+  fileMenuBtnEl.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const opening = fileMenuPopoverEl.classList.contains("is-hidden");
+    closeTopbarPopovers();
+    if (opening) {
+      fileMenuPopoverEl.classList.remove("is-hidden");
+      fileMenuBtnEl.setAttribute("aria-expanded", "true");
+    }
+  });
+  fileMenuPopoverEl.addEventListener("click", (ev) => {
+    const clickedBtn = ev.target && ev.target.closest ? ev.target.closest("button") : null;
+    if (clickedBtn && !clickedBtn.disabled) {
+      setTimeout(closeTopbarPopovers, 0);
+    }
+  });
+}
+
+if (audioMenuBtnEl && audioPopoverEl) {
+  audioMenuBtnEl.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const opening = audioPopoverEl.classList.contains("is-hidden");
+    closeTopbarPopovers();
+    if (opening) {
+      audioPopoverEl.classList.remove("is-hidden");
+      audioMenuBtnEl.setAttribute("aria-expanded", "true");
+    }
+  });
+  audioPopoverEl.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+  });
+}
+
+if (menuImportBtnEl) {
+  menuImportBtnEl.addEventListener("click", () => {
+    if (studioEditor && typeof studioEditor.triggerImportDialog === "function") {
+      studioEditor.triggerImportDialog();
+    }
+  });
+}
+
+document.addEventListener("click", (ev) => {
+  if (
+    ev.target &&
+    ev.target.closest &&
+    (ev.target.closest("#file-dropdown") || ev.target.closest("#audio-dropdown"))
+  ) {
+    return;
+  }
+  closeTopbarPopovers();
+});
 
 function cancelSlideJump() {
   slideJumpActive = false;
@@ -943,7 +1044,9 @@ function jumpToSlideNumber(oneBasedNum) {
   activeConfidence = null;
   rebuildSlideDom();
   if (studioEditor && studioEditor.isDirty() && typeof studioEditor.syncLiveDeck === "function") {
-    studioEditor.syncLiveDeck(true);
+    studioEditor.syncLiveDeck(true).then(() => {
+      sendCommand({ type: "load_slide", slide_id: targetSlide.id });
+    });
   } else {
     sendCommand({ type: "load_slide", slide_id: targetSlide.id });
   }
@@ -952,8 +1055,10 @@ function jumpToSlideNumber(oneBasedNum) {
 if (autoAdvanceBtnEl) {
   autoAdvanceBtnEl.addEventListener("click", () => {
     isAutoAdvanceEnabled = !isAutoAdvanceEnabled;
-    autoAdvanceBtnEl.textContent = isAutoAdvanceEnabled ? "Auto-Slide: ON" : "Auto-Slide: OFF";
     autoAdvanceBtnEl.classList.toggle("is-active", isAutoAdvanceEnabled);
+    if (autoAdvanceStateEl) {
+      autoAdvanceStateEl.textContent = isAutoAdvanceEnabled ? "ON" : "OFF";
+    }
     if (!isAutoAdvanceEnabled && readyNextBadgeEl) {
       readyNextBadgeEl.classList.add("is-hidden");
     }
@@ -1123,6 +1228,7 @@ window.addEventListener("keydown", (ev) => {
     return;
   }
   if (ev.key === "Escape") {
+    closeTopbarPopovers();
     if (calibState === "armed") {
       cancelCalibration();
       return;

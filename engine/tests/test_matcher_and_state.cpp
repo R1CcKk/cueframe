@@ -297,14 +297,33 @@ CUEFRAME_TEST(slide_navigator_digression_safety_time_crunch_and_qa_jump) {
   CF_REQUIRE_EQ(d_conc.target_slide_index, std::size_t{3U});
   nav.on_slide_entered(d_conc.target_slide_index, 9000);
 
-  // 8) Q&A Voice Jump by number ("vai alla slide due" / "go to slide 3")
+  // 8) Q&A Voice Jump by number ("vai alla slide due" / "go to page 4" / Whisper "go to page for")
   const auto d_num = nav.evaluate_utterance("vai alla slide due", true, 12000);
   CF_REQUIRE(d_num.kind == cueframe::state::NavigationKind::kJumpToSlide);
   CF_REQUIRE_EQ(d_num.target_slide_index, std::size_t{1U});
   nav.on_slide_entered(d_num.target_slide_index, 12000);
 
-  // 9) Voice undo ("torna indietro") goes back to Slide 1
-  const auto d_back = nav.evaluate_utterance("torna indietro", true, 15000);
+  const auto d_page4 = nav.evaluate_utterance("go to page 4", true, 15000);
+  CF_REQUIRE(d_page4.kind == cueframe::state::NavigationKind::kJumpToSlide);
+  CF_REQUIRE_EQ(d_page4.target_slide_index, std::size_t{3U});
+  nav.on_slide_entered(d_page4.target_slide_index, 15000);
+
+  // Whisper homophone ("go to page for" -> 4) & out-of-bounds number must NEVER fall back to Slide 1!
+  nav.on_slide_entered(1U, 17500);
+  const auto d_hom = nav.evaluate_utterance("go to page for", true, 18000);
+  CF_REQUIRE(d_hom.kind == cueframe::state::NavigationKind::kJumpToSlide);
+  CF_REQUIRE_EQ(d_hom.target_slide_index, std::size_t{3U});
+  nav.on_slide_entered(d_hom.target_slide_index, 18000);
+
+  CF_REQUIRE(nav.evaluate_utterance("go to page 99", true, 21000).kind ==
+             cueframe::state::NavigationKind::kNone);
+
+  // Bare "on this page we see gini" without a number must NOT trigger a topic jump!
+  CF_REQUIRE(nav.evaluate_utterance("on this page we see gini index", true, 24000).kind ==
+             cueframe::state::NavigationKind::kNone);
+
+  // 9) Voice undo ("torna indietro") goes back to Slide 3 (idx 2)
+  const auto d_back = nav.evaluate_utterance("torna indietro", true, 27000);
   CF_REQUIRE(d_back.kind == cueframe::state::NavigationKind::kPrevious);
-  CF_REQUIRE_EQ(d_back.target_slide_index, std::size_t{0U});
+  CF_REQUIRE_EQ(d_back.target_slide_index, std::size_t{2U});
 }

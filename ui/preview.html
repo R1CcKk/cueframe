@@ -17,8 +17,44 @@
         <div class="brand-group">
           <span class="brand">CUEFRAME</span>
           <span class="divider"></span>
+
+          <!-- Dedicated File Dropdown Menu (Import, Save, Save As, Undo/Redo, Theme) -->
+          <div class="topbar-dropdown" id="file-dropdown">
+            <button class="topbar-menu-btn" id="btn-file-menu" type="button" aria-haspopup="true" aria-expanded="false">
+              File <span class="caret">&#9662;</span>
+            </button>
+            <div class="topbar-popover is-hidden" id="file-menu-popover" role="menu">
+              <button class="popover-item" id="btn-menu-import" type="button" role="menuitem">
+                <span>Import PPTX / PDF…</span>
+                <span class="popover-kbd mono">Cmd+O</span>
+              </button>
+              <div class="popover-sep"></div>
+              <button class="popover-item" id="btn-save-deck" type="button" role="menuitem">
+                <span id="save-deck-label">Save Deck</span>
+                <span class="popover-kbd mono">Cmd+S</span>
+              </button>
+              <button class="popover-item" id="btn-save-as" type="button" role="menuitem">
+                <span>Save As… (.cfm)</span>
+                <span class="popover-kbd mono">New file</span>
+              </button>
+              <div class="popover-sep"></div>
+              <button class="popover-item" id="btn-undo" type="button" role="menuitem" disabled>
+                <span>Undo</span>
+                <span class="popover-kbd mono">Cmd+Z</span>
+              </button>
+              <button class="popover-item" id="btn-redo" type="button" role="menuitem" disabled>
+                <span>Redo</span>
+                <span class="popover-kbd mono">Cmd+Shift+Z</span>
+              </button>
+              <div class="popover-sep"></div>
+              <button class="popover-item" id="theme-toggle" type="button" role="menuitem">
+                <span id="theme-toggle-label">Dark Stage</span>
+                <span class="popover-kbd mono">Theme</span>
+              </button>
+            </div>
+          </div>
+
           <span class="metric mono" id="deck-label">offline-preview</span>
-          <span class="conn-badge mono" id="conn-badge">OFFLINE</span>
         </div>
 
         <nav class="mode-tabs" aria-label="Surface Mode">
@@ -28,17 +64,47 @@
         </nav>
 
         <div class="telemetry-group">
-          <span class="vu-meter mono" id="vu-meter">MIC [........]</span>
-          <span class="metric mono" id="latency-label">— us</span>
           <span class="ready-next-badge mono is-hidden" id="ready-next-badge" title="Slide completed — say a transition phrase to advance">READY &#8594;</span>
-          <button class="tab-btn is-active" id="auto-advance-toggle" type="button" title="Toggle hands-free voice slide navigation (End-of-Slide + Q&amp;A Jump)">
-            Auto-Slide: ON
-          </button>
-          <button class="tab-btn" id="theme-toggle" type="button">Dark Stage</button>
-          <button class="status-pill" id="freeze-toggle" type="button">
-            <span class="dot" id="status-dot"></span>
-            <span id="status-text">LIVE</span>
-          </button>
+
+          <!-- Dedicated Audio Control Panel Popover -->
+          <div class="topbar-dropdown" id="audio-dropdown">
+            <button class="audio-menu-btn" id="btn-audio-menu" type="button" aria-haspopup="true" aria-expanded="false">
+              <span class="dot" id="status-dot"></span>
+              <span>Audio</span>
+              <span class="caret">&#9662;</span>
+            </button>
+            <div class="topbar-popover audio-popover is-hidden" id="audio-popover" role="dialog" aria-label="Audio & Voice Controls">
+              <div class="audio-pop-header">
+                <span class="audio-pop-title">Voice &amp; Audio Engine</span>
+                <span class="conn-badge mono" id="conn-badge">OFFLINE</span>
+              </div>
+              <div class="audio-pop-metrics">
+                <div class="audio-metric-row">
+                  <span class="audio-metric-lbl">Microphone</span>
+                  <span class="vu-meter mono" id="vu-meter">MIC [........]</span>
+                </div>
+                <div class="audio-metric-row">
+                  <span class="audio-metric-lbl">Match Latency</span>
+                  <span class="metric mono" id="latency-label">— us</span>
+                </div>
+              </div>
+              <div class="popover-sep"></div>
+              <div class="audio-pop-controls">
+                <button class="audio-ctrl-btn" id="freeze-toggle" type="button">
+                  <span>Voice Listening</span>
+                  <span class="audio-ctrl-state mono" id="status-text">LIVE</span>
+                </button>
+                <button class="audio-ctrl-btn is-active" id="auto-advance-toggle" type="button">
+                  <span>Auto-Slide Navigation</span>
+                  <span class="audio-ctrl-state mono" id="auto-advance-state">ON</span>
+                </button>
+              </div>
+              <div class="audio-pop-hint">
+                Voice: <strong>"go to page N"</strong> · <strong>"next slide"</strong> · <strong>"torna indietro"</strong> · Keys: <strong>G + N + Enter</strong>
+              </div>
+            </div>
+          </div>
+
           <button class="present-cta-btn" id="btn-present" type="button" title="Start Presentation (Esc to exit)">
             &#9654; Present
           </button>
@@ -77,31 +143,7 @@
                 Cancel
               </button>
             </div>
-            <button
-              class="studio-btn is-subtle is-compact"
-              id="btn-undo"
-              type="button"
-              disabled
-              title="Undo (Cmd+Z)"
-            >
-              Undo
-            </button>
-            <button
-              class="studio-btn is-subtle is-compact"
-              id="btn-redo"
-              type="button"
-              disabled
-              title="Redo (Cmd+Shift+Z)"
-            >
-              Redo
-            </button>
             <span class="studio-status" id="studio-status">Drop a .pptx or .pdf presentation</span>
-            <button class="studio-btn is-subtle is-compact" id="btn-save-as" type="button">
-              Save As…
-            </button>
-            <button class="studio-btn is-save" id="btn-save-deck" type="button">
-              Save Deck
-            </button>
           </div>
         </div>
 
@@ -109,94 +151,151 @@
           <!-- Tab 1: Focus & Camera -->
           <div class="ribbon-panel" data-ribbon-panel="focus">
             <button class="ribbon-btn is-active" data-tool="select" id="btn-tool-select" type="button">
-              <span class="rb-title">Select</span>
-              <span class="rb-sub">Click &amp; edit cues</span>
+              <span class="rb-icon">&#8598;</span>
+              <span class="rb-copy">
+                <span class="rb-title">Select</span>
+                <span class="rb-sub">Pick &amp; edit cues</span>
+              </span>
             </button>
             <button class="ribbon-btn" data-tool="draw-box" id="btn-tool-zoom" type="button">
-              <span class="rb-title">Spotlight Zoom</span>
-              <span class="rb-sub">Smooth focus &amp; dim</span>
+              <span class="rb-icon">&#9678;</span>
+              <span class="rb-copy">
+                <span class="rb-title">Spotlight Zoom</span>
+                <span class="rb-sub">Zoom + soft dim</span>
+              </span>
             </button>
             <button class="ribbon-btn" data-tool="multi-focus" id="btn-tool-multi" type="button">
-              <span class="rb-title">Multi-Focus</span>
-              <span class="rb-sub">2–3 areas together</span>
+              <span class="rb-icon">&#8862;</span>
+              <span class="rb-copy">
+                <span class="rb-title">Multi-Focus</span>
+                <span class="rb-sub">2–3 zones at once</span>
+              </span>
             </button>
             <button class="ribbon-btn" data-tool="reveal-curtain" id="btn-tool-curtain" type="button">
-              <span class="rb-title">Reveal Curtain</span>
-              <span class="rb-sub">Hide until spoken</span>
+              <span class="rb-icon">&#9636;</span>
+              <span class="rb-copy">
+                <span class="rb-title">Reveal Curtain</span>
+                <span class="rb-sub">Hide until spoken</span>
+              </span>
             </button>
             <div class="ribbon-sep"></div>
             <button class="ribbon-btn" id="btn-detect-pdf" type="button">
-              <span class="rb-title">Auto-Detect M2</span>
-              <span class="rb-sub">Scan slide boxes</span>
+              <span class="rb-icon">&#10022;</span>
+              <span class="rb-copy">
+                <span class="rb-title">Auto-Detect M2</span>
+                <span class="rb-sub">Find slide regions</span>
+              </span>
             </button>
             <button class="ribbon-btn is-hidden" id="btn-add-target" type="button">
-              <span class="rb-title">+ Add Cue</span>
-              <span class="rb-sub">Code / Chart step</span>
+              <span class="rb-icon">+</span>
+              <span class="rb-copy">
+                <span class="rb-title">Add Cue</span>
+                <span class="rb-sub">Code / chart step</span>
+              </span>
             </button>
             <button class="ribbon-btn is-hidden" id="btn-layout-toggle" type="button">
-              <span class="rb-title">Split View</span>
-              <span class="rb-sub">Toggle layout</span>
+              <span class="rb-icon">&#9707;</span>
+              <span class="rb-copy">
+                <span class="rb-title">Split View</span>
+                <span class="rb-sub">Toggle layout</span>
+              </span>
             </button>
           </div>
 
           <!-- Tab 2: Charts -->
           <div class="ribbon-panel is-hidden" data-ribbon-panel="charts">
             <button class="ribbon-btn" id="btn-chart-base-ribbon" type="button">
-              <span class="rb-title" id="rb-chart-base-title">Base: Empty Axes</span>
-              <span class="rb-sub">Toggle start state</span>
+              <span class="rb-icon">&#9634;</span>
+              <span class="rb-copy">
+                <span class="rb-title" id="rb-chart-base-title">Base: Empty Axes</span>
+                <span class="rb-sub">Switch initial view</span>
+              </span>
             </button>
             <div class="ribbon-sep"></div>
             <button class="ribbon-btn" data-add-chart-action="trace_segment" type="button">
-              <span class="rb-title">Progressive Build</span>
-              <span class="rb-sub">Rise selected bars</span>
+              <span class="rb-icon">&#9606;</span>
+              <span class="rb-copy">
+                <span class="rb-title">Progressive Build</span>
+                <span class="rb-sub">Raise chosen bars</span>
+              </span>
             </button>
             <button class="ribbon-btn" data-add-chart-action="callout_delta" type="button">
-              <span class="rb-title">Highlight Bars</span>
-              <span class="rb-sub">Keep full chart</span>
+              <span class="rb-icon">&#9673;</span>
+              <span class="rb-copy">
+                <span class="rb-title">Highlight Bars</span>
+                <span class="rb-sub">Focus on full chart</span>
+              </span>
             </button>
             <button class="ribbon-btn" data-add-chart-action="threshold_line" type="button">
-              <span class="rb-title">Threshold Line</span>
-              <span class="rb-sub">SLA / Roofline drop</span>
+              <span class="rb-icon">&#8212;</span>
+              <span class="rb-copy">
+                <span class="rb-title">Threshold Line</span>
+                <span class="rb-sub">Limit / SLA line</span>
+              </span>
             </button>
             <button class="ribbon-btn" data-add-chart-action="delta_bracket" type="button">
-              <span class="rb-title">Speedup Bracket</span>
-              <span class="rb-sub">Compare 2 bars (× / %)</span>
+              <span class="rb-icon">&#8596;</span>
+              <span class="rb-copy">
+                <span class="rb-title">Speedup Bracket</span>
+                <span class="rb-sub">Gain between 2 bars</span>
+              </span>
             </button>
             <button class="ribbon-btn" data-add-chart-action="isolate_series" type="button">
-              <span class="rb-title">Rise All Wave</span>
-              <span class="rb-sub">Full staggered reveal</span>
+              <span class="rb-icon">&#9611;</span>
+              <span class="rb-copy">
+                <span class="rb-title">Rise All Wave</span>
+                <span class="rb-sub">Animate every bar</span>
+              </span>
             </button>
           </div>
 
           <!-- Tab 3: Equations & Tables -->
           <div class="ribbon-panel is-hidden" data-ribbon-panel="equations">
             <button class="ribbon-btn" data-tool="term-highlight" type="button">
-              <span class="rb-title">Equation Term</span>
-              <span class="rb-sub">Isolate term + note</span>
+              <span class="rb-icon">&#8721;</span>
+              <span class="rb-copy">
+                <span class="rb-title">Equation Term</span>
+                <span class="rb-sub">Highlight symbol</span>
+              </span>
             </button>
             <button class="ribbon-btn" data-tool="table-highlight" type="button">
-              <span class="rb-title">Table Row / Col</span>
-              <span class="rb-sub">Highlight benchmark</span>
+              <span class="rb-icon">&#9638;</span>
+              <span class="rb-copy">
+                <span class="rb-title">Table Row / Col</span>
+                <span class="rb-sub">Mark benchmark row</span>
+              </span>
             </button>
             <button class="ribbon-btn" data-tool="reveal-curtain" type="button">
-              <span class="rb-title">Hide Cell / Result</span>
-              <span class="rb-sub">Zero-spoiler reveal</span>
+              <span class="rb-icon">&#9636;</span>
+              <span class="rb-copy">
+                <span class="rb-title">Hide Result</span>
+                <span class="rb-sub">Unveil on cue</span>
+              </span>
             </button>
           </div>
 
           <!-- Tab 4: Diagrams -->
           <div class="ribbon-panel is-hidden" data-ribbon-panel="diagrams">
             <button class="ribbon-btn" data-tool="flow-path" type="button">
-              <span class="rb-title">Flow Connector</span>
-              <span class="rb-sub">2–4 pt signal arrow</span>
+              <span class="rb-icon">&#10239;</span>
+              <span class="rb-copy">
+                <span class="rb-title">Flow Connector</span>
+                <span class="rb-sub">Animated data arrow</span>
+              </span>
             </button>
             <button class="ribbon-btn" data-tool="node-pulse" type="button">
-              <span class="rb-title">Node Pulse</span>
-              <span class="rb-sub">Glowing block frame</span>
+              <span class="rb-icon">&#9673;</span>
+              <span class="rb-copy">
+                <span class="rb-title">Node Pulse</span>
+                <span class="rb-sub">Pulse diagram block</span>
+              </span>
             </button>
             <button class="ribbon-btn" data-tool="multi-focus" type="button">
-              <span class="rb-title">Compare Blocks</span>
-              <span class="rb-sub">2–3 architecture zones</span>
+              <span class="rb-icon">&#8862;</span>
+              <span class="rb-copy">
+                <span class="rb-title">Compare Blocks</span>
+                <span class="rb-sub">2–3 blocks together</span>
+              </span>
             </button>
           </div>
         </div>

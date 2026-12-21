@@ -49,6 +49,7 @@ std::vector<std::string> split_words(std::string_view norm) {
 }
 
 // Bilingual EN + IT spoken number parser for slide numbers (1..199).
+// Includes common Whisper ASR homophones ONLY used right after explicit slide/page jump prefixes.
 int parse_number_token(std::string_view w) {
   if (!w.empty() && std::all_of(w.begin(), w.end(),
                                 [](unsigned char ch) { return std::isdigit(ch) != 0; })) {
@@ -59,34 +60,44 @@ int parse_number_token(std::string_view w) {
     }
   }
   static const std::unordered_map<std::string_view, int> kNumMap = {
-      {"one", 1},      {"two", 2},       {"three", 3},      {"four", 4},      {"five", 5},
-      {"six", 6},      {"seven", 7},     {"eight", 8},      {"nine", 9},      {"ten", 10},
-      {"eleven", 11},  {"twelve", 12},   {"thirteen", 13},  {"fourteen", 14}, {"fifteen", 15},
-      {"sixteen", 16}, {"seventeen", 17},{"eighteen", 18},  {"nineteen", 19}, {"twenty", 20},
-      {"thirty", 30},  {"forty", 40},    {"fifty", 50},     {"sixty", 60},    {"seventy", 70},
-      {"eighty", 80},  {"ninety", 90},   {"uno", 1},        {"una", 1},       {"prima", 1},
-      {"due", 2},      {"seconda", 2},   {"tre", 3},        {"terza", 3},     {"quattro", 4},
-      {"cinque", 5},   {"sei", 6},       {"sette", 7},      {"otto", 8},      {"nove", 9},
-      {"dieci", 10},   {"undici", 11},   {"dodici", 12},    {"tredici", 13},  {"quattordici", 14},
-      {"quindici", 15},{"sedici", 16},   {"diciassette", 17},{"diciotto", 18},{"diciannove", 19},
-      {"venti", 20},   {"ventuno", 21},  {"ventidue", 22},  {"ventitre", 23}, {"ventiquattro", 24},
-      {"venticinque", 25},{"ventisei", 26},{"ventisette", 27},{"ventotto", 28},{"ventinove", 29},
-      {"trenta", 30},  {"quaranta", 40}, {"cinquanta", 50},
+      {"one", 1},      {"won", 1},       {"first", 1},      {"two", 2},       {"to", 2},
+      {"too", 2},      {"second", 2},    {"three", 3},      {"tree", 3},      {"third", 3},
+      {"four", 4},     {"for", 4},       {"fore", 4},       {"fourth", 4},    {"five", 5},
+      {"fifth", 5},    {"six", 6},       {"seven", 7},      {"eight", 8},     {"ate", 8},
+      {"nine", 9},     {"ten", 10},      {"eleven", 11},    {"twelve", 12},   {"thirteen", 13},
+      {"fourteen", 14},{"fifteen", 15},  {"sixteen", 16},   {"seventeen", 17},{"eighteen", 18},
+      {"nineteen", 19},{"twenty", 20},   {"thirty", 30},    {"forty", 40},    {"fifty", 50},
+      {"sixty", 60},   {"seventy", 70},  {"eighty", 80},    {"ninety", 90},   {"uno", 1},
+      {"una", 1},      {"prima", 1},     {"due", 2},        {"seconda", 2},   {"tre", 3},
+      {"terza", 3},    {"quattro", 4},   {"quarta", 4},     {"cinque", 5},    {"sei", 6},
+      {"sette", 7},    {"otto", 8},      {"nove", 9},       {"dieci", 10},    {"undici", 11},
+      {"dodici", 12},  {"tredici", 13},  {"quattordici", 14},{"quindici", 15},{"sedici", 16},
+      {"diciassette", 17},{"diciotto", 18},{"diciannove", 19},{"venti", 20},   {"ventuno", 21},
+      {"ventidue", 22},{"ventitre", 23}, {"ventiquattro", 24},{"venticinque", 25},
+      {"ventisei", 26},{"ventisette", 27},{"ventotto", 28}, {"ventinove", 29},{"trenta", 30},
+      {"quaranta", 40},{"cinquanta", 50},
   };
   const auto it = kNumMap.find(w);
   return (it != kNumMap.end()) ? it->second : -1;
 }
 
 int extract_leading_slide_number(const std::vector<std::string>& words) {
-  if (words.empty()) {
+  std::size_t idx = 0U;
+  while (idx < words.size() &&
+         (words[idx] == "slide" || words[idx] == "page" || words[idx] == "pagina" ||
+          words[idx] == "number" || words[idx] == "numero" || words[idx] == "n" ||
+          words[idx] == "the")) {
+    ++idx;
+  }
+  if (idx >= words.size()) {
     return -1;
   }
-  const int v0 = parse_number_token(words[0]);
+  const int v0 = parse_number_token(words[idx]);
   if (v0 <= 0) {
     return -1;
   }
-  if (words.size() >= 2U && v0 >= 20 && (v0 % 10 == 0)) {
-    const int v1 = parse_number_token(words[1]);
+  if (idx + 1U < words.size() && v0 >= 20 && (v0 % 10 == 0)) {
+    const int v1 = parse_number_token(words[idx + 1U]);
     if (v1 >= 1 && v1 <= 9) {
       return v0 + v1;
     }
@@ -135,15 +146,20 @@ std::vector<std::string> filter_content_tokens(std::string_view norm) {
   return out;
 }
 
-bool match_jump_prefix(std::string_view norm, std::string_view& remainder_out) {
-  // Ordered longest-first so "go back to" matches before "back to".
-  static constexpr std::array<std::string_view, 22> kJumpPrefixes = {
-      "go back to slide",   "torna alla slide",    "vai alla slide",     "salta alla slide",
-      "andiamo alla slide", "jump to slide",       "go to slide",        "back to slide",
-      "skip to slide",      "go back to",          "jump back to",       "return to",
-      "jump to",            "back to",             "skip to",            "torniamo all",
-      "torniamo alla",      "torniamo al",         "torniamo sul",       "torniamo sulla",
-      "torniamo a",         "andiamo alle",
+bool match_jump_prefix(std::string_view norm, std::string_view& remainder_out,
+                       bool& numeric_only_out) {
+  numeric_only_out = false;
+  // Ordered longest-first so "go back to page" matches before "back to".
+  static constexpr std::array<std::string_view, 34> kJumpPrefixes = {
+      "go back to slide",   "go back to page",     "torna alla slide",   "torna alla pagina",
+      "torna a pagina",     "vai alla slide",      "vai alla pagina",    "vai a pagina",
+      "salta alla slide",   "salta alla pagina",   "andiamo alla slide", "andiamo alla pagina",
+      "jump to slide",      "jump to page",        "go to slide",        "go to page",
+      "back to slide",      "back to page",        "skip to slide",      "skip to page",
+      "open slide",         "open page",           "go back to",         "jump back to",
+      "return to",          "jump to",             "back to",            "skip to",
+      "go to",              "torniamo all",        "torniamo alla",      "torniamo al",
+      "torniamo sul",       "torniamo sulla",
   };
   for (const std::string_view pref : kJumpPrefixes) {
     const std::size_t pos = norm.find(pref);
@@ -164,11 +180,11 @@ bool match_jump_prefix(std::string_view norm, std::string_view& remainder_out) {
       }
     }
   }
-  // Short IT forms ("andiamo al ", "vai al ", "vai alla ", "vai alle ", "pagina ")
-  static constexpr std::array<std::string_view, 5> kShortItPrefixes = {
-      "andiamo al", "andiamo alla", "vai alle", "vai al", "pagina",
+  // Short IT navigation verb forms (allow topic or numeric jump)
+  static constexpr std::array<std::string_view, 6> kShortVerbPrefixes = {
+      "torniamo a", "andiamo alle", "andiamo al", "andiamo alla", "vai alle", "vai al",
   };
-  for (const std::string_view pref : kShortItPrefixes) {
+  for (const std::string_view pref : kShortVerbPrefixes) {
     const std::size_t pos = norm.find(pref);
     if (pos == std::string_view::npos) {
       continue;
@@ -177,6 +193,23 @@ bool match_jump_prefix(std::string_view norm, std::string_view& remainder_out) {
     const std::size_t after = pos + pref.size();
     if (left_ok && after + 1U < norm.size() && norm[after] == ' ') {
       remainder_out = norm.substr(after + 1U);
+      return true;
+    }
+  }
+  // Bare "page N" / "pagina N" / "slide N" -> ONLY allow numeric jump (never false-trigger topic!)
+  static constexpr std::array<std::string_view, 3> kNumericOnlyPrefixes = {
+      "pagina", "page", "slide",
+  };
+  for (const std::string_view pref : kNumericOnlyPrefixes) {
+    const std::size_t pos = norm.find(pref);
+    if (pos == std::string_view::npos) {
+      continue;
+    }
+    const bool left_ok = (pos == 0U) || (norm[pos - 1U] == ' ');
+    const std::size_t after = pos + pref.size();
+    if (left_ok && after + 1U < norm.size() && norm[after] == ' ') {
+      remainder_out = norm.substr(after + 1U);
+      numeric_only_out = true;
       return true;
     }
   }
@@ -266,16 +299,24 @@ NavigationDecision SlideNavigator::evaluate_utterance(std::string_view utterance
 
   // 1. Q&A Random-Access Jump (requires explicit navigation prefix -> 0% false mid-talk jumps)
   std::string_view jump_rem;
-  if (is_stable && match_jump_prefix(norm, jump_rem)) {
+  bool numeric_only = false;
+  if (is_stable && match_jump_prefix(norm, jump_rem, numeric_only)) {
     const auto rem_words = split_words(jump_rem);
     const int slide_num = extract_leading_slide_number(rem_words);
-    if (slide_num >= 1 && static_cast<std::size_t>(slide_num) <= slides_.size()) {
-      const std::size_t target_idx = static_cast<std::size_t>(slide_num - 1);
-      if (target_idx != current_slide_idx_) {
-        last_nav_ms_ = now_ms;
-        return {NavigationKind::kJumpToSlide, target_idx,
-                "voice_jump_number:" + std::to_string(slide_num)};
+    if (slide_num >= 1) {
+      // Never fall through to topic jump when the user explicitly spoke a slide number!
+      if (static_cast<std::size_t>(slide_num) <= slides_.size()) {
+        const std::size_t target_idx = static_cast<std::size_t>(slide_num - 1);
+        if (target_idx != current_slide_idx_) {
+          last_nav_ms_ = now_ms;
+          return {NavigationKind::kJumpToSlide, target_idx,
+                  "voice_jump_number:" + std::to_string(slide_num)};
+        }
       }
+      return {};
+    }
+    if (numeric_only) {
+      // Bare "page ..." / "slide ..." without a number must NOT trigger topic jump!
       return {};
     }
 

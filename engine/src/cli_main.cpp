@@ -188,6 +188,18 @@ std::string build_deck_sync_json(std::string_view raw_deck_json, std::string_vie
   return oss.str();
 }
 
+std::string build_slide_changed_json(std::string_view slide_id, std::size_t slide_index,
+                                     std::string_view reason, int readiness_score,
+                                     std::size_t diag_count, std::int64_t ts_ms) {
+  std::ostringstream oss;
+  oss << "{\"v\":1,\"type\":\"slide_changed\",\"ts_ms\":" << ts_ms << ",\"slide_id\":\""
+      << cueframe::ipc::json_escape(slide_id) << "\",\"slide_index\":" << slide_index
+      << ",\"reason\":\"" << cueframe::ipc::json_escape(reason)
+      << "\",\"readiness_score\":" << readiness_score << ",\"diagnostics_count\":" << diag_count
+      << "}";
+  return oss.str();
+}
+
 std::string build_status_json(bool frozen, std::string_view slide_id, std::string_view target_id,
                               float rms, std::int64_t ts_ms, bool auto_advance = true,
                               bool ready_for_next = false) {
@@ -803,7 +815,10 @@ int run_interactive_on_deck(cueframe::deck::Deck deck,
       for (std::size_t i = 0U; i < deck.slides.size(); ++i) {
         if (deck.slides[i].id == cmd.slide_id) {
           activate_slide(i);
-          send_full_sync(0);
+          const auto rep = analyzer.analyze(deck.slides[slide_idx].collect_target_specs());
+          bridge.broadcast_json(build_slide_changed_json(deck.slides[slide_idx].id, slide_idx,
+                                                         "manual_load_slide", rep.readiness_score,
+                                                         rep.diagnostics.size(), virtual_clock_ms));
           break;
         }
       }
@@ -1116,7 +1131,10 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
       for (std::size_t i = 0U; i < deck.slides.size(); ++i) {
         if (deck.slides[i].id == cmd.slide_id) {
           activate_slide(i);
-          send_full_sync(0);
+          const auto rep = analyzer.analyze(deck.slides[slide_idx].collect_target_specs());
+          bridge.broadcast_json(build_slide_changed_json(deck.slides[slide_idx].id, slide_idx,
+                                                         "manual_load_slide", rep.readiness_score,
+                                                         rep.diagnostics.size(), now_ms));
           break;
         }
       }
@@ -1250,12 +1268,18 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
                   << "\n"
                   << std::flush;
       } else if (!fsm.is_frozen()) {
-        const auto nav_dec = navigator.evaluate_utterance(short_win, tok.is_stable, now_ms);
+        // Evaluate ONLY the current utterance (`tok.text`), never stale history from `short_win`,
+        // so previous navigation phrases never ghost-retrigger on subsequent speech!
+        const auto nav_dec = navigator.evaluate_utterance(tok.text, tok.is_stable, now_ms);
         if (nav_dec.kind != cueframe::state::NavigationKind::kNone &&
             nav_dec.target_slide_index < deck.slides.size() &&
             nav_dec.target_slide_index != slide_idx) {
           activate_slide(nav_dec.target_slide_index);
-          send_full_sync(0, false);
+          asr->reset();
+          const auto rep = analyzer.analyze(deck.slides[slide_idx].collect_target_specs());
+          bridge.broadcast_json(build_slide_changed_json(deck.slides[slide_idx].id, slide_idx,
+                                                         nav_dec.reason, rep.readiness_score,
+                                                         rep.diagnostics.size(), now_ms));
           std::cout << "\r                                                                         "
                        "                           \r";
           std::cout << ">>> [VOICE SLIDE NAV | " << nav_dec.reason << "]  -->  Slide "
