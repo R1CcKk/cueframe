@@ -158,6 +158,10 @@ std::string extract_pdf_page_title(const std::filesystem::path& pdf_path, int pa
         continue;
       }
       std::string line(utf8);
+      // Strip Unicode Object Replacement Character (U+FFFC, "￼") emitted by PDFKit for inline images.
+      for (std::size_t pos = 0U; (pos = line.find("\xEF\xBF\xBC", pos)) != std::string::npos;) {
+        line.erase(pos, 3U);
+      }
       while (!line.empty() && (line.front() == ' ' || line.front() == '\t' || line.front() == '\r' ||
                                line.front() == '\n')) {
         line.erase(line.begin());

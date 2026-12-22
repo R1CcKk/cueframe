@@ -99,25 +99,9 @@ PptxConversionResult convert_pptx_to_pdf_native(const std::filesystem::path& ppt
   std::filesystem::create_directories(out_dir, ec);
   std::filesystem::remove(pdf_out_abs_path, ec);
 
-  // 1. Priority 1: LibreOffice headless (silent, zero GUI windows, zero macOS Automation prompt).
-  if (const std::string soffice = find_soffice_binary(); !soffice.empty()) {
-    const auto r = run_process_with_timeout(
-        soffice,
-        {"--headless", "--convert-to", "pdf", "--outdir", out_dir.string(), pptx_abs_path.string()},
-        35);
-    const std::filesystem::path expected =
-        out_dir / (pptx_abs_path.stem().string() + ".pdf");
-    if (r.launched && r.exit_code == 0 && std::filesystem::exists(expected, ec) &&
-        std::filesystem::file_size(expected, ec) > 0U) {
-      if (expected != pdf_out_abs_path) {
-        std::filesystem::rename(expected, pdf_out_abs_path, ec);
-      }
-      return {.ok = true, .renderer = "LibreOffice", .error = {}};
-    }
-  }
-
 #ifdef __APPLE__
-  // 2. Priority 2: Apple Keynote (pre-installed on macOS, crisp native vector PDF fidelity).
+  // 1. Priority 1 on macOS: Apple Keynote (uses native macOS CoreText fonts like Georgia &
+  // Helvetica Neue without LibreOffice's FrankRuhlHofshi font-substitution glyph bugs).
   if (std::filesystem::exists("/Applications/Keynote.app", ec) &&
       std::filesystem::exists("/usr/bin/osascript", ec)) {
     const std::vector<std::string> args = {
@@ -140,7 +124,7 @@ PptxConversionResult convert_pptx_to_pdf_native(const std::filesystem::path& ppt
     }
   }
 
-  // 3. Priority 3: Microsoft PowerPoint for Mac (100% Office font & layout fidelity).
+  // 2. Priority 2 on macOS: Microsoft PowerPoint for Mac (100% Office font & layout fidelity).
   if (std::filesystem::exists("/Applications/Microsoft PowerPoint.app", ec) &&
       std::filesystem::exists("/usr/bin/osascript", ec)) {
     const std::vector<std::string> args = {
@@ -163,6 +147,23 @@ PptxConversionResult convert_pptx_to_pdf_native(const std::filesystem::path& ppt
     }
   }
 #endif
+
+  // 3. Fallback: LibreOffice headless (cross-platform & works if Automation permission is denied).
+  if (const std::string soffice = find_soffice_binary(); !soffice.empty()) {
+    const auto r = run_process_with_timeout(
+        soffice,
+        {"--headless", "--convert-to", "pdf", "--outdir", out_dir.string(), pptx_abs_path.string()},
+        35);
+    const std::filesystem::path expected =
+        out_dir / (pptx_abs_path.stem().string() + ".pdf");
+    if (r.launched && r.exit_code == 0 && std::filesystem::exists(expected, ec) &&
+        std::filesystem::file_size(expected, ec) > 0U) {
+      if (expected != pdf_out_abs_path) {
+        std::filesystem::rename(expected, pdf_out_abs_path, ec);
+      }
+      return {.ok = true, .renderer = "LibreOffice", .error = {}};
+    }
+  }
 
   return {
       .ok = false,
