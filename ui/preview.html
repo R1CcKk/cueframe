@@ -17,8 +17,8 @@
         <div class="brand-group">
           <button class="brand brand-btn" id="btn-brand-hub" type="button" title="Open Projects Home">
             <svg class="brand-logo-svg" viewBox="0 0 100 70" aria-hidden="true">
-              <polygon points="0,0 72,0 39,49 0,49" fill="#2563eb"></polygon>
-              <polygon points="68,19 100,19 100,70 34,70" fill="#2563eb"></polygon>
+              <polygon points="0,0 72,0 39,49 0,49" fill="currentColor"></polygon>
+              <polygon points="68,19 100,19 100,70 34,70" fill="currentColor"></polygon>
             </svg>
             <span>Cueframe</span>
           </button>
@@ -27,34 +27,35 @@
           <!-- Dedicated File Dropdown Menu (Projects Home, Import, Save, Save As, Undo/Redo, Theme) -->
           <div class="topbar-dropdown" id="file-dropdown">
             <button class="topbar-menu-btn" id="btn-file-menu" type="button" aria-haspopup="true" aria-expanded="false">
-              File <span class="caret">&#9662;</span>
+              <span>File</span>
+              <svg class="caret-svg" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg>
             </button>
             <div class="topbar-popover is-hidden" id="file-menu-popover" role="menu">
               <button class="popover-item" id="btn-menu-hub" type="button" role="menuitem">
-                <span>All Projects (Home)</span>
-                <span class="popover-kbd mono">Hub</span>
+                <span>All Projects</span>
+                <span class="popover-kbd mono">Home</span>
               </button>
               <button class="popover-item" id="btn-menu-import" type="button" role="menuitem">
                 <span>Import PPTX / PDF…</span>
-                <span class="popover-kbd mono">Cmd+O</span>
+                <span class="popover-kbd mono">&#8984;O</span>
               </button>
               <div class="popover-sep"></div>
               <button class="popover-item" id="btn-save-deck" type="button" role="menuitem">
                 <span id="save-deck-label">Save Deck</span>
-                <span class="popover-kbd mono">Cmd+S</span>
+                <span class="popover-kbd mono">&#8984;S</span>
               </button>
               <button class="popover-item" id="btn-save-as" type="button" role="menuitem">
                 <span>Save As… (.cfm)</span>
-                <span class="popover-kbd mono">New file</span>
+                <span class="popover-kbd mono">Copy</span>
               </button>
               <div class="popover-sep"></div>
               <button class="popover-item" id="btn-undo" type="button" role="menuitem" disabled>
                 <span>Undo</span>
-                <span class="popover-kbd mono">Cmd+Z</span>
+                <span class="popover-kbd mono">&#8984;Z</span>
               </button>
               <button class="popover-item" id="btn-redo" type="button" role="menuitem" disabled>
                 <span>Redo</span>
-                <span class="popover-kbd mono">Cmd+Shift+Z</span>
+                <span class="popover-kbd mono">&#8679;&#8984;Z</span>
               </button>
               <div class="popover-sep"></div>
               <button class="popover-item" id="theme-toggle" type="button" role="menuitem">
@@ -79,7 +80,7 @@
             <button class="audio-menu-btn" id="btn-audio-menu" type="button" aria-haspopup="true" aria-expanded="false">
               <span class="dot" id="status-dot"></span>
               <span>Audio</span>
-              <span class="caret">&#9662;</span>
+              <svg class="caret-svg" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg>
             </button>
             <div class="topbar-popover audio-popover is-hidden" id="audio-popover" role="dialog" aria-label="Audio & Voice Controls">
               <div class="audio-pop-header">
@@ -172,51 +173,51 @@
         <div class="ribbon-tray" id="ribbon-tray">
           <!-- Tab 1: Focus & Camera -->
           <div class="ribbon-panel" data-ribbon-panel="focus">
-            <button class="ribbon-btn is-active" data-tool="select" id="btn-tool-select" type="button">
-              <span class="rb-icon">&#8598;</span>
+            <button class="ribbon-btn is-active" data-tool="select" id="btn-tool-select" type="button" title="Select and edit existing cues">
+              <span class="rb-icon"><svg class="rb-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5L12.5 7.5L8.2 8.7L6.5 13L3.5 2.5Z"/></svg></span>
               <span class="rb-copy">
                 <span class="rb-title">Select</span>
                 <span class="rb-sub">Pick &amp; edit cues</span>
               </span>
             </button>
-            <button class="ribbon-btn" data-tool="draw-box" id="btn-tool-zoom" type="button">
-              <span class="rb-icon">&#9678;</span>
+            <button class="ribbon-btn" data-tool="draw-box" id="btn-tool-zoom" type="button" title="Draw a spotlight zoom region with soft backdrop dim">
+              <span class="rb-icon"><svg class="rb-svg" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.6 10.6L13.6 13.6"/><path d="M5.5 7.2H8.9M7.2 5.5V8.9"/></svg></span>
               <span class="rb-copy">
                 <span class="rb-title">Spotlight Zoom</span>
                 <span class="rb-sub">Zoom + soft dim</span>
               </span>
             </button>
-            <button class="ribbon-btn" data-tool="multi-focus" id="btn-tool-multi" type="button">
-              <span class="rb-icon">&#8862;</span>
+            <button class="ribbon-btn" data-tool="multi-focus" id="btn-tool-multi" type="button" title="Highlight 2–3 regions simultaneously for comparison">
+              <span class="rb-icon"><svg class="rb-svg" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="2.5" width="4.8" height="4.8" rx="1"/><rect x="9" y="2.5" width="4.8" height="4.8" rx="1"/><rect x="2.2" y="9" width="4.8" height="4.8" rx="1"/><rect x="9" y="9" width="4.8" height="4.8" rx="1"/></svg></span>
               <span class="rb-copy">
                 <span class="rb-title">Multi-Focus</span>
                 <span class="rb-sub">2–3 zones at once</span>
               </span>
             </button>
-            <button class="ribbon-btn" data-tool="reveal-curtain" id="btn-tool-curtain" type="button">
-              <span class="rb-icon">&#9636;</span>
+            <button class="ribbon-btn" data-tool="reveal-curtain" id="btn-tool-curtain" type="button" title="Mask an area on the slide and unveil it on voice cue">
+              <span class="rb-icon"><svg class="rb-svg" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="10" rx="1.4"/><path d="M8 3V13"/><path d="M10.5 6.5L12 8L10.5 9.5"/></svg></span>
               <span class="rb-copy">
                 <span class="rb-title">Reveal Curtain</span>
                 <span class="rb-sub">Hide until spoken</span>
               </span>
             </button>
             <div class="ribbon-sep"></div>
-            <button class="ribbon-btn" id="btn-detect-pdf" type="button">
-              <span class="rb-icon">&#10022;</span>
+            <button class="ribbon-btn" id="btn-detect-pdf" type="button" title="Detect slide regions automatically using Apple Vision">
+              <span class="rb-icon"><svg class="rb-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2L9.4 6.6L13.8 8L9.4 9.4L8 13.8L6.6 9.4L2.2 8L6.6 6.6L8 2.2Z"/></svg></span>
               <span class="rb-copy">
                 <span class="rb-title">Auto-Detect</span>
                 <span class="rb-sub">Find slide regions</span>
               </span>
             </button>
-            <button class="ribbon-btn is-hidden" id="btn-add-target" type="button">
-              <span class="rb-icon">+</span>
+            <button class="ribbon-btn is-hidden" id="btn-add-target" type="button" title="Add a new code or chart voice cue">
+              <span class="rb-icon"><svg class="rb-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.2V12.8M3.2 8H12.8"/></svg></span>
               <span class="rb-copy">
                 <span class="rb-title">Add Cue</span>
                 <span class="rb-sub">Code / chart step</span>
               </span>
             </button>
-            <button class="ribbon-btn is-hidden" id="btn-layout-toggle" type="button">
-              <span class="rb-icon">&#9707;</span>
+            <button class="ribbon-btn is-hidden" id="btn-layout-toggle" type="button" title="Toggle single vs split-screen layout">
+              <span class="rb-icon"><svg class="rb-svg" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="10" rx="1.4"/><path d="M8 3V13"/></svg></span>
               <span class="rb-copy">
                 <span class="rb-title">Split View</span>
                 <span class="rb-sub">Toggle layout</span>
@@ -226,51 +227,51 @@
 
           <!-- Tab 2: Charts -->
           <div class="ribbon-panel is-hidden" data-ribbon-panel="charts">
-            <button class="ribbon-btn" id="btn-chart-animate-ribbon" type="button">
-              <span class="rb-icon">&#9654;</span>
+            <button class="ribbon-btn" id="btn-chart-animate-ribbon" type="button" title="Enable or disable in-place chart animation on this slide">
+              <span class="rb-icon"><svg class="rb-svg" viewBox="0 0 16 16" aria-hidden="true"><polygon points="5,3.2 12.6,8 5,12.8"/></svg></span>
               <span class="rb-copy">
                 <span class="rb-title" id="rb-chart-animate-title">Animate Chart</span>
                 <span class="rb-sub" id="rb-chart-animate-sub">Enable in-place bars</span>
               </span>
             </button>
-            <button class="ribbon-btn" id="btn-chart-base-ribbon" type="button">
-              <span class="rb-icon">&#9634;</span>
+            <button class="ribbon-btn" id="btn-chart-base-ribbon" type="button" title="Switch between empty axes (progressive reveal) and full chart">
+              <span class="rb-icon"><svg class="rb-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 12.8V3.2M3 12.8H13.2"/></svg></span>
               <span class="rb-copy">
                 <span class="rb-title" id="rb-chart-base-title">Base: Empty Axes</span>
                 <span class="rb-sub">Switch initial view</span>
               </span>
             </button>
             <div class="ribbon-sep"></div>
-            <button class="ribbon-btn" data-add-chart-action="trace_segment" type="button">
-              <span class="rb-icon">&#9606;</span>
+            <button class="ribbon-btn" data-add-chart-action="trace_segment" type="button" title="Raise selected bars progressively on voice cue">
+              <span class="rb-icon"><svg class="rb-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13V9.5M6.3 13V7M9.7 13V4.8M13 13V3"/></svg></span>
               <span class="rb-copy">
                 <span class="rb-title">Progressive Build</span>
                 <span class="rb-sub">Raise chosen bars</span>
               </span>
             </button>
-            <button class="ribbon-btn" data-add-chart-action="callout_delta" type="button">
-              <span class="rb-icon">&#9673;</span>
+            <button class="ribbon-btn" data-add-chart-action="callout_delta" type="button" title="Emphasize specific bars while keeping the rest visible">
+              <span class="rb-icon"><svg class="rb-svg" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.2"/><circle cx="8" cy="8" r="2"/></svg></span>
               <span class="rb-copy">
                 <span class="rb-title">Highlight Bars</span>
                 <span class="rb-sub">Focus on full chart</span>
               </span>
             </button>
-            <button class="ribbon-btn" data-add-chart-action="threshold_line" type="button">
-              <span class="rb-icon">&#8212;</span>
+            <button class="ribbon-btn" data-add-chart-action="threshold_line" type="button" title="Draw an animated horizontal target or SLA threshold line">
+              <span class="rb-icon"><svg class="rb-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8H13.5" stroke-dasharray="2.5 2"/><circle cx="8" cy="8" r="1.5"/></svg></span>
               <span class="rb-copy">
                 <span class="rb-title">Threshold Line</span>
                 <span class="rb-sub">Limit / SLA line</span>
               </span>
             </button>
-            <button class="ribbon-btn" data-add-chart-action="delta_bracket" type="button">
-              <span class="rb-icon">&#8596;</span>
+            <button class="ribbon-btn" data-add-chart-action="delta_bracket" type="button" title="Display a speedup or delta bracket comparing two bars">
+              <span class="rb-icon"><svg class="rb-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 9V5.5H13V9"/><path d="M5.5 11.5H10.5"/></svg></span>
               <span class="rb-copy">
                 <span class="rb-title">Speedup Bracket</span>
                 <span class="rb-sub">Gain between 2 bars</span>
               </span>
             </button>
-            <button class="ribbon-btn" data-add-chart-action="isolate_series" type="button">
-              <span class="rb-icon">&#9611;</span>
+            <button class="ribbon-btn" data-add-chart-action="isolate_series" type="button" title="Animate all bars rising in a smooth wave">
+              <span class="rb-icon"><svg class="rb-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 10.5C4.5 5 6.5 5 8 8C9.5 11 11.5 11 13.5 5.5"/></svg></span>
               <span class="rb-copy">
                 <span class="rb-title">Rise All Wave</span>
                 <span class="rb-sub">Animate every bar</span>
@@ -280,22 +281,22 @@
 
           <!-- Tab 3: Equations & Tables -->
           <div class="ribbon-panel is-hidden" data-ribbon-panel="equations">
-            <button class="ribbon-btn" data-tool="term-highlight" type="button">
-              <span class="rb-icon">&#8721;</span>
+            <button class="ribbon-btn" data-tool="term-highlight" type="button" title="Highlight a specific symbol or term inside an equation">
+              <span class="rb-icon"><svg class="rb-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M12 3.2H4.2L8.8 8L4.2 12.8H12"/></svg></span>
               <span class="rb-copy">
                 <span class="rb-title">Equation Term</span>
                 <span class="rb-sub">Highlight symbol</span>
               </span>
             </button>
-            <button class="ribbon-btn" data-tool="table-highlight" type="button">
-              <span class="rb-icon">&#9638;</span>
+            <button class="ribbon-btn" data-tool="table-highlight" type="button" title="Mark a row or column in a benchmark table">
+              <span class="rb-icon"><svg class="rb-svg" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="10" rx="1.2"/><path d="M2.2 6.5H13.8M2.2 9.8H13.8M6.5 6.5V13"/></svg></span>
               <span class="rb-copy">
                 <span class="rb-title">Table Row / Col</span>
                 <span class="rb-sub">Mark benchmark row</span>
               </span>
             </button>
-            <button class="ribbon-btn" data-tool="reveal-curtain" type="button">
-              <span class="rb-icon">&#9636;</span>
+            <button class="ribbon-btn" data-tool="reveal-curtain" type="button" title="Hide a result or derivation until spoken">
+              <span class="rb-icon"><svg class="rb-svg" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="10" rx="1.4"/><path d="M8 3V13"/><path d="M10.5 6.5L12 8L10.5 9.5"/></svg></span>
               <span class="rb-copy">
                 <span class="rb-title">Hide Result</span>
                 <span class="rb-sub">Unveil on cue</span>
@@ -305,22 +306,22 @@
 
           <!-- Tab 4: Diagrams -->
           <div class="ribbon-panel is-hidden" data-ribbon-panel="diagrams">
-            <button class="ribbon-btn" data-tool="flow-path" type="button">
-              <span class="rb-icon">&#10239;</span>
+            <button class="ribbon-btn" data-tool="flow-path" type="button" title="Draw an animated connector arrow across architecture blocks">
+              <span class="rb-icon"><svg class="rb-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.8 11.5C5.2 11.5 5.2 4.5 8 4.5C10.2 4.5 10.6 8 13.2 8"/><path d="M11 5.8L13.4 8L11 10.2"/></svg></span>
               <span class="rb-copy">
                 <span class="rb-title">Flow Connector</span>
                 <span class="rb-sub">Animated data arrow</span>
               </span>
             </button>
-            <button class="ribbon-btn" data-tool="node-pulse" type="button">
-              <span class="rb-icon">&#9673;</span>
+            <button class="ribbon-btn" data-tool="node-pulse" type="button" title="Pulse an architecture node or subsystem block">
+              <span class="rb-icon"><svg class="rb-svg" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.4"/><circle cx="8" cy="8" r="5.5" stroke-dasharray="2.5 2"/></svg></span>
               <span class="rb-copy">
                 <span class="rb-title">Node Pulse</span>
                 <span class="rb-sub">Pulse diagram block</span>
               </span>
             </button>
-            <button class="ribbon-btn" data-tool="multi-focus" type="button">
-              <span class="rb-icon">&#8862;</span>
+            <button class="ribbon-btn" data-tool="multi-focus" type="button" title="Compare 2–3 diagram blocks together">
+              <span class="rb-icon"><svg class="rb-svg" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="2.5" width="4.8" height="4.8" rx="1"/><rect x="9" y="2.5" width="4.8" height="4.8" rx="1"/><rect x="2.2" y="9" width="4.8" height="4.8" rx="1"/><rect x="9" y="9" width="4.8" height="4.8" rx="1"/></svg></span>
               <span class="rb-copy">
                 <span class="rb-title">Compare Blocks</span>
                 <span class="rb-sub">2–3 blocks together</span>
@@ -705,13 +706,16 @@
           <aside class="hub-sidebar">
             <nav class="hub-nav" aria-label="Home Sections">
               <button class="hub-nav-btn is-active" data-hub-tab="projects" type="button">
-                Projects
+                <svg class="hub-nav-svg" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="2.5" width="4.8" height="4.8" rx="1"/><rect x="9" y="2.5" width="4.8" height="4.8" rx="1"/><rect x="2.2" y="9" width="4.8" height="4.8" rx="1"/><rect x="9" y="9" width="4.8" height="4.8" rx="1"/></svg>
+                <span>Projects</span>
               </button>
               <button class="hub-nav-btn" data-hub-tab="settings" type="button">
-                Settings
+                <svg class="hub-nav-svg" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.4"/><path d="M8 2.2V3.8M8 12.2V13.8M2.2 8H3.8M12.2 8H13.8M3.9 3.9L5 5M11 11L12.1 12.1M12.1 3.9L11 5M5 11L3.9 12.1"/></svg>
+                <span>Settings</span>
               </button>
               <button class="hub-nav-btn" data-hub-tab="guide" type="button">
-                Voice &amp; Shortcuts
+                <svg class="hub-nav-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.6A2.2 2.2 0 0 1 10.2 4.8V8A2.2 2.2 0 0 1 5.8 8V4.8A2.2 2.2 0 0 1 8 2.6Z"/><path d="M4 7.8A4 4 0 0 0 12 7.8M8 11.8V13.8M5.8 13.8H10.2"/></svg>
+                <span>Voice &amp; Shortcuts</span>
               </button>
             </nav>
             <div class="hub-sidebar-footer">
@@ -727,8 +731,8 @@
                 <div class="hub-title-block">
                   <div class="hub-brand-row">
                     <svg class="hub-logo-svg" viewBox="0 0 100 70" aria-hidden="true">
-                      <polygon points="0,0 72,0 39,49 0,49" fill="#2563eb"></polygon>
-                      <polygon points="68,19 100,19 100,70 34,70" fill="#2563eb"></polygon>
+                      <polygon points="0,0 72,0 39,49 0,49" fill="currentColor"></polygon>
+                      <polygon points="68,19 100,19 100,70 34,70" fill="currentColor"></polygon>
                     </svg>
                     <h1 class="hub-title">Projects</h1>
                   </div>

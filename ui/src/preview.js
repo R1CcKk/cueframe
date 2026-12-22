@@ -1371,10 +1371,10 @@ function renderHubProjects(data) {
       logo.setAttribute("class", "hub-cover-logo");
       const p1 = document.createElementNS(ns, "polygon");
       p1.setAttribute("points", "0,0 72,0 39,49 0,49");
-      p1.setAttribute("fill", "#2563eb");
+      p1.setAttribute("fill", "#f4f4f5");
       const p2 = document.createElementNS(ns, "polygon");
       p2.setAttribute("points", "68,19 100,19 100,70 34,70");
-      p2.setAttribute("fill", "#2563eb");
+      p2.setAttribute("fill", "#f4f4f5");
       logo.appendChild(p1);
       logo.appendChild(p2);
 
