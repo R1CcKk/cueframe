@@ -1,8 +1,13 @@
 # Cueframe
 
-**Local-first, sub-150 ms voice-directed presentation engine for technical talks, research papers, and engineering demos.**
+**Local-first voice-directed presentation engine for technical talks, research papers, and engineering demos.**
 
-Cueframe adapts your existing PowerPoint (`.pptx`) and PDF decks non-destructively so your voice directs zooms, chart builds, diagram callouts, code spotlights, and hands-free slide navigation — **100% offline on Apple Silicon** with zero cloud APIs, zero telemetry, and zero accounts.
+Cueframe adapts your existing PowerPoint (`.pptx`) and PDF decks non-destructively so your voice directs zooms, chart builds, diagram callouts, code spotlights, and optional hands-free slide navigation — **100% offline on Apple Silicon** with zero cloud APIs, zero telemetry, and zero accounts.
+
+> **Measured Local Latency (Apple Silicon, `whisper.cpp` Metal GPU `ggml-base.bin`):**
+> - **End-of-phrase -> first visible Stage frame (60 Hz):** **`~560 ms` median (`p50`)**, **`~700 ms` `p95`** (dominated by Whisper's local streaming/pause window; mid-sentence cues can fire earlier while speaking).
+> - **Semantic cue matching + FSM + local IPC:** **`~0.5 ms` (`475 µs` `p50`)**.
+> - Reproducible locally via `cueframe_cli --bench-e2e <deck> <wav...>`.
 
 ## Download (macOS Apple Silicon)
 
@@ -19,11 +24,12 @@ Download the latest universal Apple Silicon disk image (`M1–M5+`, `macOS 13.0+
 
 ## What Cueframe Does
 
-- **Non-destructive slide adaptation**: Import `.pptx` or `.pdf` decks keeping 100% of your original layout and typography, then layer voice-triggered focus effects on top.
-- **In-place animated PowerPoint charts**: Automatically extracts embedded OOXML charts from `.pptx` files with exact colors and geometry so bars build progressively, highlight peaks, draw threshold lines, or show speedup brackets directly on the slide.
+- **Non-destructive slide adaptation & deck updates**: Import `.pptx` or `.pdf` decks and layer voice-triggered focus effects on top. For `.pptx`, Cueframe renders high-fidelity PDFs via **Apple Keynote -> Microsoft PowerPoint -> LibreOffice** (displaying the converter used in Studio) and explicitly warns if it falls back to `native-cpp` structured reconstruction. Importing never overwrites an existing `.cfm`, and **Update Deck (Keep Cues)** applies revised slides while preserving matched cues with a pre-confirm review screen.
+- **In-place animated PowerPoint charts**: Automatically extracts embedded OOXML charts (including **multiple charts on the same slide**) with PowerPoint colors and geometry. **Supported animated types:** 2D vertical column/bar and 2D line charts. Unsupported chart types (pie, doughnut, scatter, radar, 3D, horizontal bar, area, combo) are left static cleanly.
 - **Technical presentation filters**: Spotlight zoom, multi-focus comparison, reveal curtains, animated flow connectors, node pulses, equation/table highlights, and slide pixel eyedropper — all hidden cleanly in Presenter/Stage mode.
-- **Hands-free voice slide navigation**: Digression-safe end-of-slide arming, time-crunch bypass (`next slide`), voice undo (`go back`), and Q&A jumps (`go to slide 10` / `vai a pagina 4`), plus `G + number + Enter` keyboard jump.
-- **Dual-Monitor Presenter & Stage**: Dedicated Presenter view with live telemetry, active cue status, and **Next Slide Preview**, synchronized over a lightweight local WebSocket to a clean Stage output on an external display.
+- **Resilient live control**: Studio, Presenter, keyboard (`1–9`, `0`, `G+N+Enter`, `←/→`, `B` blackout), and clicker controls stay fully usable even if the microphone or speech engine fails to start. Auto-reconnect and native engine recovery restore `Stage` onto the current slide if the local engine is interrupted. Voice auto-advance starts **OFF by default** in beta and can be toggled on whenever desired.
+- **60s Live Voice Check & speech language control**: Run a guided 60-second live microphone check showing matched, missed, and ambiguous cues before going on stage, and inspect/switch the active speech engine language (`Auto`, `English`, `Italiano` on Whisper Metal and on-device Apple Speech).
+- **Dual-Monitor Presenter & Stage**: Dedicated Presenter view with live telemetry, Talk Timer, active cue status, and **Next Slide Preview**, synchronized over a local WebSocket to a clean Stage output on an external display.
 - **Portable `.cfm` archives**: Projects are saved in `~/Documents/Cueframe/` as self-contained ZIP-based `.cfm` files bundling slide metadata, cues, PDFs, and CSVs.
 - **Live microphone & noise calibration**: Switch CoreAudio input devices live and run a 2-second room noise floor calibration to tune the VAD gate to any lecture hall or conference room.
 
@@ -41,11 +47,18 @@ ctest --preset debug-tsan --output-on-failure
 ```
 
 ### 2. Build the Standalone Universal `.app` and `.dmg`
-First download the MIT-licensed Whisper checkpoint (`models/ggml-base.bin`) via `./scripts/setup_whisper_m2.sh`, then run:
+First download the MIT-licensed Whisper checkpoint (`models/ggml-base.bin`) via `./scripts/setup_whisper_m2.sh`, commit your changes, and run:
 ```bash
 bash scripts/package_macos_app.sh
 ```
-This compiles `simdjson` and `whisper.cpp` + `ggml` statically with zero Homebrew runtime dependencies, verifies linkage with `otool -L`, and outputs `dist/Cueframe.app` and `dist/Cueframe-arm64.dmg`.
+This compiles `simdjson` and `whisper.cpp` + `ggml` statically with zero Homebrew runtime dependencies, verifies linkage with `otool -L`, verifies byte-for-byte UI revision parity against the current git commit, embeds commit metadata, and outputs `dist/Cueframe.app`, `dist/Cueframe-arm64-<commit>.dmg`, `dist/Cueframe-arm64.dmg`, and `dist/BUILD_MANIFEST.txt`.
+
+To sign with an Apple Developer ID certificate and notarize the DMG:
+```bash
+CUEFRAME_CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+CUEFRAME_NOTARY_PROFILE="cueframe-notary" \
+bash scripts/package_macos_app.sh
+```
 
 ### 3. CLI / Developer Mode
 ```bash

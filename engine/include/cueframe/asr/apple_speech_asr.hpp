@@ -28,6 +28,11 @@ public:
   [[nodiscard]] std::string start();
   void stop() noexcept;
 
+  // Reconfigures SFSpeechRecognizer for a new language ("en", "it", "auto", "en-US", "it-IT").
+  // Returns empty string on success, or descriptive error leaving the previous recognizer active.
+  [[nodiscard]] std::string set_language(std::string_view lang);
+  [[nodiscard]] std::string locale_id() const;
+
   void set_slide_hotwords(std::span<const std::string> hotwords) override;
   void push_audio(std::span<const float> pcm_16khz, std::int64_t now_ms) override;
   [[nodiscard]] std::vector<StreamingToken> poll_tokens() override;

@@ -478,7 +478,7 @@ HttpPostResponse handle_studio_api_post(const HttpPostRequest& req, StudioApiCon
         std::ostringstream fb;
         fb << "{\"ok\":true,\"kind\":\"pptx\",\"replace_deck\":true,\"deck_title\":\""
            << json_escape(stem)
-           << "\",\"renderer\":\"native-cpp (export PDF for exact layout)\",\"page_count\":"
+           << "\",\"renderer\":\"native-cpp (structured reconstruction)\",\"is_fallback\":true,\"page_count\":"
            << fallback.extracted_slides << ",\"detected_charts\":[],\"slides\":"
            << fallback.slides_json << "}";
         return {.status = "200 OK", .body = fb.str()};
@@ -490,8 +490,8 @@ HttpPostResponse handle_studio_api_post(const HttpPostRequest& req, StudioApiCon
       std::ostringstream oss;
       oss << "{\"ok\":true,\"kind\":\"pptx\",\"replace_deck\":true,\"deck_title\":\""
           << json_escape(stem) << "\",\"renderer\":\"" << json_escape(conv.renderer)
-          << "\",\"asset_path\":\"" << json_escape(rel_pdf) << "\",\"page_count\":" << pages
-          << ",\"detected_charts\":[";
+          << "\",\"is_fallback\":false,\"asset_path\":\"" << json_escape(rel_pdf)
+          << "\",\"page_count\":" << pages << ",\"detected_charts\":[";
       for (std::size_t ci = 0U; ci < charts.size(); ++ci) {
         if (ci > 0U) {
           oss << ",";
@@ -546,6 +546,8 @@ HttpPostResponse handle_studio_api_post(const HttpPostRequest& req, StudioApiCon
   if (req.path == "/api/sync-deck" || req.path == "/api/save-deck") {
     const bool persist_to_disk = (req.path == "/api/save-deck");
     const bool quiet_autosave = (get_query_param(req.query, "quiet") == "1");
+    const bool unique_save = (get_query_param(req.query, "unique") == "1");
+    const bool deny_overwrite = (get_query_param(req.query, "overwrite") == "0");
     const std::string requested_slide = get_query_param(req.query, "slide");
     const std::string save_as_raw = get_query_param(req.query, "save_as");
     const std::string candidate_json(reinterpret_cast<const char*>(req.body.data()),
@@ -569,6 +571,24 @@ HttpPostResponse handle_studio_api_post(const HttpPostRequest& req, StudioApiCon
                 .body = "{\"ok\":false,\"error\":\"Unsafe save_as filename\"}"};
       }
       write_target = *confined_save;
+      std::error_code ex_ec;
+      if (unique_save && std::filesystem::exists(write_target, ex_ec)) {
+        const std::string ext = write_target.extension().string();
+        const std::string stem = write_target.stem().string();
+        for (int n = 2; n <= 999; ++n) {
+          const std::string cand_name = stem + "-" + std::to_string(n) + ext;
+          const auto cand_path = security::resolve_confined_path(deck.root_dir, cand_name);
+          if (cand_path.has_value() && !std::filesystem::exists(*cand_path, ex_ec)) {
+            write_target = *cand_path;
+            break;
+          }
+        }
+      } else if (deny_overwrite && std::filesystem::exists(write_target, ex_ec)) {
+        return {.status = "409 Conflict",
+                .body = "{\"ok\":false,\"code\":\"exists\",\"existing_file\":\"" +
+                        json_escape(write_target.filename().string()) +
+                        "\",\"error\":\"Project already exists\"}"};
+      }
     }
 
     if (persist_to_disk) {

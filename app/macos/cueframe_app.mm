@@ -52,8 +52,14 @@
 @property(copy) NSString* liveUrl;
 @property(copy) NSString* activeDeckPath;
 @property(copy) NSString* pendingOpenDeckPath;
+@property(copy) NSString* lastKnownSlideId;
+@property(copy) NSString* lastKnownMode;
 @property(assign) BOOL didFinishLaunching;
 @property(assign) BOOL openInProjectHub;
+@property(assign) BOOL isPresentingSession;
+@property(assign) BOOL isRecoveringEngine;
+@property(assign) BOOL isShuttingDown;
+@property(assign) NSInteger autoRestartAttempts;
 @end
 
 @implementation CueframeAppDelegate
@@ -195,15 +201,25 @@
 }
 
 - (void)startEngineWithDeck:(NSString*)deckPath {
+  [self startEngineWithDeck:deckPath isRecovery:NO];
+}
+
+- (void)startEngineWithDeck:(NSString*)deckPath isRecovery:(BOOL)isRecovery {
   [self stopEngine];
   self.activeDeckPath = deckPath;
+  self.isRecoveringEngine = isRecovery;
+  if (!isRecovery) {
+    self.autoRestartAttempts = 0;
+  }
   if (self.mainWindow != nil) {
     self.mainWindow.title = @"Cueframe";
   }
   self.liveUrl = nil;
   self.stdoutBuffer = [NSMutableString string];
   self.stderrBuffer = [NSMutableString string];
-  [self showBootSplash];
+  if (!isRecovery) {
+    [self showBootSplash];
+  }
 
   NSString* cliPath = [self resolveEngineBinaryPath];
   if (cliPath == nil) {
@@ -216,7 +232,13 @@
 
   NSTask* task = [[NSTask alloc] init];
   task.executableURL = [NSURL fileURLWithPath:cliPath];
-  task.arguments = @[ @"--live", deckPath, @"--port", @"0" ];
+  NSMutableArray<NSString*>* args =
+      [NSMutableArray arrayWithObjects:@"--live", deckPath, @"--port", @"0", nil];
+  if (isRecovery && self.lastKnownSlideId.length > 0) {
+    [args addObject:@"--initial-slide"];
+    [args addObject:self.lastKnownSlideId];
+  }
+  task.arguments = args;
 
   NSMutableDictionary<NSString*, NSString*>* env =
       [[[NSProcessInfo processInfo] environment] mutableCopy];
@@ -268,10 +290,10 @@
     const int status = terminatedTask.terminationStatus;
     dispatch_async(dispatch_get_main_queue(), ^{
       CueframeAppDelegate* strongSelf = weakSelf;
-      if (strongSelf == nil || strongSelf.engineTask != terminatedTask) {
+      if (strongSelf == nil || strongSelf.engineTask != terminatedTask || strongSelf.isShuttingDown) {
         return;
       }
-      if (strongSelf.liveUrl == nil) {
+      if (strongSelf.liveUrl == nil && !strongSelf.isRecoveringEngine) {
         NSAlert* alert = [[NSAlert alloc] init];
         alert.messageText =
             [NSString stringWithFormat:@"Cueframe Engine Exited (code %d)", status];
@@ -281,6 +303,18 @@
                 : @"Check Microphone permission in System Settings > Privacy & Security > Microphone.";
         alert.informativeText = diag;
         [alert runModal];
+        return;
+      }
+      // Engine exited unexpectedly during an active session: auto-restart and restore Stage & slide!
+      if (strongSelf.autoRestartAttempts < 3 && strongSelf.activeDeckPath.length > 0) {
+        strongSelf.autoRestartAttempts += 1;
+        NSString* deckToRestore = strongSelf.activeDeckPath;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(700 * NSEC_PER_MSEC)),
+                       dispatch_get_main_queue(), ^{
+                         if (!strongSelf.isShuttingDown) {
+                           [strongSelf startEngineWithDeck:deckToRestore isRecovery:YES];
+                         }
+                       });
       }
     });
   };
@@ -317,14 +351,23 @@
           stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
       if ([urlStr hasPrefix:@"http://127.0.0.1:"]) {
         strongSelf.liveUrl = urlStr;
-        NSString* mainUrlStr = strongSelf.openInProjectHub
-                                   ? [urlStr stringByAppendingString:@"&view=hub"]
-                                   : urlStr;
+        strongSelf.autoRestartAttempts = 0;
+        NSString* mainUrlStr = urlStr;
+        if (strongSelf.isRecoveringEngine) {
+          NSString* restoreMode =
+              (strongSelf.lastKnownMode.length > 0) ? strongSelf.lastKnownMode : @"edit";
+          mainUrlStr = [NSString stringWithFormat:@"%@&mode=%@%@", urlStr, restoreMode,
+                                                  strongSelf.isPresentingSession ? @"&presenting=1"
+                                                                                 : @""];
+          strongSelf.isRecoveringEngine = NO;
+        } else if (strongSelf.openInProjectHub) {
+          mainUrlStr = [urlStr stringByAppendingString:@"&view=hub"];
+        }
         NSURL* url = [NSURL URLWithString:mainUrlStr];
         if (url != nil) {
           [strongSelf.mainWebView loadRequest:[NSURLRequest requestWithURL:url]];
           if (strongSelf.stageWebView != nil) {
-            NSString* stageUrlStr = [urlStr stringByAppendingString:@"&mode=stage"];
+            NSString* stageUrlStr = [urlStr stringByAppendingString:@"&mode=stage&presenting=1"];
             [strongSelf.stageWebView
                 loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:stageUrlStr]]];
           }
@@ -572,13 +615,28 @@
   NSDictionary* dict = (NSDictionary*)message.body;
   NSString* action = dict[@"action"];
   if ([action isEqualToString:@"start_present"]) {
+    self.isPresentingSession = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
       [self startNativePresentation];
     });
   } else if ([action isEqualToString:@"stop_present"]) {
+    self.isPresentingSession = NO;
     dispatch_async(dispatch_get_main_queue(), ^{
       [self stopNativePresentation];
     });
+  } else if ([action isEqualToString:@"state_heartbeat"]) {
+    NSString* sid = dict[@"slide_id"];
+    if ([sid isKindOfClass:[NSString class]] && sid.length > 0) {
+      self.lastKnownSlideId = sid;
+    }
+    NSString* mode = dict[@"mode"];
+    if ([mode isKindOfClass:[NSString class]] && mode.length > 0) {
+      self.lastKnownMode = mode;
+    }
+    NSNumber* pres = dict[@"presenting"];
+    if ([pres isKindOfClass:[NSNumber class]]) {
+      self.isPresentingSession = pres.boolValue;
+    }
   }
 }
 
@@ -781,6 +839,7 @@
 
 - (void)applicationWillTerminate:(NSNotification*)notification {
   (void)notification;
+  self.isShuttingDown = YES;
   [self stopEngine];
 }
 

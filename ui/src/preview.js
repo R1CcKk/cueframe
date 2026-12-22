@@ -114,9 +114,13 @@ let activeSlideId = FALLBACK_DECK.slides[0].id;
 let activeTargetId = null;
 let activeConfidence = null;
 let isFrozen = false;
-let isAutoAdvanceEnabled = true;
+let isAutoAdvanceEnabled = false;
 let isPresenting = false;
 let hasReceivedInitialSync = false;
+let pendingSlideResync = false;
+let reconnectTimer = null;
+let reconnectDelayMs = 600;
+let activeEngineLanguage = "auto";
 let currentMode = "edit";
 let openHubOnConnect = false;
 let slideJumpActive = false;
@@ -464,6 +468,10 @@ function switchSlideByOffset(delta) {
   activeTargetId = null;
   activeConfidence = null;
   rebuildSlideDom();
+  if (!isConnected) {
+    pendingSlideResync = true;
+    return;
+  }
   if (studioEditor && studioEditor.isDirty() && typeof studioEditor.syncLiveDeck === "function") {
     studioEditor.syncLiveDeck(true).then(() => {
       sendCommand({ type: "load_slide", slide_id: nextSlide.id });
@@ -580,6 +588,10 @@ function rebuildSlideDom() {
       activeTargetId = null;
       activeConfidence = null;
       rebuildSlideDom();
+      if (!isConnected) {
+        pendingSlideResync = true;
+        return;
+      }
       if (studioEditor && studioEditor.isDirty() && typeof studioEditor.syncLiveDeck === "function") {
         studioEditor.syncLiveDeck(true).then(() => {
           sendCommand({ type: "load_slide", slide_id: s.id });
@@ -730,6 +742,7 @@ function rebuildSlideDom() {
     setTalkTimerRunning(false);
   }
   updateFocusClasses();
+  if (window.__cfNotifyHostState) window.__cfNotifyHostState();
 }
 
 function updateFocusClasses() {
@@ -912,241 +925,317 @@ function initLiveBridge() {
     window.history.replaceState(null, "", window.location.pathname);
   }
 
-  const socket = new WebSocket(`ws://${window.location.host}/ws`);
-  ws = socket;
-
-  socket.addEventListener("open", () => {
-    socket.send(JSON.stringify({ v: 1, type: "auth", token }));
-  });
-
-  socket.addEventListener("message", (ev) => {
-    if (typeof ev.data !== "string") {
-      return;
+  function notifyNativeHostState() {
+    const nativeHost =
+      window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cueframeHost;
+    if (nativeHost) {
+      try {
+        nativeHost.postMessage({
+          action: "state_heartbeat",
+          slide_id: activeSlideId || "",
+          mode: currentMode || "edit",
+          presenting: Boolean(isPresenting),
+        });
+      } catch (_) {}
     }
-    const msg = JSON.parse(ev.data);
-    if (msg.v !== 1) {
-      return;
+  }
+  window.__cfNotifyHostState = notifyNativeHostState;
+
+  function setReconnectBanner(visible, text) {
+    const banner = document.getElementById("engine-reconnect-banner");
+    const lbl = document.getElementById("engine-reconnect-text");
+    if (!banner) return;
+    if (text && lbl) lbl.textContent = text;
+    banner.classList.toggle("is-hidden", !visible);
+  }
+
+  function connectLiveSocket() {
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
     }
+    const socket = new WebSocket(`ws://${window.location.host}/ws`);
+    ws = socket;
 
-    if (msg.type === "deck_sync" && msg.deck) {
-      isConnected = true;
-      connBadgeEl.textContent = "ENGINE LIVE";
-      connBadgeEl.classList.add("is-connected");
+    socket.addEventListener("open", () => {
+      reconnectDelayMs = 600;
+      socket.send(JSON.stringify({ v: 1, type: "auth", token }));
+    });
 
-      // Avoid interrupting text input focus in Edit mode on our own live_sync echo,
-      // while ALWAYS keeping Stage & Presenter windows synchronized in real time!
-      if (msg.live_sync && hasReceivedInitialSync && currentMode === "edit") {
-        const score = typeof msg.readiness_score === "number" ? msg.readiness_score : 100;
-        renderPreflight(score, msg.diagnostics_count || 0, msg.diagnostics);
+    socket.addEventListener("message", (ev) => {
+      if (typeof ev.data !== "string") {
+        return;
+      }
+      const msg = JSON.parse(ev.data);
+      if (msg.v !== 1) {
         return;
       }
 
-      // Restore unsaved Cmd+R draft ONCE on initial Edit boot only (never override Stage/Presenter sync!)
-      let restoredDraft = false;
-      if (!hasReceivedInitialSync && currentMode === "edit") {
-        try {
-          const rawDraft = sessionStorage.getItem(`cf_draft_${sessionTokenValue}`);
-          if (rawDraft) {
-            const parsedDraft = JSON.parse(rawDraft);
-            if (
-              parsedDraft &&
-              parsedDraft.deck &&
-              Array.isArray(parsedDraft.deck.slides) &&
-              parsedDraft.deck.slides.length > 0
-            ) {
-              deck = parsedDraft.deck;
-              activeSlideId = parsedDraft.activeSlideId || deck.slides[0].id;
-              restoredDraft = true;
-              if (studioEditor) {
-                studioEditor.markDirty(true);
+      if (msg.type === "deck_sync" && msg.deck) {
+        const wasDisconnected = !isConnected && hasReceivedInitialSync;
+        isConnected = true;
+        setReconnectBanner(false);
+        connBadgeEl.textContent = "ENGINE LIVE";
+        connBadgeEl.classList.add("is-connected");
+
+        // Avoid interrupting text input focus in Edit mode on our own live_sync echo,
+        // while ALWAYS keeping Stage & Presenter windows synchronized in real time!
+        if (msg.live_sync && hasReceivedInitialSync && currentMode === "edit") {
+          const score = typeof msg.readiness_score === "number" ? msg.readiness_score : 100;
+          renderPreflight(score, msg.diagnostics_count || 0, msg.diagnostics);
+          return;
+        }
+
+        // Restore unsaved Cmd+R draft ONCE on initial Edit boot only (never override Stage/Presenter sync!)
+        let restoredDraft = false;
+        if (!hasReceivedInitialSync && currentMode === "edit") {
+          try {
+            const rawDraft = sessionStorage.getItem(`cf_draft_${sessionTokenValue}`);
+            if (rawDraft) {
+              const parsedDraft = JSON.parse(rawDraft);
+              if (
+                parsedDraft &&
+                parsedDraft.deck &&
+                Array.isArray(parsedDraft.deck.slides) &&
+                parsedDraft.deck.slides.length > 0
+              ) {
+                deck = parsedDraft.deck;
+                activeSlideId = parsedDraft.activeSlideId || deck.slides[0].id;
+                restoredDraft = true;
+                if (studioEditor) {
+                  studioEditor.markDirty(true);
+                }
               }
             }
-          }
-        } catch (_) {}
-      }
-      hasReceivedInitialSync = true;
-
-      if (!restoredDraft) {
-        deck = msg.deck;
-        activeSlideId = msg.slide_id || deck.slides[0].id;
-      }
-      stageTheme = deck.theme || "studio-dark";
-      activeTargetId = restoredDraft ? null : (msg.target_id || null);
-      isFrozen = Boolean(msg.frozen);
-
-      const score = typeof msg.readiness_score === "number" ? msg.readiness_score : 100;
-      renderPreflight(score, msg.diagnostics_count || 0, msg.diagnostics);
-      if (asrEngineLabelEl && msg.asr_engine) {
-        asrEngineLabelEl.textContent = msg.asr_engine;
-      }
-
-      rebuildSlideDom();
-      if (openHubOnConnect) {
-        openHubOnConnect = false;
-        openProjectHub();
-      }
-      return;
-    }
-
-    if (msg.type === "audio_devices" && Array.isArray(msg.devices)) {
-      renderAudioDevicesList(msg);
-      return;
-    }
-
-    if (msg.type === "stage_blackout") {
-      applyStageBlackout(Boolean(msg.enabled));
-      return;
-    }
-
-    if (msg.type === "noise_calibration_started") {
-      if (noiseCalibTextEl) {
-        noiseCalibTextEl.textContent = "Stay quiet (2s)…";
-      }
-      if (settingsNoiseCalibTextEl) {
-        settingsNoiseCalibTextEl.textContent = "Stay quiet (2s)…";
-      }
-      if (calibrateNoiseBtnEl) calibrateNoiseBtnEl.disabled = true;
-      if (settingsCalibrateNoiseBtnEl) settingsCalibrateNoiseBtnEl.disabled = true;
-      return;
-    }
-
-    if (msg.type === "noise_calibrated") {
-      if (calibrateNoiseBtnEl) calibrateNoiseBtnEl.disabled = false;
-      if (settingsCalibrateNoiseBtnEl) settingsCalibrateNoiseBtnEl.disabled = false;
-      const thr = typeof msg.threshold === "number" ? msg.threshold.toFixed(3) : "0.010";
-      if (noiseGateLabelEl) noiseGateLabelEl.textContent = `${thr} RMS`;
-      if (settingsNoiseGateLabelEl) settingsNoiseGateLabelEl.textContent = `${thr} RMS`;
-      if (noiseCalibTextEl) noiseCalibTextEl.textContent = `Calibrated ✓ (${thr})`;
-      if (settingsNoiseCalibTextEl) settingsNoiseCalibTextEl.textContent = `Calibrated ✓ (${thr})`;
-      setTimeout(() => {
-        if (noiseCalibTextEl) noiseCalibTextEl.textContent = "Calibrate Room Noise (2s)";
-        if (settingsNoiseCalibTextEl) {
-          settingsNoiseCalibTextEl.textContent = "Calibrate Room Noise (2s)";
+          } catch (_) {}
         }
-      }, 2800);
-      return;
-    }
+        hasReceivedInitialSync = true;
 
-    if (msg.type === "slide_changed" && msg.slide_id) {
-      if (deck && Array.isArray(deck.slides) && deck.slides.some((s) => s.id === msg.slide_id)) {
-        const changed = activeSlideId !== msg.slide_id;
-        activeSlideId = msg.slide_id;
+        const preservedSlideId = activeSlideId;
+        if (!restoredDraft) {
+          deck = msg.deck;
+          if (
+            wasDisconnected &&
+            pendingSlideResync &&
+            currentMode !== "stage" &&
+            preservedSlideId &&
+            deck.slides.some((s) => s.id === preservedSlideId)
+          ) {
+            activeSlideId = preservedSlideId;
+          } else {
+            activeSlideId = msg.slide_id || deck.slides[0].id;
+          }
+        }
+        stageTheme = deck.theme || "studio-dark";
+        activeTargetId = restoredDraft ? null : (msg.target_id || null);
+        isFrozen = Boolean(msg.frozen);
+
+        const score = typeof msg.readiness_score === "number" ? msg.readiness_score : 100;
+        renderPreflight(score, msg.diagnostics_count || 0, msg.diagnostics);
+        if (asrEngineLabelEl && msg.asr_engine) {
+          asrEngineLabelEl.textContent = msg.asr_engine;
+        }
+
+        rebuildSlideDom();
+        notifyNativeHostState();
+        // If Presenter navigated locally while engine was restarting, push the current slide back
+        // so the engine and Stage synchronize immediately!
+        if (wasDisconnected && pendingSlideResync && currentMode !== "stage" && activeSlideId) {
+          pendingSlideResync = false;
+          sendCommand({ type: "load_slide", slide_id: activeSlideId });
+        } else {
+          pendingSlideResync = false;
+        }
+        if (openHubOnConnect) {
+          openHubOnConnect = false;
+          openProjectHub();
+        }
+        return;
+      }
+
+      if (msg.type === "audio_devices" && Array.isArray(msg.devices)) {
+        renderAudioDevicesList(msg);
+        return;
+      }
+
+      if (msg.type === "stage_blackout") {
+        applyStageBlackout(Boolean(msg.enabled));
+        return;
+      }
+
+      if (msg.type === "noise_calibration_started") {
+        if (noiseCalibTextEl) {
+          noiseCalibTextEl.textContent = "Stay quiet (2s)…";
+        }
+        if (settingsNoiseCalibTextEl) {
+          settingsNoiseCalibTextEl.textContent = "Stay quiet (2s)…";
+        }
+        if (calibrateNoiseBtnEl) calibrateNoiseBtnEl.disabled = true;
+        if (settingsCalibrateNoiseBtnEl) settingsCalibrateNoiseBtnEl.disabled = true;
+        return;
+      }
+
+      if (msg.type === "noise_calibrated") {
+        if (calibrateNoiseBtnEl) calibrateNoiseBtnEl.disabled = false;
+        if (settingsCalibrateNoiseBtnEl) settingsCalibrateNoiseBtnEl.disabled = false;
+        const thr = typeof msg.threshold === "number" ? msg.threshold.toFixed(3) : "0.010";
+        if (noiseGateLabelEl) noiseGateLabelEl.textContent = `${thr} RMS`;
+        if (settingsNoiseGateLabelEl) settingsNoiseGateLabelEl.textContent = `${thr} RMS`;
+        if (noiseCalibTextEl) noiseCalibTextEl.textContent = `Calibrated ✓ (${thr})`;
+        if (settingsNoiseCalibTextEl) settingsNoiseCalibTextEl.textContent = `Calibrated ✓ (${thr})`;
+        setTimeout(() => {
+          if (noiseCalibTextEl) noiseCalibTextEl.textContent = "Calibrate Room Noise (2s)";
+          if (settingsNoiseCalibTextEl) {
+            settingsNoiseCalibTextEl.textContent = "Calibrate Room Noise (2s)";
+          }
+        }, 2800);
+        return;
+      }
+
+      if (msg.type === "slide_changed" && msg.slide_id) {
+        if (deck && Array.isArray(deck.slides) && deck.slides.some((s) => s.id === msg.slide_id)) {
+          const changed = activeSlideId !== msg.slide_id;
+          activeSlideId = msg.slide_id;
+          activeTargetId = null;
+          activeConfidence = null;
+          if (typeof msg.readiness_score === "number" || typeof msg.diagnostics_count === "number") {
+            renderPreflight(msg.readiness_score, msg.diagnostics_count, msg.diagnostics);
+          }
+          if (changed) {
+            rebuildSlideDom();
+          } else {
+            updateFocusClasses();
+          }
+          notifyNativeHostState();
+        }
+        return;
+      }
+
+      if (msg.type === "engine_status") {
+        if (typeof msg.rms === "number") {
+          const vuStr = formatVu(msg.rms);
+          vuMeterEl.textContent = vuStr;
+          if (window.__cfOnRehearsalVu) window.__cfOnRehearsalVu(vuStr);
+        }
+        const nextFrozen = Boolean(msg.frozen);
+        if (nextFrozen !== isFrozen) {
+          isFrozen = nextFrozen;
+          statusDotEl.classList.toggle("is-frozen", isFrozen);
+          statusTextEl.textContent = isFrozen ? "FROZEN" : "LIVE";
+          const freezeBtn = document.getElementById("freeze-toggle");
+          if (freezeBtn) {
+            freezeBtn.classList.toggle("is-active", !isFrozen);
+          }
+        }
+        if (typeof msg.auto_advance === "boolean") {
+          isAutoAdvanceEnabled = msg.auto_advance;
+          if (autoAdvanceBtnEl) {
+            autoAdvanceBtnEl.classList.toggle("is-active", isAutoAdvanceEnabled);
+          }
+          if (autoAdvanceStateEl) {
+            autoAdvanceStateEl.textContent = isAutoAdvanceEnabled ? "ON" : "OFF";
+          }
+          if (settingsAutoAdvanceBtnEl) {
+            settingsAutoAdvanceBtnEl.textContent = isAutoAdvanceEnabled ? "ON" : "OFF";
+            settingsAutoAdvanceBtnEl.classList.toggle("is-primary", isAutoAdvanceEnabled);
+            settingsAutoAdvanceBtnEl.classList.toggle("is-secondary", !isAutoAdvanceEnabled);
+          }
+        }
+        if (readyNextBadgeEl) {
+          const showReady = Boolean(msg.ready_for_next) && isAutoAdvanceEnabled && !isFrozen;
+          readyNextBadgeEl.classList.toggle("is-hidden", !showReady);
+        }
+        return;
+      }
+
+      if (msg.type === "transcript_partial") {
+        inspTranscriptEl.textContent = msg.text ? `"${msg.text}"` : "Listening...";
+        if (typeof msg.latency_us === "number") {
+          latencyLabelEl.textContent = `${msg.latency_us} us`;
+        }
+        if (window.__cfOnRehearsalTranscript) {
+          window.__cfOnRehearsalTranscript(msg);
+        }
+        return;
+      }
+
+      if (msg.type === "focus_target") {
+        activeTargetId = msg.target_id || null;
+        activeConfidence = typeof msg.confidence === "number" ? msg.confidence : null;
+        if (typeof msg.latency_us === "number" && msg.latency_us > 0) {
+          latencyLabelEl.textContent = `${msg.latency_us} us`;
+        }
+        if (window.__cfOnRehearsalFocus) {
+          window.__cfOnRehearsalFocus(msg);
+        }
+        updateFocusClasses();
+        return;
+      }
+
+      if (msg.type === "calibration_armed") {
+        calibState = "armed";
+        refreshCalibrateButton();
+        inspTranscriptEl.textContent = "Calibrating — speak naturally...";
+        return;
+      }
+
+      if (msg.type === "calibration_learned") {
+        if (msg.target_id && msg.phrase) {
+          const flat = getSlideTargetsFlat(getActiveSlide());
+          const hit = flat.find((e) => e.target.id === msg.target_id);
+          if (hit && Array.isArray(hit.target.triggers) && !hit.target.triggers.includes(msg.phrase)) {
+            hit.target.triggers.push(msg.phrase);
+            if (studioEditor) {
+              studioEditor.markDirty(true);
+            }
+            updateFocusClasses();
+          }
+        }
+        settleCalibration("learned", `LEARNED "${(msg.phrase || "").slice(0, 28)}"`);
+        return;
+      }
+
+      if (msg.type === "calibration_cancelled") {
+        if (calibState === "armed") {
+          settleCalibration("learned", "Calibration Cancelled");
+        } else {
+          calibState = "idle";
+          refreshCalibrateButton();
+        }
+        return;
+      }
+
+      if (msg.type === "reset_focus") {
         activeTargetId = null;
         activeConfidence = null;
-        if (typeof msg.readiness_score === "number" || typeof msg.diagnostics_count === "number") {
-          renderPreflight(msg.readiness_score, msg.diagnostics_count, msg.diagnostics);
-        }
-        if (changed) {
-          rebuildSlideDom();
-        } else {
-          updateFocusClasses();
-        }
+        updateFocusClasses();
       }
-      return;
-    }
+    });
 
-    if (msg.type === "engine_status") {
-      if (typeof msg.rms === "number") {
-        vuMeterEl.textContent = formatVu(msg.rms);
-      }
-      const nextFrozen = Boolean(msg.frozen);
-      if (nextFrozen !== isFrozen) {
-        isFrozen = nextFrozen;
-        statusDotEl.classList.toggle("is-frozen", isFrozen);
-        statusTextEl.textContent = isFrozen ? "FROZEN" : "LIVE";
-        const freezeBtn = document.getElementById("freeze-toggle");
-        if (freezeBtn) {
-          freezeBtn.classList.toggle("is-active", !isFrozen);
+    socket.addEventListener("close", () => {
+      const wasConnected = isConnected;
+      isConnected = false;
+      connBadgeEl.textContent = wasConnected ? "RECONNECTING" : "OFFLINE";
+      connBadgeEl.classList.remove("is-connected");
+      if (wasConnected || hasReceivedInitialSync) {
+        if (currentMode !== "stage") {
+          setReconnectBanner(
+            true,
+            "Engine disconnected — reconnecting automatically… Keyboard & clicker navigation remain active."
+          );
         }
-      }
-      if (typeof msg.auto_advance === "boolean") {
-        isAutoAdvanceEnabled = msg.auto_advance;
-        if (autoAdvanceBtnEl) {
-          autoAdvanceBtnEl.classList.toggle("is-active", isAutoAdvanceEnabled);
-        }
-        if (autoAdvanceStateEl) {
-          autoAdvanceStateEl.textContent = isAutoAdvanceEnabled ? "ON" : "OFF";
-        }
-        if (settingsAutoAdvanceBtnEl) {
-          settingsAutoAdvanceBtnEl.textContent = isAutoAdvanceEnabled ? "ON" : "OFF";
-          settingsAutoAdvanceBtnEl.classList.toggle("is-primary", isAutoAdvanceEnabled);
-          settingsAutoAdvanceBtnEl.classList.toggle("is-secondary", !isAutoAdvanceEnabled);
-        }
-      }
-      if (readyNextBadgeEl) {
-        const showReady = Boolean(msg.ready_for_next) && isAutoAdvanceEnabled && !isFrozen;
-        readyNextBadgeEl.classList.toggle("is-hidden", !showReady);
-      }
-      return;
-    }
-
-    if (msg.type === "transcript_partial") {
-      inspTranscriptEl.textContent = msg.text ? `"${msg.text}"` : "Listening...";
-      if (typeof msg.latency_us === "number") {
-        latencyLabelEl.textContent = `${msg.latency_us} us`;
-      }
-      return;
-    }
-
-    if (msg.type === "focus_target") {
-      activeTargetId = msg.target_id || null;
-      activeConfidence = typeof msg.confidence === "number" ? msg.confidence : null;
-      if (typeof msg.latency_us === "number" && msg.latency_us > 0) {
-        latencyLabelEl.textContent = `${msg.latency_us} us`;
-      }
-      updateFocusClasses();
-      return;
-    }
-
-    if (msg.type === "calibration_armed") {
-      calibState = "armed";
-      refreshCalibrateButton();
-      inspTranscriptEl.textContent = "Calibrating — speak naturally...";
-      return;
-    }
-
-    if (msg.type === "calibration_learned") {
-      if (msg.target_id && msg.phrase) {
-        const flat = getSlideTargetsFlat(getActiveSlide());
-        const hit = flat.find((e) => e.target.id === msg.target_id);
-        if (hit && Array.isArray(hit.target.triggers) && !hit.target.triggers.includes(msg.phrase)) {
-          hit.target.triggers.push(msg.phrase);
-          if (studioEditor) {
-            studioEditor.markDirty(true);
-          }
-          updateFocusClasses();
-        }
-      }
-      settleCalibration("learned", `LEARNED "${(msg.phrase || "").slice(0, 28)}"`);
-      return;
-    }
-
-    if (msg.type === "calibration_cancelled") {
-      if (calibState === "armed") {
-        settleCalibration("learned", "Calibration Cancelled");
+        inspTranscriptEl.textContent = "Reconnecting to local engine… Keyboard controls stay active.";
+        const delay = reconnectDelayMs;
+        reconnectDelayMs = Math.min(4000, Math.round(reconnectDelayMs * 1.7));
+        reconnectTimer = setTimeout(connectLiveSocket, delay);
       } else {
-        calibState = "idle";
-        refreshCalibrateButton();
+        inspTranscriptEl.textContent =
+          "Engine offline — Studio & keyboard navigation remain usable.";
       }
-      return;
-    }
+    });
+  }
 
-    if (msg.type === "reset_focus") {
-      activeTargetId = null;
-      activeConfidence = null;
-      updateFocusClasses();
-    }
-  });
-
-  socket.addEventListener("close", () => {
-    const wasConnected = isConnected;
-    isConnected = false;
-    connBadgeEl.textContent = wasConnected ? "DISCONNECTED" : "TOKEN EXPIRED";
-    connBadgeEl.classList.remove("is-connected");
-    inspTranscriptEl.textContent = wasConnected
-      ? "Engine stopped — restart CLI and Cmd+Click the new OPEN UI link."
-      : "Old session token — Cmd+Click the latest OPEN UI link printed in terminal!";
-  });
+  connectLiveSocket();
 }
 
 // UI event bindings
@@ -1190,8 +1279,23 @@ const menuHubBtnEl = document.getElementById("btn-menu-hub");
 const brandHubBtnEl = document.getElementById("btn-brand-hub");
 const audioDeviceSelectEl = document.getElementById("audio-device-select");
 const audioLangSelectEl = document.getElementById("audio-lang-select");
+const audioLangEffectiveEl = document.getElementById("audio-lang-effective");
+const audioLangNoteEl = document.getElementById("audio-lang-note");
+const settingsAudioLangEffectiveEl = document.getElementById("settings-audio-lang-effective");
+const settingsAsrEngineValEl = document.getElementById("settings-asr-engine-val");
 const audioMicWarnEl = document.getElementById("audio-mic-warn");
 const stageBlackoutCurtainEl = document.getElementById("stage-blackout-curtain");
+const voiceRehearsalBtnEl = document.getElementById("btn-voice-rehearsal");
+const preflightRehearsalBtnEl = document.getElementById("btn-preflight-rehearsal");
+const rehearsalModalEl = document.getElementById("rehearsal-modal");
+const rehearsalTimerEl = document.getElementById("rehearsal-timer");
+const rehearsalMicLabelEl = document.getElementById("rehearsal-mic-label");
+const rehearsalLangLabelEl = document.getElementById("rehearsal-lang-label");
+const rehearsalTranscriptEl = document.getElementById("rehearsal-transcript");
+const rehearsalStatsEl = document.getElementById("rehearsal-stats");
+const rehearsalListEl = document.getElementById("rehearsal-list");
+const rehearsalCloseBtnEl = document.getElementById("btn-rehearsal-close");
+const rehearsalToggleBtnEl = document.getElementById("btn-rehearsal-toggle");
 const calibrateNoiseBtnEl = document.getElementById("btn-calibrate-noise");
 const noiseCalibTextEl = document.getElementById("noise-calib-text");
 const noiseGateLabelEl = document.getElementById("noise-gate-label");
@@ -1245,16 +1349,55 @@ function renderAudioDevicesList(payload) {
   populateAudioSelect(audioDeviceSelectEl, payload);
   populateAudioSelect(settingsAudioSelectEl, payload);
   if (typeof payload.active_language === "string") {
-    const langVal = ["auto", "en", "it"].includes(payload.active_language)
-      ? payload.active_language
-      : "auto";
+    activeEngineLanguage = payload.active_language || "auto";
+    const norm = activeEngineLanguage.toLowerCase();
+    const langVal = norm.startsWith("it")
+      ? "it"
+      : norm.startsWith("en")
+        ? "en"
+        : "auto";
     if (audioLangSelectEl) audioLangSelectEl.value = langVal;
     if (settingsAudioLangSelectEl) settingsAudioLangSelectEl.value = langVal;
+    const effLabel = `Active: ${activeEngineLanguage}`;
+    if (audioLangEffectiveEl) audioLangEffectiveEl.textContent = effLabel;
+    if (settingsAudioLangEffectiveEl) settingsAudioLangEffectiveEl.textContent = effLabel;
+    if (rehearsalLangLabelEl) rehearsalLangLabelEl.textContent = `LANG: ${activeEngineLanguage}`;
+  }
+  const canSwitchLang = payload.language_switch_supported !== false;
+  if (audioLangSelectEl) audioLangSelectEl.disabled = !canSwitchLang;
+  if (settingsAudioLangSelectEl) settingsAudioLangSelectEl.disabled = !canSwitchLang;
+  if (audioLangNoteEl) {
+    const note =
+      typeof payload.language_error === "string" && payload.language_error.length > 0
+        ? payload.language_error
+        : !canSwitchLang
+          ? "Language switching unavailable while voice engine is offline."
+          : payload.asr_backend === "apple"
+            ? "Apple Speech backend: switches recognizer locale on-device."
+            : "";
+    audioLangNoteEl.textContent = note;
+    audioLangNoteEl.classList.toggle("is-hidden", !note);
+  }
+  if (settingsAsrEngineValEl && payload.asr_label) {
+    settingsAsrEngineValEl.textContent =
+      payload.asr_backend === "whisper"
+        ? `Whisper.cpp · Apple Metal GPU (${activeEngineLanguage})`
+        : payload.asr_backend === "apple"
+          ? `Apple Neural Engine (${activeEngineLanguage})`
+          : "Manual Mode (Voice Engine Offline)";
   }
   if (audioMicWarnEl) {
     const micOff = payload.mic_available === false;
-    audioMicWarnEl.classList.toggle("is-hidden", !micOff);
-    if (micOff) {
+    const asrOff = payload.asr_available === false;
+    audioMicWarnEl.classList.toggle("is-hidden", !micOff && !asrOff);
+    if (asrOff) {
+      audioMicWarnEl.textContent =
+        "Speech recognition unavailable — Studio, Presenter & keyboard/clicker controls remain fully usable.";
+      statusDotEl.classList.add("is-frozen");
+      statusTextEl.textContent = "VOICE OFF";
+    } else if (micOff) {
+      audioMicWarnEl.textContent =
+        "Microphone unavailable — grant access in macOS Privacy & Security, or use keyboard/clicker controls.";
       statusDotEl.classList.add("is-frozen");
       statusTextEl.textContent = "MIC OFF";
     }
@@ -1264,6 +1407,234 @@ function renderAudioDevicesList(payload) {
     if (noiseGateLabelEl) noiseGateLabelEl.textContent = label;
     if (settingsNoiseGateLabelEl) settingsNoiseGateLabelEl.textContent = label;
   }
+}
+
+// ---------------------------------------------------------------------------
+// 60-Second Guided Live Voice Check (Matched / Missed / Ambiguous Cues)
+// ---------------------------------------------------------------------------
+let rehearsalActive = false;
+let rehearsalSecondsLeft = 60;
+let rehearsalInterval = null;
+let rehearsalItems = []; // [{ slideId, slideIdx, targetId, label, triggers, status, note, bestConf }]
+
+function buildRehearsalItems() {
+  const curSlide = getActiveSlide();
+  const items = [];
+  if (!curSlide) return items;
+  const flat = getSlideTargetsFlat(curSlide);
+  const sIdx = deck.slides.findIndex((s) => s.id === curSlide.id);
+  flat.forEach(({ target }) => {
+    items.push({
+      slideId: curSlide.id,
+      slideIdx: sIdx,
+      targetId: target.id,
+      label: target.label || target.id,
+      triggers: Array.isArray(target.triggers) ? target.triggers : [],
+      status: "missed", // "matched" | "ambiguous" | "missed"
+      note: "Not triggered yet",
+      bestConf: 0,
+    });
+  });
+  return items;
+}
+
+function renderRehearsalUi() {
+  if (!rehearsalModalEl) return;
+  if (rehearsalTimerEl) {
+    const m = Math.floor(rehearsalSecondsLeft / 60);
+    const s = rehearsalSecondsLeft % 60;
+    rehearsalTimerEl.textContent = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    rehearsalTimerEl.classList.toggle("is-running", rehearsalActive);
+  }
+  if (rehearsalToggleBtnEl) {
+    rehearsalToggleBtnEl.textContent = rehearsalActive
+      ? "Stop Check"
+      : rehearsalSecondsLeft < 60
+        ? "Restart 60s Check"
+        : "Start 60s Check";
+  }
+  if (rehearsalLangLabelEl) {
+    rehearsalLangLabelEl.textContent = `LANG: ${activeEngineLanguage}`;
+  }
+  const matched = rehearsalItems.filter((x) => x.status === "matched").length;
+  const ambiguous = rehearsalItems.filter((x) => x.status === "ambiguous").length;
+  const missed = rehearsalItems.filter((x) => x.status === "missed").length;
+
+  if (rehearsalStatsEl) {
+    rehearsalStatsEl.textContent = "";
+    [
+      { text: `${matched} matched`, cls: "is-ok" },
+      { text: `${ambiguous} ambiguous`, cls: ambiguous > 0 ? "is-review" : "" },
+      { text: `${missed} missed`, cls: missed > 0 ? "is-missed" : "" },
+    ].forEach((st) => {
+      const pill = document.createElement("span");
+      pill.className = `cf-stat-pill mono${st.cls ? ` ${st.cls}` : ""}`;
+      pill.textContent = st.text;
+      rehearsalStatsEl.appendChild(pill);
+    });
+  }
+
+  if (rehearsalListEl) {
+    rehearsalListEl.textContent = "";
+    if (rehearsalItems.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "cf-modal-row-sub";
+      empty.textContent = "This slide has no voice cues yet. Add a spotlight, chart, or box cue first.";
+      rehearsalListEl.appendChild(empty);
+      return;
+    }
+    rehearsalItems.forEach((it) => {
+      const row = document.createElement("div");
+      row.className = "cf-modal-row";
+      const main = document.createElement("div");
+      main.className = "cf-modal-row-main";
+      const title = document.createElement("div");
+      title.className = "cf-modal-row-title";
+      title.textContent = it.label;
+      const sub = document.createElement("div");
+      sub.className = "cf-modal-row-sub";
+      sub.textContent = `Triggers: ${it.triggers.join(", ") || "—"} · ${it.note}`;
+      main.appendChild(title);
+      main.appendChild(sub);
+
+      const badge = document.createElement("span");
+      badge.className =
+        it.status === "matched"
+          ? "cf-row-badge is-ok"
+          : it.status === "ambiguous"
+            ? "cf-row-badge is-review"
+            : "cf-row-badge is-missed";
+      badge.textContent =
+        it.status === "matched"
+          ? `MATCHED (${Math.round(it.bestConf * 100)}%)`
+          : it.status === "ambiguous"
+            ? "AMBIGUOUS"
+            : "MISSED";
+      row.appendChild(main);
+      row.appendChild(badge);
+      rehearsalListEl.appendChild(row);
+    });
+  }
+}
+
+function stopVoiceRehearsal() {
+  rehearsalActive = false;
+  if (rehearsalInterval !== null) {
+    clearInterval(rehearsalInterval);
+    rehearsalInterval = null;
+  }
+  renderRehearsalUi();
+}
+
+function startVoiceRehearsal() {
+  if (!isConnected) {
+    if (rehearsalTranscriptEl) {
+      rehearsalTranscriptEl.textContent = "Engine offline — connect live microphone to run check.";
+    }
+    return;
+  }
+  rehearsalItems = buildRehearsalItems();
+  rehearsalSecondsLeft = 60;
+  rehearsalActive = true;
+  if (isFrozen) {
+    toggleFreeze();
+  }
+  if (rehearsalTranscriptEl) {
+    rehearsalTranscriptEl.textContent = "Listening live — speak each cue naturally…";
+  }
+  if (rehearsalInterval !== null) clearInterval(rehearsalInterval);
+  rehearsalInterval = setInterval(() => {
+    rehearsalSecondsLeft -= 1;
+    if (rehearsalSecondsLeft <= 0) {
+      rehearsalSecondsLeft = 0;
+      stopVoiceRehearsal();
+      if (rehearsalTranscriptEl) {
+        rehearsalTranscriptEl.textContent = "60s Voice Check complete — review missed or ambiguous cues below.";
+      }
+      return;
+    }
+    renderRehearsalUi();
+  }, 1000);
+  renderRehearsalUi();
+}
+
+function openVoiceRehearsalModal() {
+  closeTopbarPopovers();
+  rehearsalItems = buildRehearsalItems();
+  rehearsalSecondsLeft = 60;
+  rehearsalActive = false;
+  if (rehearsalModalEl) {
+    rehearsalModalEl.classList.remove("is-hidden");
+  }
+  renderRehearsalUi();
+}
+
+function closeVoiceRehearsalModal() {
+  stopVoiceRehearsal();
+  if (rehearsalModalEl) {
+    rehearsalModalEl.classList.add("is-hidden");
+  }
+}
+
+window.__cfOnRehearsalVu = (vuStr) => {
+  if (rehearsalMicLabelEl && rehearsalModalEl && !rehearsalModalEl.classList.contains("is-hidden")) {
+    rehearsalMicLabelEl.textContent = vuStr;
+  }
+};
+
+window.__cfOnRehearsalTranscript = (msg) => {
+  if (!rehearsalActive) return;
+  if (rehearsalTranscriptEl && msg.text) {
+    rehearsalTranscriptEl.textContent = `"${msg.text}"`;
+  }
+  if (msg.target_id) {
+    const item = rehearsalItems.find((x) => x.targetId === msg.target_id);
+    if (item) {
+      const conf = typeof msg.confidence === "number" ? msg.confidence : 0;
+      const margin = typeof msg.margin === "number" ? msg.margin : 1.0;
+      item.bestConf = Math.max(item.bestConf, conf);
+      if (margin < 0.08 && item.status !== "matched") {
+        item.status = "ambiguous";
+        item.note = `Low separation margin (${margin.toFixed(2)}) — overlaps another cue`;
+      } else if (conf >= 0.55 && margin >= 0.08) {
+        item.status = "matched";
+        item.note = `Matched cleanly via "${(msg.text || "").slice(0, 36)}"`;
+      } else if (conf >= 0.35 && item.status === "missed") {
+        item.status = "ambiguous";
+        item.note = `Weak match (${Math.round(conf * 100)}%) — refine or calibrate trigger`;
+      }
+      renderRehearsalUi();
+    }
+  }
+};
+
+window.__cfOnRehearsalFocus = (msg) => {
+  if (!rehearsalActive || !msg.target_id) return;
+  const item = rehearsalItems.find((x) => x.targetId === msg.target_id);
+  if (item) {
+    const conf = typeof msg.confidence === "number" ? msg.confidence : 0.85;
+    item.bestConf = Math.max(item.bestConf, conf);
+    if (item.status !== "ambiguous") {
+      item.status = "matched";
+      item.note = "Triggered live on Stage";
+    }
+    renderRehearsalUi();
+  }
+};
+
+if (voiceRehearsalBtnEl) voiceRehearsalBtnEl.addEventListener("click", openVoiceRehearsalModal);
+if (preflightRehearsalBtnEl) {
+  preflightRehearsalBtnEl.addEventListener("click", openVoiceRehearsalModal);
+}
+if (rehearsalCloseBtnEl) rehearsalCloseBtnEl.addEventListener("click", closeVoiceRehearsalModal);
+if (rehearsalToggleBtnEl) {
+  rehearsalToggleBtnEl.addEventListener("click", () => {
+    if (rehearsalActive) {
+      stopVoiceRehearsal();
+    } else {
+      startVoiceRehearsal();
+    }
+  });
 }
 
 if (audioDeviceSelectEl) {
@@ -1784,6 +2155,11 @@ function jumpToSlideNumber(oneBasedNum) {
   activeTargetId = null;
   activeConfidence = null;
   rebuildSlideDom();
+  if (window.__cfNotifyHostState) window.__cfNotifyHostState();
+  if (!isConnected) {
+    pendingSlideResync = true;
+    return;
+  }
   if (studioEditor && studioEditor.isDirty() && typeof studioEditor.syncLiveDeck === "function") {
     studioEditor.syncLiveDeck(true).then(() => {
       sendCommand({ type: "load_slide", slide_id: targetSlide.id });
@@ -1837,6 +2213,7 @@ function applyPresentingUiState(active, mode) {
     setTalkTimerRunning(false);
   }
   updateFocusClasses();
+  if (window.__cfNotifyHostState) window.__cfNotifyHostState();
 }
 
 function startPresenting() {
@@ -1936,6 +2313,7 @@ document.getElementById("theme-toggle").addEventListener("click", () => {
     setTalkTimerRunning(false);
   }
   updateFocusClasses();
+  if (window.__cfNotifyHostState) window.__cfNotifyHostState();
 });
 
 window.addEventListener("keydown", (ev) => {

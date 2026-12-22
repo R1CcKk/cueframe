@@ -238,6 +238,123 @@ CUEFRAME_TEST(importer_extracts_pptx_charts_with_absolute_opc_paths) {
   std::filesystem::remove_all(tmp_root, ec);
 }
 
+CUEFRAME_TEST(importer_extracts_multiple_supported_charts_and_skips_unsupported_on_same_slide) {
+  const std::string slide1_xml = R"(
+    <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+           xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+           xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+           xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+      <p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+          <p:txBody><a:p><a:r><a:t>Dual Metrics Comparison</a:t></a:r></a:p></p:txBody>
+        </p:sp>
+        <p:graphicFrame>
+          <p:xfrm><a:off x="609600" y="1371600"/><a:ext cx="5181600" cy="4114800"/></p:xfrm>
+          <a:graphic><a:graphicData><c:chart r:id="rId1"/></a:graphicData></a:graphic>
+        </p:graphicFrame>
+        <p:graphicFrame>
+          <p:xfrm><a:off x="6400800" y="1371600"/><a:ext cx="5181600" cy="4114800"/></p:xfrm>
+          <a:graphic><a:graphicData><c:chart r:id="rId2"/></a:graphicData></a:graphic>
+        </p:graphicFrame>
+        <p:graphicFrame>
+          <p:xfrm><a:off x="6400800" y="5600000"/><a:ext cx="2000000" cy="1000000"/></p:xfrm>
+          <a:graphic><a:graphicData><c:chart r:id="rId3"/></a:graphicData></a:graphic>
+        </p:graphicFrame>
+      </p:spTree></p:cSld>
+    </p:sld>
+  )";
+
+  const std::string slide1_rels = R"(
+    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/>
+      <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart2.xml"/>
+      <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart3.xml"/>
+    </Relationships>
+  )";
+
+  const std::string bar_chart_xml = R"(
+    <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
+                  xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+      <c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>Throughput (Bars)</a:t></a:r></a:p></c:rich></c:tx></c:title>
+      <c:plotArea><c:barChart><c:barDir val="col"/><c:ser>
+        <c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>GFLOPS</c:v></c:pt></c:strCache></c:strRef></c:tx>
+        <c:cat><c:strRef><c:strCache>
+          <c:pt idx="0"><c:v>M1</c:v></c:pt><c:pt idx="1"><c:v>M2</c:v></c:pt><c:pt idx="2"><c:v>M4</c:v></c:pt>
+        </c:strCache></c:strRef></c:cat>
+        <c:val><c:numRef><c:numCache>
+          <c:pt idx="0"><c:v>100</c:v></c:pt><c:pt idx="1"><c:v>180</c:v></c:pt><c:pt idx="2"><c:v>320</c:v></c:pt>
+        </c:numCache></c:numRef></c:val>
+      </c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>
+  )";
+
+  const std::string line_chart_xml = R"(
+    <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
+                  xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+      <c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>Latency Trend (Line)</a:t></a:r></a:p></c:rich></c:tx></c:title>
+      <c:plotArea><c:lineChart><c:ser>
+        <c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>ms</c:v></c:pt></c:strCache></c:strRef></c:tx>
+        <c:cat><c:numRef><c:numCache>
+          <c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt><c:pt idx="2"><c:v>4</c:v></c:pt>
+        </c:numCache></c:numRef></c:cat>
+        <c:val><c:numRef><c:numCache>
+          <c:pt idx="0"><c:v>42.5</c:v></c:pt><c:pt idx="1"><c:v>24.0</c:v></c:pt><c:pt idx="2"><c:v>14.2</c:v></c:pt>
+        </c:numCache></c:numRef></c:val>
+      </c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>
+  )";
+
+  const std::string pie_chart_xml = R"(
+    <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
+                  xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+      <c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>Budget Share (Pie)</a:t></a:r></a:p></c:rich></c:tx></c:title>
+      <c:plotArea><c:pieChart><c:ser>
+        <c:cat><c:strRef><c:strCache>
+          <c:pt idx="0"><c:v>Compute</c:v></c:pt><c:pt idx="1"><c:v>Network</c:v></c:pt>
+        </c:strCache></c:strRef></c:cat>
+        <c:val><c:numRef><c:numCache>
+          <c:pt idx="0"><c:v>70</c:v></c:pt><c:pt idx="1"><c:v>30</c:v></c:pt>
+        </c:numCache></c:numRef></c:val>
+      </c:ser></c:pieChart></c:plotArea></c:chart></c:chartSpace>
+  )";
+
+  const auto zip_bytes = build_test_zip({
+      {"ppt/slides/slide1.xml", slide1_xml},
+      {"ppt/slides/_rels/slide1.xml.rels", slide1_rels},
+      {"ppt/charts/chart1.xml", bar_chart_xml},
+      {"ppt/charts/chart2.xml", line_chart_xml},
+      {"ppt/charts/chart3.xml", pie_chart_xml},
+  });
+
+  const std::filesystem::path tmp_root =
+      std::filesystem::temp_directory_path() / "cueframe_pptx_multi_chart_test";
+  const std::filesystem::path imports_dir = tmp_root / "imports";
+  std::filesystem::create_directories(imports_dir);
+
+  const auto charts =
+      cueframe::import::extract_pptx_slide_charts(zip_bytes, imports_dir, "imports", "dual");
+  // Must extract BOTH supported charts (bar + line) on Slide 1 and leave unsupported pie static!
+  CF_REQUIRE_EQ(charts.size(), 2U);
+  CF_REQUIRE_EQ(charts[0].slide_number, 1);
+  CF_REQUIRE_EQ(charts[1].slide_number, 1);
+  bool saw_bar = false;
+  bool saw_line = false;
+  for (const auto& ch : charts) {
+    if (ch.inline_chart_json.find("\"kind\":\"bar_col\"") != std::string::npos) {
+      saw_bar = true;
+    }
+    if (ch.inline_chart_json.find("\"kind\":\"line\"") != std::string::npos) {
+      saw_line = true;
+    }
+    CF_REQUIRE(ch.title.find("Pie") == std::string::npos);
+  }
+  CF_REQUIRE(saw_bar);
+  CF_REQUIRE(saw_line);
+  // Distinct horizontal frame coordinates on the same slide
+  CF_REQUIRE(std::abs(charts[0].frame_x - charts[1].frame_x) > 0.2F);
+
+  std::error_code ec;
+  std::filesystem::remove_all(tmp_root, ec);
+}
+
 #ifdef __APPLE__
 CUEFRAME_TEST(pdf_vision_analyzer_detects_regions_and_ocr_on_real_canva_pdf) {
   const std::filesystem::path pdf_path =

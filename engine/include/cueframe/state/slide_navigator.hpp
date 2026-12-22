@@ -76,7 +76,7 @@ private:
   std::size_t current_slide_idx_{0U};
   std::int64_t slide_entered_ms_{0};
   std::int64_t last_nav_ms_{-100000};
-  bool auto_advance_enabled_{true};
+  bool auto_advance_enabled_{false};
   bool armed_for_next_{false};
   std::unordered_set<std::string> visited_targets_;
   NavigationKind pending_kind_{NavigationKind::kNone};

@@ -336,10 +336,21 @@ std::string extract_first_srgb_hex(std::string_view xml) {
 }
 
 bool parse_ooxml_chart(std::string_view chart_xml, ParsedOoxmlChart& out) {
-  if (chart_xml.find("<c:barChart") != std::string_view::npos) {
+  // Explicitly declare supported OOXML chart types: 2D vertical Column (<c:barChart> with
+  // barDir != "bar") and 2D Line (<c:lineChart>). Unsupported types (pie, doughnut, scatter,
+  // radar, bubble, 3D, area, combo, horizontal bar) return false so they remain static.
+  const bool is_bar_2d = (chart_xml.find("<c:barChart") != std::string_view::npos);
+  const bool is_line_2d = (chart_xml.find("<c:lineChart") != std::string_view::npos);
+  if (is_bar_2d && !is_line_2d) {
+    const std::string bar_dir = extract_xml_attr(chart_xml, "<c:barDir", "val");
+    if (bar_dir == "bar") {
+      return false;
+    }
     out.chart_kind = "bar_col";
-  } else {
+  } else if (is_line_2d && !is_bar_2d) {
     out.chart_kind = "line";
+  } else {
+    return false;
   }
 
   // Extract chart-level background color from </c:chart><c:spPr>...

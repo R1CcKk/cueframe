@@ -11,7 +11,19 @@
 
       const stageViewportEl = document.getElementById("stage-viewport");
       const studioStatusEl = document.getElementById("studio-status");
+      const importProvenanceBadgeEl = document.getElementById("import-provenance-badge");
       const importInputEl = document.getElementById("import-file-input");
+      const updateDeckInputEl = document.getElementById("update-deck-input");
+      const menuUpdateDeckBtnEl = document.getElementById("btn-menu-update-deck");
+      const updateModalEl = document.getElementById("update-deck-modal");
+      const updateModalSubEl = document.getElementById("update-modal-sub");
+      const updateModalRendererEl = document.getElementById("update-modal-renderer");
+      const updateModalWarnEl = document.getElementById("update-modal-warn");
+      const updateModalStatsEl = document.getElementById("update-modal-stats");
+      const updateModalListEl = document.getElementById("update-modal-list");
+      const updateCancelBtnEl = document.getElementById("btn-update-cancel");
+      const updateConfirmBtnEl = document.getElementById("btn-update-confirm");
+      let pendingUpdatePlan = null;
       const toolSelectBtnEl = document.getElementById("btn-tool-select");
       const ribbonTrayEl = document.getElementById("ribbon-tray");
       const chartAnimateRibbonBtnEl = document.getElementById("btn-chart-animate-ribbon");
@@ -88,6 +100,9 @@
       const chartOfferDescEl = document.getElementById("chart-offer-desc");
       const chartActivateBtnEl = document.getElementById("btn-chart-activate");
       const chartDismissBtnEl = document.getElementById("btn-chart-dismiss");
+      const chartPickerRowEl = document.getElementById("ed-chart-picker-row");
+      const chartPickerLabelEl = document.getElementById("ed-chart-picker-label");
+      const chartPickerEl = document.getElementById("ed-chart-picker");
       const chartReopenBarEl = document.getElementById("ed-chart-reopen-bar");
       const chartReopenBtnEl = document.getElementById("btn-chart-reopen");
       const chartDisableBtnEl = document.getElementById("btn-chart-disable");
@@ -98,18 +113,103 @@
       const edBarChipsEl = document.getElementById("ed-bar-chips");
 
       let pendingDetections = null; // { slideId, elId, regions: [], checked: boolean[] }
+      const selectedChartIdxBySlide = new Map();
+
+      function updateImportProvenanceBadge() {
+        if (!importProvenanceBadgeEl) return;
+        const deck = ctx.getDeck();
+        const renderer = deck && typeof deck.import_renderer === "string" ? deck.import_renderer : "";
+        if (!renderer) {
+          importProvenanceBadgeEl.classList.add("is-hidden");
+          importProvenanceBadgeEl.textContent = "";
+          importProvenanceBadgeEl.classList.remove("is-fallback");
+          return;
+        }
+        const isFallback =
+          Boolean(deck && deck.import_is_fallback) || /native-cpp/i.test(renderer);
+        importProvenanceBadgeEl.textContent = isFallback
+          ? `Structured Fallback · ${renderer}`
+          : `Imported via ${renderer}`;
+        importProvenanceBadgeEl.title = isFallback
+          ? "PPTX was imported via native structured reconstruction (layout may differ from PowerPoint; install Keynote/LibreOffice or export PDF for pixel-exact slides)"
+          : `Original slide layout rendered via ${renderer}`;
+        importProvenanceBadgeEl.classList.toggle("is-fallback", isFallback);
+        importProvenanceBadgeEl.classList.remove("is-hidden");
+      }
 
       function getSlidePdfElement(slide) {
         if (!slide || !Array.isArray(slide.elements)) return null;
         return slide.elements.find((e) => e.type === "pdf_hotspot") || null;
       }
 
-      function getSlideChartOffer(slide) {
-        const pdfEl = getSlidePdfElement(slide);
-        if (pdfEl && pdfEl.detected_chart && pdfEl.detected_chart.inline_chart) {
-          return pdfEl.detected_chart;
+      function ensureSlideChartArrays(pdfEl) {
+        if (!pdfEl) return { offers: [], active: [] };
+        if (!Array.isArray(pdfEl.detected_charts)) {
+          pdfEl.detected_charts = [];
+          if (pdfEl.detected_chart && pdfEl.detected_chart.inline_chart) {
+            const legacy = JSON.parse(JSON.stringify(pdfEl.detected_chart));
+            if (!legacy.chart_id) legacy.chart_id = "chart-1";
+            if (!legacy.inline_chart.chart_id) legacy.inline_chart.chart_id = legacy.chart_id;
+            legacy.dismissed = Boolean(pdfEl.chart_offer_dismissed);
+            pdfEl.detected_charts.push(legacy);
+          }
         }
-        return null;
+        if (!Array.isArray(pdfEl.inline_charts)) {
+          pdfEl.inline_charts = [];
+          if (pdfEl.inline_chart) {
+            const ic = pdfEl.inline_chart;
+            if (!ic.chart_id) ic.chart_id = "chart-1";
+            pdfEl.inline_charts.push(ic);
+          }
+        }
+        return { offers: pdfEl.detected_charts, active: pdfEl.inline_charts };
+      }
+
+      function getSelectedChartIndex(slide) {
+        if (!slide) return 0;
+        const pdfEl = getSlidePdfElement(slide);
+        const { offers, active } = ensureSlideChartArrays(pdfEl);
+        const total = Math.max(offers.length, active.length);
+        if (total <= 1) return 0;
+        const cur = selectedChartIdxBySlide.get(slide.id) || 0;
+        return Math.max(0, Math.min(total - 1, cur));
+      }
+
+      function getSlideChartOffer(slide, chartIdx = null) {
+        const pdfEl = getSlidePdfElement(slide);
+        if (!pdfEl) return null;
+        const { offers } = ensureSlideChartArrays(pdfEl);
+        if (offers.length === 0) return null;
+        const idx = chartIdx === null ? getSelectedChartIndex(slide) : chartIdx;
+        return offers[Math.max(0, Math.min(offers.length - 1, idx))] || null;
+      }
+
+      function getActiveInlineChartForSlide(slide, chartIdx = null) {
+        const pdfEl = getSlidePdfElement(slide);
+        if (!pdfEl) return null;
+        const { offers, active } = ensureSlideChartArrays(pdfEl);
+        if (active.length === 0) return null;
+        const offer = getSlideChartOffer(slide, chartIdx);
+        if (offer && offer.chart_id) {
+          const byId = active.find((c) => c && c.chart_id === offer.chart_id);
+          if (byId) return byId;
+          return null;
+        }
+        const idx = chartIdx === null ? getSelectedChartIndex(slide) : chartIdx;
+        return active[Math.max(0, Math.min(active.length - 1, idx))] || null;
+      }
+
+      function syncLegacySingleChartFields(pdfEl) {
+        if (!pdfEl) return;
+        const { offers, active } = ensureSlideChartArrays(pdfEl);
+        if (offers.length > 0) {
+          pdfEl.detected_chart = offers[0];
+        }
+        if (active.length > 0) {
+          pdfEl.inline_chart = active[0];
+        } else {
+          delete pdfEl.inline_chart;
+        }
       }
 
       function isChartAction(action) {
@@ -124,20 +224,38 @@
 
       function activateDetectedChartOnSlide(slide, options = {}) {
         const pdfEl = getSlidePdfElement(slide);
-        const offer = getSlideChartOffer(slide);
+        const chartIdx =
+          typeof options.chartIndex === "number" ? options.chartIndex : getSelectedChartIndex(slide);
+        const offer = getSlideChartOffer(slide, chartIdx);
         if (!slide || !pdfEl || !offer || !offer.inline_chart) {
           return false;
         }
         pushUndoSnapshot();
-        // Keep detected_chart permanently on the element so the user can always toggle static/animated
-        pdfEl.detected_chart = JSON.parse(JSON.stringify(offer));
+        const { active } = ensureSlideChartArrays(pdfEl);
+        const cid = offer.chart_id || `chart-${chartIdx + 1}`;
+        offer.chart_id = cid;
+        offer.dismissed = false;
         pdfEl.chart_offer_dismissed = false;
-        pdfEl.inline_chart = JSON.parse(JSON.stringify(offer.inline_chart));
+
+        const icCopy = JSON.parse(JSON.stringify(offer.inline_chart));
+        icCopy.chart_id = cid;
+        const existingPos = active.findIndex((c) => c && c.chart_id === cid);
+        if (existingPos >= 0) {
+          active[existingPos] = icCopy;
+        } else {
+          active.push(icCopy);
+        }
+        syncLegacySingleChartFields(pdfEl);
+
         if (!Array.isArray(pdfEl.targets)) {
           pdfEl.targets = [];
         }
         const alreadyHasChartCues = pdfEl.targets.some(
-          (t) => t && t.transition && isChartAction(t.transition.action)
+          (t) =>
+            t &&
+            t.transition &&
+            isChartAction(t.transition.action) &&
+            ((t.transition.chart_id || "chart-1") === cid)
         );
         let addedCount = 0;
         let firstTid = null;
@@ -149,13 +267,19 @@
               t.id = makeUniqueId(t.id.slice(0, 32), existingTids);
             }
             existingTids.add(t.id);
+            if (!t.transition) t.transition = {};
+            t.transition.chart_id = cid;
             pdfEl.targets.push(t);
             addedCount += 1;
             if (!firstTid) firstTid = t.id;
           });
         } else if (alreadyHasChartCues) {
           const firstChartCue = pdfEl.targets.find(
-            (t) => t && t.transition && isChartAction(t.transition.action)
+            (t) =>
+              t &&
+              t.transition &&
+              isChartAction(t.transition.action) &&
+              ((t.transition.chart_id || "chart-1") === cid)
           );
           if (firstChartCue) firstTid = firstChartCue.id;
         }
@@ -168,8 +292,8 @@
           syncLiveDeck(true);
           setStatus(
             addedCount > 0
-              ? `Chart animated in-place on original slide (${addedCount} voice cues ready)`
-              : "Chart animation re-enabled on this slide"
+              ? `Chart "${offer.title || cid}" animated in-place (${addedCount} voice cues ready)`
+              : `Chart "${offer.title || cid}" animation re-enabled`
           );
         }
         return true;
@@ -177,29 +301,42 @@
 
       function disableInlineChartOnSlide(slide) {
         const pdfEl = getSlidePdfElement(slide);
-        if (!slide || !pdfEl || !pdfEl.inline_chart) {
+        const activeIc = getActiveInlineChartForSlide(slide);
+        if (!slide || !pdfEl || !activeIc) {
           return false;
         }
         pushUndoSnapshot();
-        // Preserve latest chart geometry & user preferences so re-enabling restores everything
-        const ic = pdfEl.inline_chart;
+        const { offers, active } = ensureSlideChartArrays(pdfEl);
+        const cid = activeIc.chart_id || "chart-1";
+        const offer = offers.find((o) => o && o.chart_id === cid);
         const existingChartTargets = (pdfEl.targets || []).filter(
-          (t) => t && t.transition && isChartAction(t.transition.action)
+          (t) =>
+            t &&
+            t.transition &&
+            isChartAction(t.transition.action) &&
+            ((t.transition.chart_id || "chart-1") === cid)
         );
-        if (!pdfEl.detected_chart || !pdfEl.detected_chart.inline_chart) {
-          pdfEl.detected_chart = {
-            title: ic.title || "Embedded Chart",
-            series_count: 1,
-            points_count: Array.isArray(ic.values) ? ic.values.length : 0,
-            regimes_count: Math.max(1, existingChartTargets.length),
-            inline_chart: JSON.parse(JSON.stringify(ic)),
-            inline_targets: JSON.parse(JSON.stringify(existingChartTargets)),
-          };
+        if (offer) {
+          offer.inline_chart = JSON.parse(JSON.stringify(activeIc));
+          offer.dismissed = true;
         } else {
-          pdfEl.detected_chart.inline_chart = JSON.parse(JSON.stringify(ic));
+          offers.push({
+            chart_id: cid,
+            title: activeIc.title || "Embedded Chart",
+            chart_kind: activeIc.chart_kind || "bar_col",
+            series_count: 1,
+            points_count: Array.isArray(activeIc.values) ? activeIc.values.length : 0,
+            regimes_count: Math.max(1, existingChartTargets.length),
+            inline_chart: JSON.parse(JSON.stringify(activeIc)),
+            inline_targets: JSON.parse(JSON.stringify(existingChartTargets)),
+            dismissed: true,
+          });
         }
-        delete pdfEl.inline_chart;
-        pdfEl.chart_offer_dismissed = true;
+        pdfEl.inline_charts = active.filter((c) => c && c.chart_id !== cid);
+        syncLegacySingleChartFields(pdfEl);
+        if (pdfEl.inline_charts.length === 0) {
+          pdfEl.chart_offer_dismissed = true;
+        }
         markDirty(true);
         ctx.setActiveTarget(null);
         ctx.rebuildAndKeepFocus();
@@ -500,19 +637,59 @@
         if (pendingDetections && pendingDetections.slideId !== slide.id) {
           clearPendingDetections();
         }
-        // Show non-destructive chart activation controls (persisted in .cfm, never permanently lost!)
+        updateImportProvenanceBadge();
+        // Show non-destructive multi-chart activation controls (persisted in .cfm, never overwritten!)
         const pdfElForChart = getSlidePdfElement(slide);
-        const chartOffer = getSlideChartOffer(slide);
-        const hasInlineChart = Boolean(pdfElForChart && pdfElForChart.inline_chart);
-        const offerDismissed = Boolean(pdfElForChart && pdfElForChart.chart_offer_dismissed);
+        const { offers: slideChartOffers, active: slideActiveCharts } =
+          ensureSlideChartArrays(pdfElForChart);
+        const selChartIdx = getSelectedChartIndex(slide);
+        const chartOffer = getSlideChartOffer(slide, selChartIdx);
+        const activeInlineChart = getActiveInlineChartForSlide(slide, selChartIdx);
+        const hasInlineChart = Boolean(activeInlineChart);
+        const offerDismissed = Boolean(
+          chartOffer ? chartOffer.dismissed : pdfElForChart && pdfElForChart.chart_offer_dismissed
+        );
+
+        if (chartPickerRowEl && chartPickerEl) {
+          if (slideChartOffers.length > 1) {
+            chartPickerRowEl.classList.remove("is-hidden");
+            if (chartPickerLabelEl) {
+              chartPickerLabelEl.textContent = `SLIDE CHARTS (${slideChartOffers.length})`;
+            }
+            chartPickerEl.textContent = "";
+            slideChartOffers.forEach((off, idx) => {
+              const cid = off.chart_id || `chart-${idx + 1}`;
+              const isAct = slideActiveCharts.some((c) => c && c.chart_id === cid);
+              const kindLbl =
+                off.inline_chart && off.inline_chart.chart_kind === "line" ? "Line" : "Bar";
+              const opt = document.createElement("option");
+              opt.value = String(idx);
+              opt.textContent = `${idx + 1}. ${off.title || `Chart ${idx + 1}`} (${kindLbl}) · ${
+                isAct ? "Animated" : "Static"
+              }`;
+              chartPickerEl.appendChild(opt);
+            });
+            chartPickerEl.value = String(selChartIdx);
+          } else {
+            chartPickerRowEl.classList.add("is-hidden");
+          }
+        }
 
         if (chartOfferBoxEl) {
           if (chartOffer && !hasInlineChart && !offerDismissed) {
-            chartOfferTitleEl.textContent = `Chart Detected: ${chartOffer.title || "Embedded Chart"}`;
+            const kindLbl =
+              chartOffer.inline_chart && chartOffer.inline_chart.chart_kind === "line"
+                ? "Line"
+                : "Bar";
+            const idxPrefix =
+              slideChartOffers.length > 1 ? ` (${selChartIdx + 1}/${slideChartOffers.length})` : "";
+            chartOfferTitleEl.textContent = `Chart Detected${idxPrefix}: ${
+              chartOffer.title || "Embedded Chart"
+            }`;
             chartOfferDescEl.textContent =
-              `${chartOffer.points_count || 0} bars extracted with exact PowerPoint colors & layout · ${
+              `${kindLbl} chart · ${chartOffer.points_count || 0} points extracted with PowerPoint colors & layout · ${
                 chartOffer.regimes_count || 2
-              } voice-driven rise animations ready directly on this slide.`;
+              } voice cues ready. (Supported: Bar & Line; other types stay static.)`;
             chartOfferBoxEl.classList.remove("is-hidden");
           } else {
             chartOfferBoxEl.classList.add("is-hidden");
@@ -527,7 +704,7 @@
         if (inlineChartBarEl) {
           inlineChartBarEl.classList.toggle("is-hidden", !hasInlineChart);
           const baseText =
-            hasInlineChart && pdfElForChart.inline_chart.start_empty === false
+            hasInlineChart && activeInlineChart.start_empty === false
               ? "Base: Full Chart"
               : "Base: Empty Axes";
           if (chartBaseToggleBtnEl) chartBaseToggleBtnEl.textContent = baseText;
@@ -549,7 +726,7 @@
               ? "Click to make static"
               : canAnimate
                 ? "Enable in-place bars"
-                : "Import PPTX chart slide";
+                : "Supported: Bar & Line";
           }
         }
         if (edSlideTitleEl) {
@@ -956,9 +1133,17 @@
                 deck.slides.push(s);
               });
             }
-            // Persist any embedded OOXML charts directly onto each slide's pdf_hotspot element
-            // so the option to animate/disable them survives .cfm save, close, and reopen forever!
+            // Persist ALL embedded OOXML charts (including multiple charts on the same slide!)
+            // directly onto each slide's pdf_hotspot element so none overwrite each other.
+            if (data.renderer) {
+              deck.import_renderer = data.renderer;
+              deck.import_is_fallback = Boolean(data.is_fallback) || /native-cpp/i.test(data.renderer);
+            } else if (data.kind === "pdf") {
+              deck.import_renderer = "PDF (Direct)";
+              deck.import_is_fallback = false;
+            }
             const chartSlideNums = [];
+            const perSlideChartCounter = new Map();
             if (Array.isArray(data.detected_charts)) {
               data.detected_charts.forEach((ch) => {
                 const idx = Math.max(0, (Number(ch.slide_number) || 1) - 1);
@@ -966,17 +1151,35 @@
                   const targetSlide = deck.slides[idx];
                   const pdfEl = getSlidePdfElement(targetSlide);
                   if (pdfEl) {
-                    pdfEl.detected_chart = {
-                      title: ch.title || "Embedded Chart",
+                    const countOnSlide = (perSlideChartCounter.get(idx) || 0) + 1;
+                    perSlideChartCounter.set(idx, countOnSlide);
+                    const cid = `chart-${countOnSlide}`;
+                    const { offers } = ensureSlideChartArrays(pdfEl);
+                    const icObj = JSON.parse(JSON.stringify(ch.inline_chart));
+                    icObj.chart_id = cid;
+                    const targetsArr = (ch.inline_targets || []).map((t) => {
+                      const copy = JSON.parse(JSON.stringify(t));
+                      if (!copy.transition) copy.transition = {};
+                      copy.transition.chart_id = cid;
+                      return copy;
+                    });
+                    offers.push({
+                      chart_id: cid,
+                      title: ch.title || `Embedded Chart ${countOnSlide}`,
+                      chart_kind: icObj.chart_kind || "bar_col",
                       series_count: ch.series_count || 1,
                       points_count: ch.points_count || 0,
                       regimes_count: ch.regimes_count || 2,
-                      inline_chart: ch.inline_chart,
-                      inline_targets: ch.inline_targets || [],
-                    };
+                      inline_chart: icObj,
+                      inline_targets: targetsArr,
+                      dismissed: false,
+                    });
+                    syncLegacySingleChartFields(pdfEl);
                     pdfEl.chart_offer_dismissed = false;
                   }
-                  chartSlideNums.push(idx + 1);
+                  if (!chartSlideNums.includes(idx + 1)) {
+                    chartSlideNums.push(idx + 1);
+                  }
                 }
               });
             }
@@ -988,21 +1191,30 @@
             if (ctx.closeProjectHub) {
               ctx.closeProjectHub();
             }
-            // Automatically persist every imported PPTX/PDF as its own portable .cfm project
-            // in ~/Documents/Cueframe/ so it immediately stays in the Project Hub with its cover!
+            updateImportProvenanceBadge();
+            // Always create a DISTINCT portable .cfm project on import so an existing project
+            // with the same filename is NEVER overwritten silently!
             const rawBase = (data.deck_title || file.name.replace(/\.[^.]+$/, "") || "presentation")
               .replace(/[^a-zA-Z0-9_-]+/g, "_")
               .replace(/^_+|_+$/g, "")
               .slice(0, 64);
             const autoCfmName = rawBase || "presentation";
-            await saveDeckToDisk(autoCfmName);
+            const savedResult = await saveDeckToDisk(autoCfmName, { unique: true });
+            const savedFilename =
+              (savedResult && savedResult.saved_file) || `${autoCfmName}.cfm`;
             const via = data.renderer ? ` via ${data.renderer}` : "";
+            const fallbackWarn = deck.import_is_fallback
+              ? " [Structured fallback — export PDF for exact layout]"
+              : "";
+            const totalCharts = Array.isArray(data.detected_charts)
+              ? data.detected_charts.length
+              : 0;
             const chartNote =
-              chartSlideNums.length > 0
-                ? ` · ${chartSlideNums.length} dynamic chart(s) ready on slide ${chartSlideNums.join(", ")}`
+              totalCharts > 0
+                ? ` · ${totalCharts} dynamic chart(s) on slide ${chartSlideNums.join(", ")}`
                 : "";
             setStatus(
-              `Saved ${autoCfmName}.cfm (${data.slides.length} slides${via}${chartNote})`
+              `Saved ${savedFilename} (${data.slides.length} slides${via}${chartNote})${fallbackWarn}`
             );
             return;
           }
@@ -1147,18 +1359,20 @@
 
       async function saveDeckToDisk(saveAsName = "", options = {}) {
         const silent = Boolean(options && options.silent);
+        const unique = Boolean(options && options.unique);
+        const checkOverwrite = Boolean(options && options.checkOverwrite);
         if (!ctx.isConnected()) {
           if (!silent) {
             setStatus("Offline standalone mode — launch Cueframe app/CLI to save to disk");
           }
-          return;
+          return null;
         }
         if (autoSaveTimer !== null) {
           clearTimeout(autoSaveTimer);
           autoSaveTimer = null;
         }
         if (isSavingToDisk && silent) {
-          return;
+          return null;
         }
         isSavingToDisk = true;
         if (!silent) {
@@ -1169,6 +1383,8 @@
           const qs = [];
           if (slide) qs.push(`slide=${encodeURIComponent(slide.id)}`);
           if (saveAsName) qs.push(`save_as=${encodeURIComponent(saveAsName)}`);
+          if (unique) qs.push("unique=1");
+          if (checkOverwrite) qs.push("overwrite=0");
           if (silent) qs.push("quiet=1");
           const query = qs.length > 0 ? `?${qs.join("&")}` : "";
           const payload = JSON.stringify(ctx.getDeck(), null, 2);
@@ -1178,9 +1394,21 @@
             body: payload,
           });
           const data = await resp.json();
+          if (resp.status === 409 && data && data.code === "exists") {
+            isSavingToDisk = false;
+            const existing = data.existing_file || `${saveAsName}.cfm`;
+            const confirmed = window.confirm(
+              `A Cueframe archive named "${existing}" already exists.\nReplace the existing file?`
+            );
+            if (!confirmed) {
+              setStatus(`Save cancelled — "${existing}" was kept intact`);
+              return null;
+            }
+            return await saveDeckToDisk(saveAsName, { silent, unique: false, checkOverwrite: false });
+          }
           if (!resp.ok || !data.ok) {
             setStatus(`Validation error: ${data.error || resp.status}`);
-            return;
+            return null;
           }
           markDirty(false);
           if (ctx.onReadinessUpdated) {
@@ -1192,12 +1420,418 @@
               ? `Auto-saved${savedLabel}`
               : `Saved ✓${savedLabel} · Readiness ${data.readiness_score}% (${data.diagnostics_count} warn)`
           );
+          return data;
         } catch (err) {
           if (!silent) {
             setStatus(`Save failed: ${String(err)}`);
           }
+          return null;
         } finally {
           isSavingToDisk = false;
+        }
+      }
+
+      // ---------------------------------------------------------------------------
+      // Update Deck (Keep Cues): slide revision matcher & pre-confirm review modal
+      // ---------------------------------------------------------------------------
+      function normalizeSlideText(str) {
+        return String(str || "")
+          .toLowerCase()
+          .replace(/[^a-z0-9àèéìòùç]+/gi, " ")
+          .trim();
+      }
+
+      function slideTokenSet(str) {
+        const toks = normalizeSlideText(str).split(/\s+/).filter((t) => t.length >= 2);
+        return new Set(toks);
+      }
+
+      function computeSlideMatchScore(oldSlide, oldIdx, newSlide, newIdx, maxLen) {
+        const oldTitle = normalizeSlideText(oldSlide.title);
+        const newTitle = normalizeSlideText(newSlide.title);
+        const isGeneric = (t) => !t || /^slide\s+\d+$/.test(t) || /^page\s+\d+$/.test(t);
+        const oldGeneric = isGeneric(oldTitle);
+        const newGeneric = isGeneric(newTitle);
+
+        let titleScore = 0;
+        if (!oldGeneric && !newGeneric) {
+          if (oldTitle === newTitle) {
+            titleScore = 1.0;
+          } else {
+            const a = slideTokenSet(oldTitle);
+            const b = slideTokenSet(newTitle);
+            let inter = 0;
+            a.forEach((tok) => {
+              if (b.has(tok)) inter += 1;
+            });
+            const union = a.size + b.size - inter;
+            titleScore = union > 0 ? inter / union : 0;
+          }
+        }
+        const posDist = Math.abs(oldIdx - newIdx) / Math.max(1, maxLen);
+        const posScore = Math.max(0, 1 - posDist);
+        if (!oldGeneric && !newGeneric) {
+          return titleScore * 0.85 + posScore * 0.15;
+        }
+        // Generic / untitled slides match only by exact same index
+        return oldIdx === newIdx ? 0.55 : 0;
+      }
+
+      function countSlideCues(slide) {
+        if (!slide || !Array.isArray(slide.elements)) return 0;
+        return slide.elements.reduce((acc, el) => acc + ((el.targets || []).length), 0);
+      }
+
+      function computeDeckUpdatePlan(oldDeck, importedData) {
+        const oldSlides = Array.isArray(oldDeck.slides) ? oldDeck.slides : [];
+        const newSlides = Array.isArray(importedData.slides) ? importedData.slides : [];
+        const maxLen = Math.max(oldSlides.length, newSlides.length, 1);
+
+        // Attach freshly detected charts to the imported slides first
+        const perSlideCounter = new Map();
+        if (Array.isArray(importedData.detected_charts)) {
+          importedData.detected_charts.forEach((ch) => {
+            const idx = Math.max(0, (Number(ch.slide_number) || 1) - 1);
+            if (idx < newSlides.length && ch.inline_chart) {
+              const pdfEl = getSlidePdfElement(newSlides[idx]);
+              if (pdfEl) {
+                const countOnSlide = (perSlideCounter.get(idx) || 0) + 1;
+                perSlideCounter.set(idx, countOnSlide);
+                const cid = `chart-${countOnSlide}`;
+                const { offers } = ensureSlideChartArrays(pdfEl);
+                const icObj = JSON.parse(JSON.stringify(ch.inline_chart));
+                icObj.chart_id = cid;
+                const targetsArr = (ch.inline_targets || []).map((t) => {
+                  const copy = JSON.parse(JSON.stringify(t));
+                  if (!copy.transition) copy.transition = {};
+                  copy.transition.chart_id = cid;
+                  return copy;
+                });
+                offers.push({
+                  chart_id: cid,
+                  title: ch.title || `Embedded Chart ${countOnSlide}`,
+                  chart_kind: icObj.chart_kind || "bar_col",
+                  series_count: ch.series_count || 1,
+                  points_count: ch.points_count || 0,
+                  regimes_count: ch.regimes_count || 2,
+                  inline_chart: icObj,
+                  inline_targets: targetsArr,
+                  dismissed: false,
+                });
+                syncLegacySingleChartFields(pdfEl);
+              }
+            }
+          });
+        }
+
+        // Greedy 1-to-1 best matching between oldSlides and newSlides
+        const pairs = [];
+        for (let ni = 0; ni < newSlides.length; ni += 1) {
+          for (let oi = 0; oi < oldSlides.length; oi += 1) {
+            const score = computeSlideMatchScore(oldSlides[oi], oi, newSlides[ni], ni, maxLen);
+            if (score >= 0.45) {
+              pairs.push({ oi, ni, score });
+            }
+          }
+        }
+        pairs.sort((a, b) => b.score - a.score);
+
+        const matchedOld = new Set();
+        const matchedNew = new Map();
+        pairs.forEach((p) => {
+          if (!matchedOld.has(p.oi) && !matchedNew.has(p.ni)) {
+            matchedOld.add(p.oi);
+            matchedNew.set(p.ni, p);
+          }
+        });
+
+        const rows = [];
+        let matchedCount = 0;
+        let newCount = 0;
+        let preservedCues = 0;
+        let reviewCues = 0;
+
+        for (let ni = 0; ni < newSlides.length; ni += 1) {
+          const ns = newSlides[ni];
+          const match = matchedNew.get(ni);
+          if (match) {
+            const os = oldSlides[match.oi];
+            const cueCount = countSlideCues(os);
+            const exactTitle = normalizeSlideText(os.title) === normalizeSlideText(ns.title);
+            const samePos = match.oi === ni;
+            const needsReview = cueCount > 0 && (!exactTitle || !samePos || match.score < 0.9);
+            matchedCount += 1;
+            preservedCues += cueCount;
+            if (needsReview) reviewCues += cueCount;
+            rows.push({
+              kind: "matched",
+              newIdx: ni,
+              oldIdx: match.oi,
+              newSlide: ns,
+              oldSlide: os,
+              cueCount,
+              needsReview,
+              reason: !samePos
+                ? `Moved from slide ${match.oi + 1} -> ${ni + 1}`
+                : !exactTitle
+                  ? "Title changed — verify box coordinates"
+                  : "Exact match",
+            });
+          } else {
+            newCount += 1;
+            rows.push({
+              kind: "new",
+              newIdx: ni,
+              oldIdx: -1,
+              newSlide: ns,
+              oldSlide: null,
+              cueCount: 0,
+              needsReview: false,
+              reason: "New slide in revision",
+            });
+          }
+        }
+
+        const removedSlides = [];
+        let orphanedCues = 0;
+        for (let oi = 0; oi < oldSlides.length; oi += 1) {
+          if (!matchedOld.has(oi)) {
+            const os = oldSlides[oi];
+            const cueCount = countSlideCues(os);
+            orphanedCues += cueCount;
+            reviewCues += cueCount;
+            removedSlides.push({ oldIdx: oi, oldSlide: os, cueCount });
+          }
+        }
+
+        return {
+          renderer: importedData.renderer || (importedData.kind === "pdf" ? "PDF (Direct)" : ""),
+          isFallback:
+            Boolean(importedData.is_fallback) || /native-cpp/i.test(importedData.renderer || ""),
+          newSlides,
+          rows,
+          removedSlides,
+          matchedCount,
+          newCount,
+          removedCount: removedSlides.length,
+          preservedCues,
+          orphanedCues,
+          reviewCues,
+        };
+      }
+
+      function closeUpdateDeckModal() {
+        pendingUpdatePlan = null;
+        if (updateModalEl) updateModalEl.classList.add("is-hidden");
+      }
+
+      function openUpdateDeckModal(plan, filename) {
+        pendingUpdatePlan = plan;
+        if (!updateModalEl) return;
+        if (updateModalSubEl) {
+          updateModalSubEl.textContent = `Revision "${filename}" — confirm before applying to keep your existing cues safe.`;
+        }
+        if (updateModalRendererEl) {
+          updateModalRendererEl.textContent = plan.renderer
+            ? `Converter: ${plan.renderer}`
+            : "Revision";
+          updateModalRendererEl.classList.toggle("is-fallback", Boolean(plan.isFallback));
+        }
+        if (updateModalWarnEl) {
+          if (plan.isFallback) {
+            updateModalWarnEl.textContent =
+              "Warning: PPTX was imported via native structured reconstruction (Keynote/PowerPoint/LibreOffice unavailable). Visual layout may differ; review box cue positions or export PDF from PowerPoint.";
+            updateModalWarnEl.classList.remove("is-hidden");
+          } else if (plan.orphanedCues > 0) {
+            updateModalWarnEl.textContent =
+              `${plan.orphanedCues} cue(s) belonged to removed slide(s) and cannot be auto-transferred. Review the highlighted items below before applying.`;
+            updateModalWarnEl.classList.remove("is-hidden");
+          } else {
+            updateModalWarnEl.classList.add("is-hidden");
+          }
+        }
+        if (updateModalStatsEl) {
+          updateModalStatsEl.textContent = "";
+          const pills = [
+            { text: `${plan.matchedCount} matched slides`, cls: "is-ok" },
+            { text: `${plan.preservedCues} cues kept`, cls: "is-ok" },
+            {
+              text: `${plan.reviewCues} cues to review`,
+              cls: plan.reviewCues > 0 ? "is-review" : "",
+            },
+            { text: `${plan.newCount} new · ${plan.removedCount} removed`, cls: "" },
+          ];
+          pills.forEach((p) => {
+            const span = document.createElement("span");
+            span.className = `cf-stat-pill mono${p.cls ? ` ${p.cls}` : ""}`;
+            span.textContent = p.text;
+            updateModalStatsEl.appendChild(span);
+          });
+        }
+        if (updateModalListEl) {
+          updateModalListEl.textContent = "";
+          plan.rows.forEach((r) => {
+            const row = document.createElement("div");
+            row.className = "cf-modal-row";
+            const main = document.createElement("div");
+            main.className = "cf-modal-row-main";
+            const title = document.createElement("div");
+            title.className = "cf-modal-row-title";
+            title.textContent = `Slide ${r.newIdx + 1}: ${r.newSlide.title || "Untitled"}`;
+            const sub = document.createElement("div");
+            sub.className = "cf-modal-row-sub";
+            sub.textContent =
+              r.kind === "matched"
+                ? `Matched with old Slide ${r.oldIdx + 1} (${r.cueCount} cue${
+                    r.cueCount === 1 ? "" : "s"
+                  }) · ${r.reason}`
+                : r.reason;
+            main.appendChild(title);
+            main.appendChild(sub);
+
+            const badge = document.createElement("span");
+            badge.className =
+              r.kind === "new"
+                ? "cf-row-badge is-new"
+                : r.needsReview
+                  ? "cf-row-badge is-review"
+                  : "cf-row-badge is-ok";
+            badge.textContent =
+              r.kind === "new"
+                ? "NEW"
+                : r.needsReview
+                  ? `REVIEW (${r.cueCount})`
+                  : r.cueCount > 0
+                    ? `KEPT (${r.cueCount})`
+                    : "MATCHED";
+            row.appendChild(main);
+            row.appendChild(badge);
+            updateModalListEl.appendChild(row);
+          });
+
+          plan.removedSlides.forEach((rem) => {
+            const row = document.createElement("div");
+            row.className = "cf-modal-row";
+            const main = document.createElement("div");
+            main.className = "cf-modal-row-main";
+            const title = document.createElement("div");
+            title.className = "cf-modal-row-title";
+            title.textContent = `Removed old Slide ${rem.oldIdx + 1}: ${
+              rem.oldSlide.title || "Untitled"
+            }`;
+            const sub = document.createElement("div");
+            sub.className = "cf-modal-row-sub";
+            sub.textContent =
+              rem.cueCount > 0
+                ? `${rem.cueCount} cue(s) on this slide will not be carried over`
+                : "No cues lost";
+            main.appendChild(title);
+            main.appendChild(sub);
+
+            const badge = document.createElement("span");
+            badge.className =
+              rem.cueCount > 0 ? "cf-row-badge is-missed" : "cf-row-badge";
+            badge.textContent = rem.cueCount > 0 ? `LOST ${rem.cueCount} CUES` : "REMOVED";
+            row.appendChild(main);
+            row.appendChild(badge);
+            updateModalListEl.appendChild(row);
+          });
+        }
+        updateModalEl.classList.remove("is-hidden");
+      }
+
+      function applyPendingUpdatePlan() {
+        const plan = pendingUpdatePlan;
+        if (!plan) return;
+        const deck = ctx.getDeck();
+        pushUndoSnapshot();
+
+        const updatedSlides = plan.rows.map((r) => {
+          const ns = JSON.parse(JSON.stringify(r.newSlide));
+          if (r.kind === "matched" && r.oldSlide) {
+            const oldPdf = getSlidePdfElement(r.oldSlide);
+            const newPdf = getSlidePdfElement(ns);
+            if (oldPdf && newPdf) {
+              newPdf.targets = JSON.parse(JSON.stringify(oldPdf.targets || []));
+              // Re-enable inline charts that were already animated on the old slide when present
+              const oldActiveCharts = Array.isArray(oldPdf.inline_charts)
+                ? oldPdf.inline_charts
+                : oldPdf.inline_chart
+                  ? [oldPdf.inline_chart]
+                  : [];
+              if (oldActiveCharts.length > 0 && Array.isArray(newPdf.detected_charts)) {
+                const { offers, active } = ensureSlideChartArrays(newPdf);
+                oldActiveCharts.forEach((oldIc, idx) => {
+                  const matchOffer = offers[idx];
+                  if (matchOffer && matchOffer.inline_chart) {
+                    const icCopy = JSON.parse(JSON.stringify(matchOffer.inline_chart));
+                    icCopy.start_empty = oldIc.start_empty !== false;
+                    active.push(icCopy);
+                  }
+                });
+                syncLegacySingleChartFields(newPdf);
+              }
+            } else if (!newPdf && Array.isArray(r.oldSlide.elements)) {
+              // Preserve cues on non-PDF elements if matching by index
+              ns.elements.forEach((el, ei) => {
+                if (r.oldSlide.elements[ei] && Array.isArray(r.oldSlide.elements[ei].targets)) {
+                  el.targets = JSON.parse(JSON.stringify(r.oldSlide.elements[ei].targets));
+                }
+              });
+            }
+          }
+          return ns;
+        });
+
+        deck.slides = updatedSlides;
+        if (plan.renderer) {
+          deck.import_renderer = plan.renderer;
+          deck.import_is_fallback = Boolean(plan.isFallback);
+        }
+        closeUpdateDeckModal();
+        markDirty(true);
+        if (deck.slides[0]) {
+          ctx.selectSlide(deck.slides[0].id);
+        }
+        ctx.rebuildAndKeepFocus();
+        updateImportProvenanceBadge();
+        syncLiveDeck(true);
+        setStatus(
+          `Deck updated: ${plan.matchedCount} slides matched · ${plan.preservedCues} cues kept (${plan.reviewCues} to review)`
+        );
+      }
+
+      async function uploadRevisionForUpdate(file) {
+        if (!ctx.isConnected()) {
+          setStatus("Connect to Cueframe engine to update deck");
+          return;
+        }
+        setImportOverlay(
+          true,
+          `Analyzing revision: ${file.name}`,
+          "Matching slides against your existing cues…"
+        );
+        try {
+          const buf = await file.arrayBuffer();
+          const resp = await fetch(`/api/import?filename=${encodeURIComponent(file.name)}`, {
+            method: "POST",
+            headers: {
+              "X-Cueframe-Token": ctx.getSessionToken(),
+              "X-Cueframe-Filename": file.name,
+            },
+            body: buf,
+          });
+          const data = await resp.json();
+          if (!resp.ok || !data.ok || !Array.isArray(data.slides)) {
+            setStatus(`Update Deck error: ${data.error || resp.status}`);
+            return;
+          }
+          const plan = computeDeckUpdatePlan(ctx.getDeck(), data);
+          openUpdateDeckModal(plan, file.name);
+        } catch (err) {
+          setStatus(`Update Deck failed: ${String(err)}`);
+        } finally {
+          setImportOverlay(false);
         }
       }
 
@@ -1235,23 +1869,21 @@
 
       function addInlineChartCueOfKind(actionKind) {
         const slide = ctx.getActiveSlide();
-        let pdfEl = slide
-          ? (slide.elements || []).find((e) => e.type === "pdf_hotspot" && e.inline_chart)
-          : null;
-        if (!pdfEl && slide && getSlideChartOffer(slide)) {
-          // Auto-activate the slide's embedded chart so ribbon chart tools always work in 1 click
+        const pdfEl = getSlidePdfElement(slide);
+        let ic = getActiveInlineChartForSlide(slide);
+        if (!ic && slide && getSlideChartOffer(slide)) {
           activateDetectedChartOnSlide(slide, {
             skipDefaultCues: true,
             keepFocus: true,
             deferRebuild: true,
           });
-          pdfEl = (slide.elements || []).find((e) => e.type === "pdf_hotspot" && e.inline_chart);
+          ic = getActiveInlineChartForSlide(slide);
         }
-        if (!pdfEl) {
-          setStatus("No embedded PowerPoint chart detected on this slide");
+        if (!pdfEl || !ic) {
+          setStatus("No supported PowerPoint chart (Bar / Line) detected on this slide");
           return;
         }
-        const ic = pdfEl.inline_chart;
+        const cid = ic.chart_id || "chart-1";
         const cats = (ic.categories || []).map(String);
         const existing = collectSlideTargetIds(slide);
         const tid = makeUniqueId(`chart-${actionKind}`, existing);
@@ -1265,6 +1897,7 @@
             triggers: [`threshold ${seq}`, "target threshold", "reference line"],
             transition: {
               action: "threshold_line",
+              chart_id: cid,
               threshold_y: midY,
               accent_color: "#EF4444",
               caption: `Target = ${midY}`,
@@ -1281,6 +1914,7 @@
             triggers: [`speedup ${seq}`, "total gain", "compare ends"],
             transition: {
               action: "delta_bracket",
+              chart_id: cid,
               x_range: [a, b],
               selected_bars: [a, b],
               accent_color: "#EAB308",
@@ -1295,6 +1929,7 @@
             triggers: [`all bars ${seq}`, "show full chart"],
             transition: {
               action: "isolate_series",
+              chart_id: cid,
               x_range: cats.length >= 2 ? [cats[0], cats[cats.length - 1]] : undefined,
               zoom: 1.0,
               duration_ms: 720,
@@ -1313,6 +1948,7 @@
             triggers: [`chart step ${seq}`],
             transition: {
               action: actionKind,
+              chart_id: cid,
               x_range: pick.length > 0 ? [pick[0], pick[pick.length - 1]] : undefined,
               selected_bars: pick,
               callout_x: pick.length > 0 ? pick[pick.length - 1] : "",
@@ -1337,19 +1973,17 @@
 
       function toggleInlineChartBase() {
         const slide = ctx.getActiveSlide();
-        let pdfEl = slide
-          ? (slide.elements || []).find((e) => e.type === "pdf_hotspot" && e.inline_chart)
-          : null;
-        if (!pdfEl && slide && getSlideChartOffer(slide)) {
+        let ic = getActiveInlineChartForSlide(slide);
+        if (!ic && slide && getSlideChartOffer(slide)) {
           activateDetectedChartOnSlide(slide, { keepFocus: true, deferRebuild: true });
-          pdfEl = (slide.elements || []).find((e) => e.type === "pdf_hotspot" && e.inline_chart);
+          ic = getActiveInlineChartForSlide(slide);
         }
-        if (!pdfEl) {
-          setStatus("No embedded PowerPoint chart detected on this slide");
+        if (!ic) {
+          setStatus("No supported PowerPoint chart detected on this slide");
           return;
         }
-        const nextEmpty = pdfEl.inline_chart.start_empty === false;
-        pdfEl.inline_chart.start_empty = nextEmpty;
+        const nextEmpty = ic.start_empty === false;
+        ic.start_empty = nextEmpty;
         markDirty(true);
         ctx.setActiveTarget(null);
         ctx.rebuildAndKeepFocus();
@@ -1367,14 +2001,36 @@
       if (chartAnimateRibbonBtnEl) {
         chartAnimateRibbonBtnEl.addEventListener("click", () => {
           const slide = ctx.getActiveSlide();
-          const pdfEl = getSlidePdfElement(slide);
-          if (!slide || !pdfEl) return;
-          if (pdfEl.inline_chart) {
+          if (!slide) return;
+          if (getActiveInlineChartForSlide(slide)) {
             disableInlineChartOnSlide(slide);
           } else if (getSlideChartOffer(slide)) {
             activateDetectedChartOnSlide(slide);
           }
         });
+      }
+      if (chartPickerEl) {
+        chartPickerEl.addEventListener("change", () => {
+          const slide = ctx.getActiveSlide();
+          if (!slide) return;
+          selectedChartIdxBySlide.set(slide.id, parseInt(chartPickerEl.value, 10) || 0);
+          syncInspector();
+        });
+      }
+      if (menuUpdateDeckBtnEl && updateDeckInputEl) {
+        menuUpdateDeckBtnEl.addEventListener("click", () => updateDeckInputEl.click());
+        updateDeckInputEl.addEventListener("change", () => {
+          if (updateDeckInputEl.files && updateDeckInputEl.files[0]) {
+            uploadRevisionForUpdate(updateDeckInputEl.files[0]);
+            updateDeckInputEl.value = "";
+          }
+        });
+      }
+      if (updateCancelBtnEl) {
+        updateCancelBtnEl.addEventListener("click", closeUpdateDeckModal);
+      }
+      if (updateConfirmBtnEl) {
+        updateConfirmBtnEl.addEventListener("click", applyPendingUpdatePlan);
       }
 
       const pickAccentBtnEl = document.getElementById("btn-pick-accent");
@@ -1473,6 +2129,10 @@
         chartDismissBtnEl.addEventListener("click", () => {
           const slide = ctx.getActiveSlide();
           const pdfEl = getSlidePdfElement(slide);
+          const offer = getSlideChartOffer(slide);
+          if (offer) {
+            offer.dismissed = true;
+          }
           if (pdfEl) {
             pdfEl.chart_offer_dismissed = true;
             markDirty(true);
@@ -1498,7 +2158,7 @@
             suggested
           );
           if (chosen && chosen.trim()) {
-            saveDeckToDisk(chosen.trim());
+            saveDeckToDisk(chosen.trim(), { checkOverwrite: true });
           }
         });
       }

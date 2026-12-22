@@ -1,13 +1,35 @@
 #!/usr/bin/env bash
-# Packages a self-contained macOS Cueframe.app bundle and Cueframe-arm64.dmg installer.
-# Copies cueframe_cli, UI assets, demo deck, and Homebrew dylibs inside Cueframe.app so
-# other Mac users can double-click Cueframe.app without installing Homebrew or using Terminal.
+# Packages a reproducible, self-contained macOS Cueframe.app bundle and Cueframe-arm64.dmg.
+# - Verifies git commit provenance (fails on uncommitted tracked edits unless CUEFRAME_ALLOW_DIRTY=1)
+# - Verifies bundled UI assets match the exact repository revision byte-for-byte
+# - Verifies zero Homebrew / non-system dynamic library dependencies
+# - Supports Apple Developer ID hardened-runtime signing + notarytool notarization & stapling
+#   when CUEFRAME_CODESIGN_IDENTITY (and optionally CUEFRAME_NOTARY_PROFILE) are provided.
 set -euo pipefail
 export COPYFILE_DISABLE=1
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${ROOT_DIR}/build/standalone-arm64"
 DIST_DIR="${ROOT_DIR}/dist"
+
+if ! git -C "${ROOT_DIR}" rev-parse --verify HEAD >/dev/null 2>&1; then
+  echo "ERROR: ${ROOT_DIR} is not a valid git repository with an identifiable commit."
+  exit 1
+fi
+
+GIT_COMMIT_FULL="$(git -C "${ROOT_DIR}" rev-parse HEAD)"
+GIT_COMMIT_SHORT="$(git -C "${ROOT_DIR}" rev-parse --short=12 HEAD)"
+GIT_DIRTY="$(git -C "${ROOT_DIR}" status --porcelain --untracked-files=no)"
+
+if [[ -n "${GIT_DIRTY}" && "${CUEFRAME_ALLOW_DIRTY:-0}" != "1" ]]; then
+  echo "ERROR: Working tree has uncommitted tracked changes. Commit first so the DMG maps to an identifiable git commit."
+  echo "       (For local dev testing only, re-run with CUEFRAME_ALLOW_DIRTY=1)"
+  echo "${GIT_DIRTY}"
+  exit 1
+fi
+
+BUILT_AT_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+echo "==> Packaging Cueframe from commit ${GIT_COMMIT_SHORT} (${BUILT_AT_UTC})"
 
 # Stage & sign inside /tmp so macOS iCloud/Desktop FileProvider never re-injects
 # FinderInfo/provenance xattrs onto the bundle while codesign is running.
@@ -30,6 +52,7 @@ rm -rf "${BUILD_DIR}/Cueframe.app"
 
 MACOS_DIR="${APP_BUNDLE}/Contents/MacOS"
 RES_DIR="${APP_BUNDLE}/Contents/Resources"
+PLIST_PATH="${APP_BUNDLE}/Contents/Info.plist"
 mkdir -p "${RES_DIR}/ui" "${RES_DIR}/examples"
 
 echo "==> Bundling cueframe_cli, app icon, UI assets, and example decks..."
@@ -39,6 +62,29 @@ ditto --norsrc "${ROOT_DIR}/ui" "${RES_DIR}/ui"
 cp "${ROOT_DIR}/examples/hpc_strong_scaling.deck.json" "${RES_DIR}/examples/"
 ditto --norsrc "${ROOT_DIR}/examples/benchmarks" "${RES_DIR}/examples/benchmarks"
 ditto --norsrc "${ROOT_DIR}/examples/slides" "${RES_DIR}/examples/slides"
+
+echo "==> Verifying bundled UI matches repository revision ${GIT_COMMIT_SHORT} byte-for-byte..."
+if ! diff -rq "${ROOT_DIR}/ui" "${RES_DIR}/ui"; then
+  echo "ERROR: Bundled UI directory differs from repository UI!"
+  exit 1
+fi
+UI_TREE_SHA256="$(cd "${RES_DIR}/ui" && find . -type f | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256 | awk '{print $1}')"
+echo "  [OK] UI revision parity verified (tree SHA-256: ${UI_TREE_SHA256})"
+
+# Embed git commit provenance directly into Info.plist and UI revision metadata
+/usr/libexec/PlistBuddy -c "Delete :CueframeGitCommit" "${PLIST_PATH}" >/dev/null 2>&1 || true
+/usr/libexec/PlistBuddy -c "Add :CueframeGitCommit string ${GIT_COMMIT_FULL}" "${PLIST_PATH}"
+/usr/libexec/PlistBuddy -c "Delete :CueframeUITreeSHA256" "${PLIST_PATH}" >/dev/null 2>&1 || true
+/usr/libexec/PlistBuddy -c "Add :CueframeUITreeSHA256 string ${UI_TREE_SHA256}" "${PLIST_PATH}"
+
+cat > "${RES_DIR}/ui/build_revision.json" <<EOF
+{
+  "git_commit": "${GIT_COMMIT_FULL}",
+  "git_short": "${GIT_COMMIT_SHORT}",
+  "ui_tree_sha256": "${UI_TREE_SHA256}",
+  "built_at_utc": "${BUILT_AT_UTC}"
+}
+EOF
 
 if [[ -f "${ROOT_DIR}/models/ggml-base.bin" ]]; then
   echo "==> Bundling local Whisper Metal model (ggml-base.bin)..."
@@ -57,27 +103,69 @@ for bin in "${MACOS_DIR}/Cueframe" "${MACOS_DIR}/cueframe_cli"; do
   echo "  [OK] $(basename "${bin}") links strictly against Apple System Frameworks & /usr/lib"
 done
 
-echo "==> Cleaning extended attributes and ad-hoc code signing Cueframe.app (in /tmp)..."
+echo "==> Cleaning extended attributes and code signing Cueframe.app (in /tmp)..."
 find "${APP_BUNDLE}" -name '.DS_Store' -delete
 xattr -cr "${APP_BUNDLE}"
 
-codesign --force --sign - "${MACOS_DIR}/cueframe_cli"
-codesign --force --sign - "${APP_BUNDLE}"
-codesign --verify --deep --strict "${APP_BUNDLE}"
+SIGNING_MODE="ad-hoc"
+if [[ -n "${CUEFRAME_CODESIGN_IDENTITY:-}" ]]; then
+  SIGNING_MODE="developer-id"
+  echo "  Signing with Developer ID: ${CUEFRAME_CODESIGN_IDENTITY}"
+  codesign --force --options runtime --timestamp --sign "${CUEFRAME_CODESIGN_IDENTITY}" "${MACOS_DIR}/cueframe_cli"
+  codesign --force --options runtime --timestamp --sign "${CUEFRAME_CODESIGN_IDENTITY}" "${APP_BUNDLE}"
+  codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}"
+else
+  echo "  [WARN] CUEFRAME_CODESIGN_IDENTITY not set — using local ad-hoc signing (not notarized)."
+  codesign --force --sign - "${MACOS_DIR}/cueframe_cli"
+  codesign --force --sign - "${APP_BUNDLE}"
+  codesign --verify --deep --strict "${APP_BUNDLE}"
+fi
 
-echo "==> Creating Cueframe-arm64.dmg..."
+DMG_NAME="Cueframe-arm64-${GIT_COMMIT_SHORT}.dmg"
+echo "==> Creating ${DMG_NAME}..."
 DMG_STAGE="${WORK_DIR}/dmg_stage"
 mkdir -p "${DMG_STAGE}"
 ditto --norsrc "${APP_BUNDLE}" "${DMG_STAGE}/Cueframe.app"
 ln -s /Applications "${DMG_STAGE}/Applications"
-hdiutil create -volname "Cueframe" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${WORK_DIR}/Cueframe-arm64.dmg"
+hdiutil create -volname "Cueframe" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${WORK_DIR}/${DMG_NAME}"
+
+if [[ "${SIGNING_MODE}" == "developer-id" ]]; then
+  codesign --force --timestamp --sign "${CUEFRAME_CODESIGN_IDENTITY}" "${WORK_DIR}/${DMG_NAME}"
+  if [[ -n "${CUEFRAME_NOTARY_PROFILE:-}" ]]; then
+    echo "==> Submitting ${DMG_NAME} for Apple Notarization (profile: ${CUEFRAME_NOTARY_PROFILE})..."
+    xcrun notarytool submit "${WORK_DIR}/${DMG_NAME}" \
+      --keychain-profile "${CUEFRAME_NOTARY_PROFILE}" \
+      --wait
+    xcrun stapler staple "${WORK_DIR}/${DMG_NAME}"
+    xcrun stapler validate "${WORK_DIR}/${DMG_NAME}"
+    SIGNING_MODE="developer-id+notarized"
+  else
+    echo "  [WARN] CUEFRAME_NOTARY_PROFILE not set — skipping notarization."
+  fi
+fi
+
+DMG_SHA256="$(shasum -a 256 "${WORK_DIR}/${DMG_NAME}" | awk '{print $1}')"
 
 rm -rf "${DIST_DIR}"
 mkdir -p "${DIST_DIR}"
 ditto --norsrc "${APP_BUNDLE}" "${DIST_DIR}/Cueframe.app"
-cp "${WORK_DIR}/Cueframe-arm64.dmg" "${DIST_DIR}/Cueframe-arm64.dmg"
+cp "${WORK_DIR}/${DMG_NAME}" "${DIST_DIR}/${DMG_NAME}"
+cp "${WORK_DIR}/${DMG_NAME}" "${DIST_DIR}/Cueframe-arm64.dmg"
+
+cat > "${DIST_DIR}/BUILD_MANIFEST.txt" <<EOF
+Cueframe macOS Release Build Manifest
+-------------------------------------
+Git Commit      : ${GIT_COMMIT_FULL}
+Short Commit    : ${GIT_COMMIT_SHORT}
+Built At (UTC)  : ${BUILT_AT_UTC}
+UI Tree SHA-256 : ${UI_TREE_SHA256}
+Signing Mode    : ${SIGNING_MODE}
+DMG File        : ${DMG_NAME}
+DMG SHA-256     : ${DMG_SHA256}
+EOF
 
 echo ""
-echo "DONE (Universal M1–M5+ | macOS 13.0+ | Zero External Dependencies):"
+echo "DONE (Universal M1–M5+ | macOS 13.0+ | Commit ${GIT_COMMIT_SHORT} | ${SIGNING_MODE}):"
 echo "  App Bundle : ${DIST_DIR}/Cueframe.app"
-echo "  DMG Image  : ${DIST_DIR}/Cueframe-arm64.dmg"
+echo "  DMG Image  : ${DIST_DIR}/${DMG_NAME} (+ Cueframe-arm64.dmg)"
+echo "  Manifest   : ${DIST_DIR}/BUILD_MANIFEST.txt"

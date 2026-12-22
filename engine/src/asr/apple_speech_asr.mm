@@ -250,6 +250,58 @@ void AppleSpeechAsr::stop() noexcept {
   }
 }
 
+std::string AppleSpeechAsr::set_language(std::string_view lang) {
+  if (!impl_) {
+    return "Apple Speech engine is not initialized.";
+  }
+  @autoreleasepool {
+    std::string target_locale;
+    if (lang == "it" || lang == "it-IT" || lang == "it_IT") {
+      target_locale = "it-IT";
+    } else if (lang == "en" || lang == "en-US" || lang == "en_US") {
+      target_locale = "en-US";
+    } else if (lang.empty() || lang == "auto") {
+      NSString* cur = [[NSLocale currentLocale] localeIdentifier];
+      target_locale = (cur != nil && cur.length > 0) ? std::string([cur UTF8String]) : "en-US";
+    } else {
+      target_locale = std::string(lang);
+    }
+
+    NSString* ns_loc = [NSString stringWithUTF8String:target_locale.c_str()];
+    NSLocale* locale = [[NSLocale alloc] initWithLocaleIdentifier:ns_loc];
+    SFSpeechRecognizer* next_rec = [[SFSpeechRecognizer alloc] initWithLocale:locale];
+    if (next_rec == nil || !next_rec.isAvailable) {
+      return "Apple Speech recognizer unavailable for locale '" + target_locale + "'.";
+    }
+    if (impl_->require_on_device && !next_rec.supportsOnDeviceRecognition) {
+      return "Offline Apple Speech model for '" + target_locale +
+             "' is not installed (System Settings -> Keyboard -> Dictation Languages).";
+    }
+
+    std::lock_guard<std::mutex> lock(impl_->mtx);
+    if (impl_->callback_queue != nil) {
+      next_rec.queue = impl_->callback_queue;
+    }
+    impl_->teardown_session_locked();
+    impl_->locale_id = target_locale;
+    impl_->recognizer = next_rec;
+    impl_->pending_tokens.clear();
+    impl_->last_emitted_text.clear();
+    if (impl_->running.load(std::memory_order_acquire)) {
+      impl_->begin_recognition_session_locked();
+    }
+    return {};
+  }
+}
+
+std::string AppleSpeechAsr::locale_id() const {
+  if (!impl_) {
+    return {};
+  }
+  std::lock_guard<std::mutex> lock(impl_->mtx);
+  return impl_->locale_id;
+}
+
 void AppleSpeechAsr::set_slide_hotwords(std::span<const std::string> hotwords) {
   @autoreleasepool {
     std::lock_guard<std::mutex> lock(impl_->mtx);

@@ -29,7 +29,7 @@
   <key>NSMicrophoneUsageDescription</key>
   <string>Cueframe listens locally on your Mac to trigger slide animations and charts in real time. Audio never leaves your device.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
-  <string>Cueframe uses on-device speech recognition to match your spoken cues with slide elements with sub-150ms latency.</string>
+  <string>Cueframe uses on-device speech recognition to match your spoken cues with slide elements locally.</string>
   <key>NSAppleEventsUsageDescription</key>
   <string>Cueframe optionally asks Keynote or PowerPoint to export .pptx presentations into high-fidelity vector PDFs locally.</string>
   <key>NSAppTransportSecurity</key>

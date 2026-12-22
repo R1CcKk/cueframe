@@ -259,6 +259,12 @@ CUEFRAME_TEST(slide_navigator_digression_safety_time_crunch_and_qa_jump) {
   nav.index_deck(deck);
   nav.on_slide_entered(0U, 1000);
 
+  // Beta default safety: voice auto-advance MUST start disabled until explicitly enabled!
+  CF_REQUIRE(!nav.auto_advance_enabled());
+  CF_REQUIRE(nav.evaluate_utterance("next slide", true, 1500).kind ==
+             cueframe::state::NavigationKind::kNone);
+  nav.set_auto_advance_enabled(true);
+
   // 1) Before visiting final target, natural bridge MUST NOT advance (still explaining slide 1!)
   CF_REQUIRE(!nav.is_armed_for_next(2000));
   CF_REQUIRE(nav.evaluate_utterance("ora vediamo i dettagli", true, 2000).kind ==

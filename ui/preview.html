@@ -39,6 +39,10 @@
                 <span>Import PPTX / PDF…</span>
                 <span class="popover-kbd mono">&#8984;O</span>
               </button>
+              <button class="popover-item" id="btn-menu-update-deck" type="button" role="menuitem">
+                <span>Update Deck (Keep Cues)…</span>
+                <span class="popover-kbd mono">Rev</span>
+              </button>
               <div class="popover-sep"></div>
               <button class="popover-item" id="btn-save-deck" type="button" role="menuitem">
                 <span id="save-deck-label">Save Deck</span>
@@ -111,15 +115,23 @@
                 </select>
               </div>
               <div class="audio-device-box">
-                <label class="audio-field-lbl" for="audio-lang-select">Speech Language</label>
+                <div class="audio-lang-hdr">
+                  <label class="audio-field-lbl" for="audio-lang-select">Speech Language</label>
+                  <span class="metric mono" id="audio-lang-effective">Active: auto</span>
+                </div>
                 <select class="audio-device-select" id="audio-lang-select">
                   <option value="auto">Auto-detect (EN / IT)</option>
                   <option value="en">English</option>
                   <option value="it">Italiano</option>
                 </select>
+                <span class="audio-lang-note is-hidden" id="audio-lang-note"></span>
               </div>
               <div class="popover-sep"></div>
               <div class="audio-pop-controls">
+                <button class="audio-ctrl-btn" id="btn-voice-rehearsal" type="button">
+                  <span>60s Live Voice Check</span>
+                  <span class="audio-ctrl-state mono">TEST</span>
+                </button>
                 <button class="audio-ctrl-btn" id="btn-calibrate-noise" type="button">
                   <span id="noise-calib-text">Calibrate Room Noise (2s)</span>
                   <span class="audio-ctrl-state mono">AUTO</span>
@@ -128,9 +140,9 @@
                   <span>Voice Listening</span>
                   <span class="audio-ctrl-state mono" id="status-text">LIVE</span>
                 </button>
-                <button class="audio-ctrl-btn is-active" id="auto-advance-toggle" type="button">
+                <button class="audio-ctrl-btn" id="auto-advance-toggle" type="button">
                   <span>Auto-Slide Navigation</span>
-                  <span class="audio-ctrl-state mono" id="auto-advance-state">ON</span>
+                  <span class="audio-ctrl-state mono" id="auto-advance-state">OFF</span>
                 </button>
               </div>
               <div class="audio-pop-hint">
@@ -177,6 +189,7 @@
                 Cancel
               </button>
             </div>
+            <span class="import-provenance-badge mono is-hidden" id="import-provenance-badge"></span>
             <span class="studio-status" id="studio-status">Drop a .pptx or .pdf presentation</span>
           </div>
         </div>
@@ -350,6 +363,12 @@
             class="is-hidden"
             accept=".pdf,.pptx,.csv,.cpp,.cc,.cu,.h,.hpp,.py,.rs,.js,.ts,.txt"
           />
+          <input
+            type="file"
+            id="update-deck-input"
+            class="is-hidden"
+            accept=".pdf,.pptx"
+          />
           <div class="section-label" id="slides-count-label">SLIDES</div>
           <div id="slides-list" class="slides-list"></div>
         </aside>
@@ -382,6 +401,14 @@
 
             <!-- Interactive Studio Inspector (shown in EDIT mode) -->
             <div class="edit-inspector" id="edit-inspector">
+              <div class="inline-chart-controls is-hidden" id="ed-chart-picker-row">
+                <div class="inline-chart-hdr">
+                  <span class="field-key" id="ed-chart-picker-label">SLIDE CHARTS</span>
+                  <span class="metric mono" id="ed-chart-supported-note">Bar &amp; Line</span>
+                </div>
+                <select class="ed-input" id="ed-chart-picker" aria-label="Select chart on slide"></select>
+              </div>
+
               <div class="chart-offer-box is-hidden" id="chart-offer-box">
                 <div class="chart-offer-title" id="chart-offer-title">
                   Embedded Chart Detected
@@ -708,6 +735,9 @@
               <span class="metric" id="asr-engine-label">Local</span>
             </div>
             <ul class="preflight-list is-hidden" id="preflight-list"></ul>
+            <button class="studio-btn is-subtle is-compact preflight-rehearsal-btn" id="btn-preflight-rehearsal" type="button">
+              Run 60s Live Voice Check
+            </button>
             <div class="kbd-hint">1–9 Cue · C Calibrate · ←/→ Slide · 0 Overview · Space Freeze</div>
           </div>
         </aside>
@@ -790,7 +820,10 @@
                     </select>
                   </div>
                   <div class="settings-row">
-                    <label class="settings-label" for="settings-audio-lang-select">Speech Language</label>
+                    <div class="settings-label-stack">
+                      <label class="settings-label" for="settings-audio-lang-select">Speech Language</label>
+                      <span class="settings-hint mono" id="settings-audio-lang-effective">Active: auto</span>
+                    </div>
                     <select class="audio-device-select settings-select" id="settings-audio-lang-select">
                       <option value="auto">Auto-detect (EN / IT)</option>
                       <option value="en">English</option>
@@ -816,8 +849,8 @@
                       <span class="settings-label">Hands-Free Auto-Slide</span>
                       <span class="settings-hint">Advance on End-of-Slide bridges &amp; Q&amp;A voice jumps</span>
                     </div>
-                    <button class="hub-btn is-primary" id="settings-auto-advance-toggle" type="button">
-                      ON
+                    <button class="hub-btn is-secondary" id="settings-auto-advance-toggle" type="button">
+                      OFF
                     </button>
                   </div>
                   <div class="settings-row">
@@ -840,7 +873,7 @@
                   </div>
                   <div class="settings-row">
                     <span class="settings-label">Speech Engine</span>
-                    <span class="settings-val mono">Whisper.cpp · Apple Metal GPU</span>
+                    <span class="settings-val mono" id="settings-asr-engine-val">Whisper.cpp · Apple Metal GPU</span>
                   </div>
                 </div>
               </div>
@@ -924,6 +957,56 @@
           <div class="import-overlay-title" id="import-overlay-title">Importing presentation…</div>
           <div class="import-overlay-sub" id="import-overlay-sub">
             Rendering slides &amp; analyzing embedded charts locally
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Reconnect Banner (visible if engine briefly disconnects during presentation) -->
+      <div class="engine-reconnect-banner is-hidden" id="engine-reconnect-banner" role="alert">
+        <span class="reconnect-dot" aria-hidden="true"></span>
+        <span id="engine-reconnect-text">Engine disconnected — reconnecting automatically… Keyboard navigation remains active.</span>
+      </div>
+
+      <!-- Update Deck (Keep Cues) Review Modal -->
+      <div class="cf-modal-backdrop is-hidden" id="update-deck-modal" role="dialog" aria-modal="true" aria-labelledby="update-modal-title">
+        <div class="cf-modal-card">
+          <div class="cf-modal-hdr">
+            <div>
+              <h2 class="cf-modal-title" id="update-modal-title">Update Deck (Keep Cues)</h2>
+              <p class="cf-modal-sub" id="update-modal-sub">Review matched slides and cues before applying this revision.</p>
+            </div>
+            <span class="import-provenance-badge mono" id="update-modal-renderer"></span>
+          </div>
+          <div class="cf-modal-warn is-hidden" id="update-modal-warn"></div>
+          <div class="cf-modal-stats" id="update-modal-stats"></div>
+          <div class="cf-modal-list" id="update-modal-list"></div>
+          <div class="cf-modal-footer">
+            <button class="hub-btn is-secondary" id="btn-update-cancel" type="button">Cancel</button>
+            <button class="hub-btn is-primary" id="btn-update-confirm" type="button">Apply Update</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 60-Second Guided Live Voice Check Modal -->
+      <div class="cf-modal-backdrop is-hidden" id="rehearsal-modal" role="dialog" aria-modal="true" aria-labelledby="rehearsal-modal-title">
+        <div class="cf-modal-card rehearsal-card">
+          <div class="cf-modal-hdr">
+            <div>
+              <h2 class="cf-modal-title" id="rehearsal-modal-title">60s Live Voice Check</h2>
+              <p class="cf-modal-sub" id="rehearsal-modal-sub">Speak your cues naturally using the live microphone to verify triggers before presenting.</p>
+            </div>
+            <div class="rehearsal-timer-badge mono" id="rehearsal-timer">01:00</div>
+          </div>
+          <div class="rehearsal-live-strip">
+            <span class="metric mono" id="rehearsal-mic-label">MIC [........]</span>
+            <span class="metric mono" id="rehearsal-lang-label">LANG: auto</span>
+            <span class="rehearsal-transcript" id="rehearsal-transcript">Click Start 60s Check and speak any cue trigger…</span>
+          </div>
+          <div class="cf-modal-stats" id="rehearsal-stats"></div>
+          <div class="cf-modal-list" id="rehearsal-list"></div>
+          <div class="cf-modal-footer">
+            <button class="hub-btn is-secondary" id="btn-rehearsal-close" type="button">Close</button>
+            <button class="hub-btn is-primary" id="btn-rehearsal-toggle" type="button">Start 60s Check</button>
           </div>
         </div>
       </div>

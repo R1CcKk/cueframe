@@ -98,7 +98,7 @@
     const wps = Array.isArray(tr.waypoints) ? JSON.stringify(tr.waypoints) : "";
     const xr = Array.isArray(tr.x_range) ? tr.x_range.join("..") : "";
     const sb = Array.isArray(tr.selected_bars) ? tr.selected_bars.join(",") : "";
-    return `${t.id}|${tr.action}|${tr.zoom || 1}|${tr.duration_ms || ""}|${tr.dim_opacity ?? ""}|${
+    return `${t.id}|${tr.action}|${tr.chart_id || ""}|${tr.zoom || 1}|${tr.duration_ms || ""}|${tr.dim_opacity ?? ""}|${
       tr.feather ?? ""
     }|${tr.accent_color || ""}|${tr.mask_color || ""}|${tr.caption || ""}|${
       tr.threshold_y ?? ""
@@ -221,11 +221,20 @@
         return num.toFixed(1);
       }
 
-      // In-Place Original-Slide Animated Chart Layer (pixel-locked to measured PDF plot_region:
-      // leaves original PowerPoint titles, Y-ticks, X-labels, and captions 100% untouched!)
-      let inlineChartCtrl = null;
-      if (el.inline_chart && el.inline_chart.region && Array.isArray(el.inline_chart.values)) {
-        const ic = el.inline_chart;
+      // In-Place Original-Slide Animated Chart Layer(s) — supports multiple charts on the SAME slide!
+      // Pixel-locked to measured PDF plot_region: leaves original PowerPoint text 100% untouched.
+      const inlineChartsList =
+        Array.isArray(el.inline_charts) && el.inline_charts.length > 0
+          ? el.inline_charts
+          : el.inline_chart
+            ? [el.inline_chart]
+            : [];
+      const inlineChartCtrls = [];
+      inlineChartsList.forEach((ic, icIdx) => {
+        if (!ic || !ic.region || !Array.isArray(ic.values)) {
+          return;
+        }
+        const chartId = ic.chart_id || `chart-${icIdx + 1}`;
         const reg = ic.region;
         const hasMeasuredPlot = Boolean(ic.plot_region && ic.plot_region.w > 0.05 && ic.plot_region.h > 0.05);
 
@@ -381,7 +390,8 @@
         svg.appendChild(gChart);
 
         let chartRaf = null;
-        inlineChartCtrl = {
+        inlineChartCtrls.push({
+          chartId,
           region: reg,
           animateForTarget(activeTarget) {
             if (chartRaf !== null) {
@@ -657,8 +667,8 @@
             };
             chartRaf = requestAnimationFrame(step);
           },
-        };
-      }
+        });
+      });
 
       // Dedicated Zero-Spoiler Reveal Curtain layer (hides chosen regions until spoken!)
       const curtainLayer = svgEl("g", { class: "curtain-layer" });
@@ -1162,9 +1172,7 @@
           // Re-cover any reveal curtains when user resets to Overview (0)
           revealedCurtains.clear();
           curtainNodes.forEach((_, cid) => setCurtainState(cid, false, 420));
-          if (inlineChartCtrl) {
-            inlineChartCtrl.animateForTarget(null);
-          }
+          inlineChartCtrls.forEach((ctrl) => ctrl.animateForTarget(null));
           animateCameraTo("translate3d(0%, 0%, 0) scale(1)", 740);
           return;
         }
@@ -1184,24 +1192,33 @@
         spotBlurNode.setAttribute("stdDeviation", String(featherVal));
         const accentCol = tr.accent_color || "#38BDF8";
 
-        // 1. In-Place Animated Chart filters
-        const isInlineChartCue =
-          inlineChartCtrl &&
-          (tr.action === "trace_segment" ||
-            tr.action === "callout_delta" ||
-            tr.action === "isolate_series" ||
-            tr.action === "threshold_line" ||
-            tr.action === "delta_bracket");
-        if (inlineChartCtrl) {
-          inlineChartCtrl.animateForTarget(isInlineChartCue ? activeTarget : null);
+        // 1. In-Place Animated Chart filters (routes by chart_id when multiple charts exist on slide)
+        const isChartActionKind =
+          tr.action === "trace_segment" ||
+          tr.action === "callout_delta" ||
+          tr.action === "isolate_series" ||
+          tr.action === "threshold_line" ||
+          tr.action === "delta_bracket";
+        let matchedChartCtrl = null;
+        if (isChartActionKind && inlineChartCtrls.length > 0) {
+          const wantedId = tr.chart_id || "chart-1";
+          matchedChartCtrl =
+            inlineChartCtrls.find((c) => c.chartId === wantedId) || inlineChartCtrls[0];
         }
+        const isInlineChartCue = Boolean(matchedChartCtrl);
+        inlineChartCtrls.forEach((ctrl) => {
+          ctrl.animateForTarget(ctrl === matchedChartCtrl ? activeTarget : null);
+        });
 
         if (isInlineChartCue) {
           const requestedZoom = Number(tr.zoom) || 1.0;
           if (requestedZoom > 1.05) {
-            animateSpotTo(inlineChartCtrl.region, durMs);
+            animateSpotTo(matchedChartCtrl.region, durMs);
             animateDimOpacityTo(dimStrength, durMs);
-            animateCameraTo(computeClampedCameraTransform(inlineChartCtrl.region, requestedZoom), durMs);
+            animateCameraTo(
+              computeClampedCameraTransform(matchedChartCtrl.region, requestedZoom),
+              durMs
+            );
           } else {
             animateDimOpacityTo(0, 520);
             currentSpotRect.initialized = false;
