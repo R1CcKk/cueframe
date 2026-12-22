@@ -226,6 +226,13 @@
 
           <!-- Tab 2: Charts -->
           <div class="ribbon-panel is-hidden" data-ribbon-panel="charts">
+            <button class="ribbon-btn" id="btn-chart-animate-ribbon" type="button">
+              <span class="rb-icon">&#9654;</span>
+              <span class="rb-copy">
+                <span class="rb-title" id="rb-chart-animate-title">Animate Chart</span>
+                <span class="rb-sub" id="rb-chart-animate-sub">Enable in-place bars</span>
+              </span>
+            </button>
             <button class="ribbon-btn" id="btn-chart-base-ribbon" type="button">
               <span class="rb-icon">&#9634;</span>
               <span class="rb-copy">
@@ -375,6 +382,15 @@
                 </div>
               </div>
 
+              <div class="inline-chart-controls is-hidden" id="ed-chart-reopen-bar">
+                <div class="inline-chart-hdr">
+                  <span class="field-key">SLIDE CHART AVAILABLE</span>
+                  <button class="studio-btn is-primary is-compact" id="btn-chart-reopen" type="button">
+                    Animate Slide Chart
+                  </button>
+                </div>
+              </div>
+
               <div class="detect-review-box is-hidden" id="detect-review-box">
                 <div class="detect-review-title" id="detect-review-title">
                   M2 Detected Regions
@@ -391,7 +407,12 @@
               </div>
 
               <div class="inline-chart-controls is-hidden" id="ed-inline-chart-bar">
-                <div class="field-key">SLIDE CHART CONTROLS</div>
+                <div class="inline-chart-hdr">
+                  <span class="field-key">SLIDE CHART CONTROLS</span>
+                  <button class="studio-btn is-subtle is-compact" id="btn-chart-disable" type="button">
+                    Make Static
+                  </button>
+                </div>
                 <div class="ed-row-2">
                   <button class="studio-btn is-subtle is-compact" id="btn-chart-base-toggle" type="button">
                     Base: Empty Axes
@@ -607,8 +628,19 @@
               </div>
             </div>
 
-            <!-- Read-Only Live Telemetry (shown in PRESENTER mode) -->
+            <!-- Read-Only Live Telemetry + Next Slide Preview (shown strictly in PRESENTER mode) -->
             <div class="presenter-inspector" id="presenter-inspector">
+              <div class="presenter-next-card" id="presenter-next-card" role="button" tabindex="0" title="Click to advance to next slide">
+                <div class="presenter-next-hdr">
+                  <span class="field-key">Next Slide</span>
+                  <span class="presenter-next-num mono" id="presenter-next-num">—</span>
+                </div>
+                <div class="presenter-next-thumb" id="presenter-next-thumb">
+                  <span class="presenter-next-end mono">END OF PRESENTATION</span>
+                </div>
+                <div class="presenter-next-title" id="presenter-next-title">—</div>
+              </div>
+
               <div class="field">
                 <span class="field-key">Active Cue</span>
                 <span class="field-val" id="insp-id">Overview (full slide)</span>
@@ -651,32 +683,191 @@
       </main>
       <div class="slide-jump-hud mono is-hidden" id="slide-jump-hud"></div>
 
-      <!-- Project Hub Home Overlay (manage .cfm presentations, drag & drop new PPTX/PDF) -->
-      <section class="project-hub is-hidden" id="project-hub" aria-label="Projects Home">
-        <div class="hub-container">
-          <div class="hub-header">
-            <div class="hub-title-block">
-              <div class="hub-brand-row">
-                <svg class="hub-logo-svg" viewBox="0 0 100 70" aria-hidden="true">
-                  <polygon points="0,0 72,0 39,49 0,49" fill="#2563eb"></polygon>
-                  <polygon points="68,19 100,19 100,70 34,70" fill="#2563eb"></polygon>
-                </svg>
-                <h1 class="hub-title">Cueframe Projects</h1>
-              </div>
-              <span class="hub-subtitle mono" id="hub-workspace-path">~/Documents/Cueframe</span>
+      <!-- Project Hub Home Overlay (Projects, Settings, Voice & Shortcuts) -->
+      <section class="project-hub is-hidden" id="project-hub" aria-label="Cueframe Home">
+        <div class="hub-shell">
+          <aside class="hub-sidebar">
+            <nav class="hub-nav" aria-label="Home Sections">
+              <button class="hub-nav-btn is-active" data-hub-tab="projects" type="button">
+                Projects
+              </button>
+              <button class="hub-nav-btn" data-hub-tab="settings" type="button">
+                Settings
+              </button>
+              <button class="hub-nav-btn" data-hub-tab="guide" type="button">
+                Voice &amp; Shortcuts
+              </button>
+            </nav>
+            <div class="hub-sidebar-footer">
+              <div class="hub-footer-title">Local-First Engine</div>
+              <div class="hub-footer-sub mono">Apple Metal · Zero Cloud</div>
             </div>
-            <div class="hub-actions">
-              <button class="hub-btn is-secondary" id="btn-hub-close" type="button">
-                Back to Editor
-              </button>
-              <button class="hub-btn is-primary" id="btn-hub-import" type="button">
-                + Import PPTX / PDF
-              </button>
+          </aside>
+
+          <div class="hub-main">
+            <!-- Section 1: Projects Grid -->
+            <div class="hub-section" id="hub-panel-projects" data-hub-panel="projects">
+              <div class="hub-header">
+                <div class="hub-title-block">
+                  <div class="hub-brand-row">
+                    <svg class="hub-logo-svg" viewBox="0 0 100 70" aria-hidden="true">
+                      <polygon points="0,0 72,0 39,49 0,49" fill="#2563eb"></polygon>
+                      <polygon points="68,19 100,19 100,70 34,70" fill="#2563eb"></polygon>
+                    </svg>
+                    <h1 class="hub-title">Projects</h1>
+                  </div>
+                  <span class="hub-subtitle mono" id="hub-workspace-path">~/Documents/Cueframe</span>
+                </div>
+                <div class="hub-actions">
+                  <input
+                    class="hub-search-input"
+                    id="hub-search-input"
+                    type="search"
+                    placeholder="Filter projects…"
+                    aria-label="Filter projects"
+                  />
+                  <button class="hub-btn is-primary" id="btn-hub-import" type="button">
+                    + Import PPTX / PDF
+                  </button>
+                </div>
+              </div>
+
+              <div class="hub-status-bar is-hidden" id="hub-status-bar"></div>
+              <div class="hub-grid" id="hub-projects-grid"></div>
+            </div>
+
+            <!-- Section 2: Application Settings -->
+            <div class="hub-section is-hidden" id="hub-panel-settings" data-hub-panel="settings">
+              <div class="hub-header">
+                <div class="hub-title-block">
+                  <h1 class="hub-title">Settings</h1>
+                  <span class="hub-subtitle">Configure microphone, room noise gate, voice navigation, and appearance</span>
+                </div>
+              </div>
+
+              <div class="settings-grid">
+                <div class="settings-card">
+                  <h2 class="settings-card-title">Audio &amp; Microphone</h2>
+                  <p class="settings-card-desc">Choose your input microphone and calibrate the noise gate for your lecture hall or room.</p>
+                  <div class="settings-row">
+                    <label class="settings-label" for="settings-audio-device-select">Input Microphone</label>
+                    <select class="audio-device-select settings-select" id="settings-audio-device-select">
+                      <option value="">System Default Microphone</option>
+                    </select>
+                  </div>
+                  <div class="settings-row">
+                    <div class="settings-label-stack">
+                      <span class="settings-label">Room Noise Gate</span>
+                      <span class="settings-val mono" id="settings-noise-gate-label">0.010 RMS</span>
+                    </div>
+                    <button class="hub-btn is-secondary" id="settings-calibrate-noise" type="button">
+                      <span id="settings-noise-calib-text">Calibrate Room Noise (2s)</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="settings-card">
+                  <h2 class="settings-card-title">Presentation &amp; Voice</h2>
+                  <p class="settings-card-desc">Control hands-free voice slide progression and default stage theme.</p>
+                  <div class="settings-row">
+                    <div class="settings-label-stack">
+                      <span class="settings-label">Hands-Free Auto-Slide</span>
+                      <span class="settings-hint">Advance on End-of-Slide bridges &amp; Q&amp;A voice jumps</span>
+                    </div>
+                    <button class="hub-btn is-primary" id="settings-auto-advance-toggle" type="button">
+                      ON
+                    </button>
+                  </div>
+                  <div class="settings-row">
+                    <div class="settings-label-stack">
+                      <span class="settings-label">Default Stage Theme</span>
+                      <span class="settings-hint">Used for code &amp; chart slides</span>
+                    </div>
+                    <button class="hub-btn is-secondary" id="settings-theme-toggle" type="button">
+                      Dark Stage
+                    </button>
+                  </div>
+                </div>
+
+                <div class="settings-card">
+                  <h2 class="settings-card-title">Workspace &amp; Privacy</h2>
+                  <p class="settings-card-desc">All projects (.cfm) and audio processing stay 100% on your Mac. No account required.</p>
+                  <div class="settings-row">
+                    <span class="settings-label">Projects Folder</span>
+                    <span class="settings-val mono" id="settings-workspace-path">~/Documents/Cueframe</span>
+                  </div>
+                  <div class="settings-row">
+                    <span class="settings-label">Speech Engine</span>
+                    <span class="settings-val mono">Whisper.cpp · Apple Metal GPU</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Section 3: Voice Commands & Shortcuts Guide -->
+            <div class="hub-section is-hidden" id="hub-panel-guide" data-hub-panel="guide">
+              <div class="hub-header">
+                <div class="hub-title-block">
+                  <h1 class="hub-title">Voice &amp; Shortcuts</h1>
+                  <span class="hub-subtitle">Hands-free presentation commands (English &amp; Italian) and presenter keys</span>
+                </div>
+              </div>
+
+              <div class="settings-grid">
+                <div class="settings-card">
+                  <h2 class="settings-card-title">Hands-Free Voice Commands</h2>
+                  <div class="guide-list">
+                    <div class="guide-row">
+                      <span class="guide-cmd mono">"go to page 4" / "vai a pagina 4"</span>
+                      <span class="guide-desc">Jump directly to any slide number</span>
+                    </div>
+                    <div class="guide-row">
+                      <span class="guide-cmd mono">"back to Gini" / "torniamo a …"</span>
+                      <span class="guide-desc">Q&amp;A topic jump across all slides</span>
+                    </div>
+                    <div class="guide-row">
+                      <span class="guide-cmd mono">"moving on" / "andiamo avanti"</span>
+                      <span class="guide-desc">Advance naturally once slide is READY</span>
+                    </div>
+                    <div class="guide-row">
+                      <span class="guide-cmd mono">"next slide" / "saltiamo questa"</span>
+                      <span class="guide-desc">Time-crunch skip even before finishing cues</span>
+                    </div>
+                    <div class="guide-row">
+                      <span class="guide-cmd mono">"go back" / "torna indietro"</span>
+                      <span class="guide-desc">Undo and return to previous slide</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="settings-card">
+                  <h2 class="settings-card-title">Keyboard Shortcuts</h2>
+                  <div class="guide-list">
+                    <div class="guide-row">
+                      <span class="guide-cmd mono">Cmd + Return</span>
+                      <span class="guide-desc">Start Presentation (Dual-Monitor aware)</span>
+                    </div>
+                    <div class="guide-row">
+                      <span class="guide-cmd mono">G + Number + Enter</span>
+                      <span class="guide-desc">Jump to slide number (Presenter only)</span>
+                    </div>
+                    <div class="guide-row">
+                      <span class="guide-cmd mono">1 – 9 / 0</span>
+                      <span class="guide-desc">Trigger cue 1–9 / Reset to Overview</span>
+                    </div>
+                    <div class="guide-row">
+                      <span class="guide-cmd mono">Space</span>
+                      <span class="guide-desc">Freeze / Resume voice listening</span>
+                    </div>
+                    <div class="guide-row">
+                      <span class="guide-cmd mono">Cmd + Z / Cmd + S</span>
+                      <span class="guide-desc">Undo edit / Save portable .cfm</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
-
-          <div class="hub-status-bar is-hidden" id="hub-status-bar"></div>
-          <div class="hub-grid" id="hub-projects-grid"></div>
         </div>
       </section>
     </div>

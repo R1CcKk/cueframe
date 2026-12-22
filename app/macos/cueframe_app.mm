@@ -21,6 +21,23 @@
 #define CUEFRAME_DEFAULT_WHISPER_MODEL ""
 #endif
 
+// Custom NSWindow subclass that silences macOS AppKit's default NSBeep() when
+// presentation hotkeys (1-9, 0, C, G, arrows) handled in WKWebView bubble up.
+@interface CueframeWindow : NSWindow
+@end
+
+@implementation CueframeWindow
+- (void)keyDown:(NSEvent*)event {
+  (void)event;
+}
+- (void)noResponderFor:(SEL)eventSelector {
+  if (eventSelector == @selector(keyDown:)) {
+    return;
+  }
+  [super noResponderFor:eventSelector];
+}
+@end
+
 @interface CueframeAppDelegate
     : NSObject <NSApplicationDelegate, WKUIDelegate, WKScriptMessageHandler, NSWindowDelegate>
 @property(strong) NSWindow* mainWindow;
@@ -587,10 +604,10 @@
           ? (NSWindowStyleMaskBorderless | NSWindowStyleMaskResizable)
           : (NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable |
              NSWindowStyleMaskMiniaturizable);
-  NSWindow* win = [[NSWindow alloc] initWithContentRect:frame
-                                              styleMask:style
-                                                backing:NSBackingStoreBuffered
-                                                  defer:NO];
+  NSWindow* win = [[CueframeWindow alloc] initWithContentRect:frame
+                                                    styleMask:style
+                                                      backing:NSBackingStoreBuffered
+                                                        defer:NO];
   win.title = @"Cueframe — Audience Stage";
   win.releasedWhenClosed = NO;
   win.backgroundColor = [NSColor blackColor];
@@ -691,16 +708,23 @@
 
 - (void)applicationDidFinishLaunching:(NSNotification*)notification {
   (void)notification;
+  NSString* iconPath = [[NSBundle mainBundle] pathForResource:@"Cueframe" ofType:@"icns"];
+  if (iconPath != nil) {
+    NSImage* appIcon = [[NSImage alloc] initWithContentsOfFile:iconPath];
+    if (appIcon != nil) {
+      [NSApp setApplicationIconImage:appIcon];
+    }
+  }
   [self buildMenuBar];
 
   NSRect frame = NSMakeRect(80, 80, 1440, 900);
   NSWindowStyleMask style =
       NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
       NSWindowStyleMaskResizable;
-  NSWindow* win = [[NSWindow alloc] initWithContentRect:frame
-                                              styleMask:style
-                                                backing:NSBackingStoreBuffered
-                                                  defer:NO];
+  NSWindow* win = [[CueframeWindow alloc] initWithContentRect:frame
+                                                    styleMask:style
+                                                      backing:NSBackingStoreBuffered
+                                                        defer:NO];
   win.title = @"Cueframe";
   win.releasedWhenClosed = NO;
   win.backgroundColor = [NSColor colorWithRed:0.043 green:0.051 blue:0.063 alpha:1.0];

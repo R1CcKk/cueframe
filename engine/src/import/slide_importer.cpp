@@ -240,6 +240,7 @@ bool extract_zip_entries(std::span<const std::uint8_t> zip,
     }
     const bool interesting = (name.rfind("ppt/slides/", 0U) == 0U ||
                               name.rfind("ppt/charts/", 0U) == 0U ||
+                              name.find("/charts/") != std::string::npos ||
                               name == "ppt/presentation.xml");
     if (!interesting) {
       continue;
@@ -314,7 +315,15 @@ std::string extract_xml_attr(std::string_view xml, std::string_view tag_prefix,
   }
   const std::string_view tag_sv = xml.substr(pos, gt - pos);
   const std::string key = std::string(attr_name) + "=\"";
-  const std::size_t kpos = tag_sv.find(key);
+  std::size_t search_from = 0U;
+  std::size_t kpos = std::string_view::npos;
+  while ((kpos = tag_sv.find(key, search_from)) != std::string_view::npos) {
+    if (kpos == 0U || tag_sv[kpos - 1U] == ' ' || tag_sv[kpos - 1U] == '\t' ||
+        tag_sv[kpos - 1U] == '\n' || tag_sv[kpos - 1U] == '\r') {
+      break;
+    }
+    search_from = kpos + 1U;
+  }
   if (kpos == std::string_view::npos) {
     return {};
   }
@@ -324,6 +333,84 @@ std::string extract_xml_attr(std::string_view xml, std::string_view tag_prefix,
     return {};
   }
   return std::string(tag_sv.substr(vstart, vend - vstart));
+}
+
+// Resolves an OPC relationship Target from ppt/slides/_rels/slideN.xml.rels into a normalized
+// ZIP entry path, handling Desktop PowerPoint ("../charts/chart1.xml"), Office 365 / Keynote /
+// Google Slides ("/ppt/slides/charts/chart1.xml", "/ppt/charts/chart1.xml"), and relative paths.
+std::string resolve_slide_rel_target(std::string_view target) {
+  if (target.empty()) {
+    return {};
+  }
+  std::string norm;
+  norm.reserve(target.size());
+  for (const char c : target) {
+    norm.push_back(c == '\\' ? '/' : c);
+  }
+  std::vector<std::string> parts;
+  if (norm.front() != '/') {
+    parts.emplace_back("ppt");
+    parts.emplace_back("slides");
+  }
+  std::size_t pos = 0U;
+  while (pos < norm.size()) {
+    const std::size_t slash = norm.find('/', pos);
+    const std::string seg =
+        (slash == std::string::npos) ? norm.substr(pos) : norm.substr(pos, slash - pos);
+    pos = (slash == std::string::npos) ? norm.size() : (slash + 1U);
+    if (seg.empty() || seg == ".") {
+      continue;
+    }
+    if (seg == "..") {
+      if (parts.empty()) {
+        return {};
+      }
+      parts.pop_back();
+    } else {
+      parts.push_back(seg);
+    }
+  }
+  std::string out;
+  for (std::size_t i = 0U; i < parts.size(); ++i) {
+    if (i > 0U) {
+      out.push_back('/');
+    }
+    out += parts[i];
+  }
+  return out;
+}
+
+std::unordered_map<std::string, std::string> parse_slide_chart_rels(std::string_view rels_xml) {
+  std::unordered_map<std::string, std::string> rid_to_chart;
+  std::size_t rp = 0U;
+  while (rp < rels_xml.size()) {
+    const std::size_t rtag = rels_xml.find("<Relationship ", rp);
+    if (rtag == std::string_view::npos) {
+      break;
+    }
+    const std::size_t rend = rels_xml.find('>', rtag);
+    if (rend == std::string_view::npos) {
+      break;
+    }
+    const std::string_view rel_tag = rels_xml.substr(rtag, rend - rtag + 1U);
+    const std::string rid = extract_xml_attr(rel_tag, "<Relationship", "Id");
+    const std::string rtype = extract_xml_attr(rel_tag, "<Relationship", "Type");
+    const std::string target = extract_xml_attr(rel_tag, "<Relationship", "Target");
+    const bool is_chart_rel =
+        (rtype.find("/relationships/chart") != std::string::npos &&
+         rtype.find("chartUserShapes") == std::string::npos &&
+         rtype.find("chartStyle") == std::string::npos &&
+         rtype.find("chartColor") == std::string::npos) ||
+        (rtype.empty() && target.find("charts/") != std::string::npos);
+    if (!rid.empty() && is_chart_rel) {
+      const std::string resolved = resolve_slide_rel_target(target);
+      if (!resolved.empty()) {
+        rid_to_chart[rid] = resolved;
+      }
+    }
+    rp = rend + 1U;
+  }
+  return rid_to_chart;
 }
 
 std::string extract_first_srgb_hex(std::string_view xml) {
@@ -958,26 +1045,8 @@ std::vector<ExtractedPptxSlideChart> extract_pptx_slide_charts(
   std::filesystem::create_directories(imports_abs_dir, ec);
 
   for (const auto& [slide_num, rels_xml] : rels_by_slide) {
-    // Parse relationship map rId -> ppt/charts/chartK.xml
-    std::unordered_map<std::string, std::string> rid_to_chart;
-    std::size_t rp = 0U;
-    while (rp < rels_xml.size()) {
-      const std::size_t rtag = rels_xml.find("<Relationship ", rp);
-      if (rtag == std::string_view::npos) {
-        break;
-      }
-      const std::size_t rend = rels_xml.find('>', rtag);
-      if (rend == std::string_view::npos) {
-        break;
-      }
-      const std::string_view rel_tag = std::string_view(rels_xml).substr(rtag, rend - rtag + 1U);
-      const std::string rid = extract_xml_attr(rel_tag, "<Relationship", "Id");
-      const std::string target = extract_xml_attr(rel_tag, "<Relationship", "Target");
-      if (!rid.empty() && target.rfind("../charts/", 0U) == 0U) {
-        rid_to_chart[rid] = "ppt/charts/" + target.substr(10U);
-      }
-      rp = rend + 1U;
-    }
+    // Parse relationship map rId -> normalized chart XML path (handles both ../charts/ and /ppt/slides/charts/)
+    const auto rid_to_chart = parse_slide_chart_rels(rels_xml);
     if (rid_to_chart.empty()) {
       continue;
     }
@@ -1280,21 +1349,10 @@ ImportedAssetJsonResult import_pptx_bytes(std::span<const std::uint8_t> pptx_byt
 
     const std::string rels_path = "ppt/slides/_rels/slide" + std::to_string(slide_num) + ".xml.rels";
     if (const auto it_rels = zip_files.find(rels_path); it_rels != zip_files.end()) {
-      const std::string_view rels_xml = it_rels->second;
-      std::size_t rp = 0U;
+      const auto rid_to_chart = parse_slide_chart_rels(it_rels->second);
       int local_chart_idx = 0;
-      while (rp < rels_xml.size()) {
-        const std::size_t hit = rels_xml.find("../charts/", rp);
-        if (hit == std::string_view::npos) {
-          break;
-        }
-        const std::size_t endq = rels_xml.find('"', hit);
-        if (endq == std::string_view::npos) {
-          break;
-        }
-        const std::string chart_zip_path = "ppt/charts/" + std::string(rels_xml.substr(hit + 10U, endq - (hit + 10U)));
-        rp = endq + 1U;
-
+      for (const auto& [rid, chart_zip_path] : rid_to_chart) {
+        (void)rid;
         const auto it_ch = zip_files.find(chart_zip_path);
         if (it_ch == zip_files.end()) {
           continue;

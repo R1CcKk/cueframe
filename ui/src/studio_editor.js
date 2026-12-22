@@ -16,6 +16,9 @@
       const addSlideBtnEl = document.getElementById("btn-add-slide");
       const toolSelectBtnEl = document.getElementById("btn-tool-select");
       const ribbonTrayEl = document.getElementById("ribbon-tray");
+      const chartAnimateRibbonBtnEl = document.getElementById("btn-chart-animate-ribbon");
+      const chartAnimateRibbonTitleEl = document.getElementById("rb-chart-animate-title");
+      const chartAnimateRibbonSubEl = document.getElementById("rb-chart-animate-sub");
       const chartBaseRibbonBtnEl = document.getElementById("btn-chart-base-ribbon");
       const chartBaseRibbonTitleEl = document.getElementById("rb-chart-base-title");
       const toolGuideBarEl = document.getElementById("tool-guide-bar");
@@ -75,6 +78,9 @@
       const chartOfferDescEl = document.getElementById("chart-offer-desc");
       const chartActivateBtnEl = document.getElementById("btn-chart-activate");
       const chartDismissBtnEl = document.getElementById("btn-chart-dismiss");
+      const chartReopenBarEl = document.getElementById("ed-chart-reopen-bar");
+      const chartReopenBtnEl = document.getElementById("btn-chart-reopen");
+      const chartDisableBtnEl = document.getElementById("btn-chart-disable");
       const inlineChartBarEl = document.getElementById("ed-inline-chart-bar");
       const chartBaseToggleBtnEl = document.getElementById("btn-chart-base-toggle");
       const addChartCueBtnEl = document.getElementById("btn-add-chart-cue");
@@ -82,7 +88,119 @@
       const edBarChipsEl = document.getElementById("ed-bar-chips");
 
       let pendingDetections = null; // { slideId, elId, regions: [], checked: boolean[] }
-      const detectedChartsBySlide = new Map(); // slideId -> { title, points_count, regimes_count, element }
+      const detectedChartsBySlide = new Map(); // Legacy in-memory fallback: slideId -> offer
+
+      function getSlidePdfElement(slide) {
+        if (!slide || !Array.isArray(slide.elements)) return null;
+        return slide.elements.find((e) => e.type === "pdf_hotspot") || null;
+      }
+
+      function getSlideChartOffer(slide) {
+        const pdfEl = getSlidePdfElement(slide);
+        if (pdfEl && pdfEl.detected_chart && pdfEl.detected_chart.inline_chart) {
+          return pdfEl.detected_chart;
+        }
+        if (slide && detectedChartsBySlide.has(slide.id)) {
+          return detectedChartsBySlide.get(slide.id);
+        }
+        return null;
+      }
+
+      function isChartAction(action) {
+        return (
+          action === "trace_segment" ||
+          action === "callout_delta" ||
+          action === "isolate_series" ||
+          action === "threshold_line" ||
+          action === "delta_bracket"
+        );
+      }
+
+      function activateDetectedChartOnSlide(slide, options = {}) {
+        const pdfEl = getSlidePdfElement(slide);
+        const offer = getSlideChartOffer(slide);
+        if (!slide || !pdfEl || !offer || !offer.inline_chart) {
+          return false;
+        }
+        pushUndoSnapshot();
+        // Keep detected_chart permanently on the element so the user can always toggle static/animated
+        pdfEl.detected_chart = JSON.parse(JSON.stringify(offer));
+        pdfEl.chart_offer_dismissed = false;
+        pdfEl.inline_chart = JSON.parse(JSON.stringify(offer.inline_chart));
+        if (!Array.isArray(pdfEl.targets)) {
+          pdfEl.targets = [];
+        }
+        const alreadyHasChartCues = pdfEl.targets.some(
+          (t) => t && t.transition && isChartAction(t.transition.action)
+        );
+        let addedCount = 0;
+        let firstTid = null;
+        if (!options.skipDefaultCues && !alreadyHasChartCues) {
+          const newTargets = JSON.parse(JSON.stringify(offer.inline_targets || []));
+          const existingTids = collectSlideTargetIds(slide);
+          newTargets.forEach((t) => {
+            if (existingTids.has(t.id)) {
+              t.id = makeUniqueId(t.id.slice(0, 32), existingTids);
+            }
+            existingTids.add(t.id);
+            pdfEl.targets.push(t);
+            addedCount += 1;
+            if (!firstTid) firstTid = t.id;
+          });
+        } else if (alreadyHasChartCues) {
+          const firstChartCue = pdfEl.targets.find(
+            (t) => t && t.transition && isChartAction(t.transition.action)
+          );
+          if (firstChartCue) firstTid = firstChartCue.id;
+        }
+        markDirty(true);
+        if (!options.keepFocus && firstTid) {
+          ctx.setActiveTarget(firstTid);
+        }
+        if (!options.deferRebuild) {
+          ctx.rebuildAndKeepFocus();
+          syncLiveDeck(true);
+          setStatus(
+            addedCount > 0
+              ? `Chart animated in-place on original slide (${addedCount} voice cues ready)`
+              : "Chart animation re-enabled on this slide"
+          );
+        }
+        return true;
+      }
+
+      function disableInlineChartOnSlide(slide) {
+        const pdfEl = getSlidePdfElement(slide);
+        if (!slide || !pdfEl || !pdfEl.inline_chart) {
+          return false;
+        }
+        pushUndoSnapshot();
+        // Preserve latest chart geometry & user preferences so re-enabling restores everything
+        const ic = pdfEl.inline_chart;
+        const existingChartTargets = (pdfEl.targets || []).filter(
+          (t) => t && t.transition && isChartAction(t.transition.action)
+        );
+        if (!pdfEl.detected_chart || !pdfEl.detected_chart.inline_chart) {
+          pdfEl.detected_chart = {
+            title: ic.title || "Embedded Chart",
+            series_count: 1,
+            points_count: Array.isArray(ic.values) ? ic.values.length : 0,
+            regimes_count: Math.max(1, existingChartTargets.length),
+            inline_chart: JSON.parse(JSON.stringify(ic)),
+            inline_targets: JSON.parse(JSON.stringify(existingChartTargets)),
+          };
+        } else {
+          pdfEl.detected_chart.inline_chart = JSON.parse(JSON.stringify(ic));
+        }
+        delete pdfEl.inline_chart;
+        pdfEl.chart_offer_dismissed = true;
+        markDirty(true);
+        ctx.setActiveTarget(null);
+        ctx.rebuildAndKeepFocus();
+        syncLiveDeck(true);
+        setStatus("Chart set back to static — click 'Animate Slide Chart' anytime to re-enable");
+        return true;
+      }
 
       function updateUndoButtons() {
         if (undoBtnEl) undoBtnEl.disabled = undoStack.length === 0;
@@ -359,32 +477,57 @@
         if (pendingDetections && pendingDetections.slideId !== slide.id) {
           clearPendingDetections();
         }
-        // Show non-destructive confirmation card if this PPTX slide has an extracted in-place chart
+        // Show non-destructive chart activation controls (persisted in .cfm, never permanently lost!)
+        const pdfElForChart = getSlidePdfElement(slide);
+        const chartOffer = getSlideChartOffer(slide);
+        const hasInlineChart = Boolean(pdfElForChart && pdfElForChart.inline_chart);
+        const offerDismissed = Boolean(pdfElForChart && pdfElForChart.chart_offer_dismissed);
+
         if (chartOfferBoxEl) {
-          const offer = detectedChartsBySlide.get(slide.id);
-          const pdfEl = (slide.elements || []).find((e) => e.type === "pdf_hotspot");
-          const alreadyAnimated = Boolean(pdfEl && pdfEl.inline_chart);
-          if (offer && !alreadyAnimated) {
-            chartOfferTitleEl.textContent = `Chart Detected: ${offer.title || "Embedded Chart"}`;
+          if (chartOffer && !hasInlineChart && !offerDismissed) {
+            chartOfferTitleEl.textContent = `Chart Detected: ${chartOffer.title || "Embedded Chart"}`;
             chartOfferDescEl.textContent =
-              `${offer.points_count || 0} bars extracted with exact PowerPoint colors & layout · ${
-                offer.regimes_count || 2
+              `${chartOffer.points_count || 0} bars extracted with exact PowerPoint colors & layout · ${
+                chartOffer.regimes_count || 2
               } voice-driven rise animations ready directly on this slide.`;
             chartOfferBoxEl.classList.remove("is-hidden");
           } else {
             chartOfferBoxEl.classList.add("is-hidden");
           }
         }
+        if (chartReopenBarEl) {
+          chartReopenBarEl.classList.toggle(
+            "is-hidden",
+            !(chartOffer && !hasInlineChart && offerDismissed)
+          );
+        }
         if (inlineChartBarEl) {
-          const pdfEl = (slide.elements || []).find((e) => e.type === "pdf_hotspot");
-          const hasInline = Boolean(pdfEl && pdfEl.inline_chart);
-          inlineChartBarEl.classList.toggle("is-hidden", !hasInline);
+          inlineChartBarEl.classList.toggle("is-hidden", !hasInlineChart);
           const baseText =
-            hasInline && pdfEl.inline_chart.start_empty === false
+            hasInlineChart && pdfElForChart.inline_chart.start_empty === false
               ? "Base: Full Chart"
               : "Base: Empty Axes";
           if (chartBaseToggleBtnEl) chartBaseToggleBtnEl.textContent = baseText;
           if (chartBaseRibbonTitleEl) chartBaseRibbonTitleEl.textContent = baseText;
+        }
+        if (chartAnimateRibbonBtnEl) {
+          const canAnimate = Boolean(hasInlineChart || chartOffer);
+          chartAnimateRibbonBtnEl.disabled = !canAnimate;
+          chartAnimateRibbonBtnEl.classList.toggle("is-active", hasInlineChart);
+          if (chartAnimateRibbonTitleEl) {
+            chartAnimateRibbonTitleEl.textContent = hasInlineChart
+              ? "Chart Animated"
+              : canAnimate
+                ? "Animate Chart"
+                : "No Chart on Slide";
+          }
+          if (chartAnimateRibbonSubEl) {
+            chartAnimateRibbonSubEl.textContent = hasInlineChart
+              ? "Click to make static"
+              : canAnimate
+                ? "Enable in-place bars"
+                : "Import PPTX chart slide";
+          }
         }
         if (edSlideTitleEl) {
           edSlideTitleEl.value = slide.title || "";
@@ -782,15 +925,29 @@
                 deck.slides.push(s);
               });
             }
-            // Register any embedded OOXML charts extracted from the PPTX so the user can
-            // confirm & activate live auto-analyzed dynamic charts on those exact slides!
+            // Persist any embedded OOXML charts directly onto each slide's pdf_hotspot element
+            // so the option to animate/disable them survives .cfm save, close, and reopen forever!
             detectedChartsBySlide.clear();
             const chartSlideNums = [];
             if (Array.isArray(data.detected_charts)) {
               data.detected_charts.forEach((ch) => {
                 const idx = Math.max(0, (Number(ch.slide_number) || 1) - 1);
-                if (idx < deck.slides.length && ch.element) {
-                  detectedChartsBySlide.set(deck.slides[idx].id, ch);
+                if (idx < deck.slides.length && ch.inline_chart) {
+                  const targetSlide = deck.slides[idx];
+                  const offerPayload = {
+                    title: ch.title || "Embedded Chart",
+                    series_count: ch.series_count || 1,
+                    points_count: ch.points_count || 0,
+                    regimes_count: ch.regimes_count || 2,
+                    inline_chart: ch.inline_chart,
+                    inline_targets: ch.inline_targets || [],
+                  };
+                  const pdfEl = getSlidePdfElement(targetSlide);
+                  if (pdfEl) {
+                    pdfEl.detected_chart = offerPayload;
+                    pdfEl.chart_offer_dismissed = false;
+                  }
+                  detectedChartsBySlide.set(targetSlide.id, offerPayload);
                   chartSlideNums.push(idx + 1);
                 }
               });
@@ -803,14 +960,21 @@
             if (ctx.closeProjectHub) {
               ctx.closeProjectHub();
             }
-            syncLiveDeck(true);
+            // Automatically persist every imported PPTX/PDF as its own portable .cfm project
+            // in ~/Documents/Cueframe/ so it immediately stays in the Project Hub with its cover!
+            const rawBase = (data.deck_title || file.name.replace(/\.[^.]+$/, "") || "presentation")
+              .replace(/[^a-zA-Z0-9_-]+/g, "_")
+              .replace(/^_+|_+$/g, "")
+              .slice(0, 64);
+            const autoCfmName = rawBase || "presentation";
+            await saveDeckToDisk(autoCfmName);
             const via = data.renderer ? ` via ${data.renderer}` : "";
             const chartNote =
               chartSlideNums.length > 0
                 ? ` · ${chartSlideNums.length} dynamic chart(s) ready on slide ${chartSlideNums.join(", ")}`
                 : "";
             setStatus(
-              `Opened ${file.name} (${data.slides.length} slides${via}${chartNote})`
+              `Saved ${autoCfmName}.cfm (${data.slides.length} slides${via}${chartNote})`
             );
             return;
           }
@@ -1007,11 +1171,20 @@
 
       function addInlineChartCueOfKind(actionKind) {
         const slide = ctx.getActiveSlide();
-        const pdfEl = slide
+        let pdfEl = slide
           ? (slide.elements || []).find((e) => e.type === "pdf_hotspot" && e.inline_chart)
           : null;
+        if (!pdfEl && slide && getSlideChartOffer(slide)) {
+          // Auto-activate the slide's embedded chart so ribbon chart tools always work in 1 click
+          activateDetectedChartOnSlide(slide, {
+            skipDefaultCues: true,
+            keepFocus: true,
+            deferRebuild: true,
+          });
+          pdfEl = (slide.elements || []).find((e) => e.type === "pdf_hotspot" && e.inline_chart);
+        }
         if (!pdfEl) {
-          setStatus("Open a slide with an embedded chart and click 'Animate Bars In-Place' first");
+          setStatus("No embedded PowerPoint chart detected on this slide");
           return;
         }
         const ic = pdfEl.inline_chart;
@@ -1100,11 +1273,15 @@
 
       function toggleInlineChartBase() {
         const slide = ctx.getActiveSlide();
-        const pdfEl = slide
+        let pdfEl = slide
           ? (slide.elements || []).find((e) => e.type === "pdf_hotspot" && e.inline_chart)
           : null;
+        if (!pdfEl && slide && getSlideChartOffer(slide)) {
+          activateDetectedChartOnSlide(slide, { keepFocus: true, deferRebuild: true });
+          pdfEl = (slide.elements || []).find((e) => e.type === "pdf_hotspot" && e.inline_chart);
+        }
         if (!pdfEl) {
-          setStatus("Activate an in-place chart on this slide first");
+          setStatus("No embedded PowerPoint chart detected on this slide");
           return;
         }
         const nextEmpty = pdfEl.inline_chart.start_empty === false;
@@ -1122,6 +1299,18 @@
 
       if (chartBaseRibbonBtnEl) {
         chartBaseRibbonBtnEl.addEventListener("click", toggleInlineChartBase);
+      }
+      if (chartAnimateRibbonBtnEl) {
+        chartAnimateRibbonBtnEl.addEventListener("click", () => {
+          const slide = ctx.getActiveSlide();
+          const pdfEl = getSlidePdfElement(slide);
+          if (!slide || !pdfEl) return;
+          if (pdfEl.inline_chart) {
+            disableInlineChartOnSlide(slide);
+          } else if (getSlideChartOffer(slide)) {
+            activateDetectedChartOnSlide(slide);
+          }
+        });
       }
 
       const pickAccentBtnEl = document.getElementById("btn-pick-accent");
@@ -1242,51 +1431,33 @@
       }
       if (chartActivateBtnEl) {
         chartActivateBtnEl.addEventListener("click", () => {
-          const slide = ctx.getActiveSlide();
-          const offer = slide ? detectedChartsBySlide.get(slide.id) : null;
-          const pdfEl = slide
-            ? (slide.elements || []).find((e) => e.type === "pdf_hotspot")
-            : null;
-          if (!slide || !offer || !pdfEl || !offer.inline_chart) {
-            return;
-          }
-          // Attach pixel-matched in-place animated chart directly onto the original slide!
-          pdfEl.inline_chart = JSON.parse(JSON.stringify(offer.inline_chart));
-          const newTargets = JSON.parse(JSON.stringify(offer.inline_targets || []));
-          const existingTids = collectSlideTargetIds(slide);
-          if (!Array.isArray(pdfEl.targets)) {
-            pdfEl.targets = [];
-          }
-          newTargets.forEach((t) => {
-            if (existingTids.has(t.id)) {
-              t.id = makeUniqueId(t.id.slice(0, 32), existingTids);
-            }
-            existingTids.add(t.id);
-            pdfEl.targets.push(t);
-          });
-          detectedChartsBySlide.delete(slide.id);
-          markDirty(true);
-          const firstTid = newTargets.length > 0 ? newTargets[0].id : null;
-          if (firstTid) {
-            ctx.setActiveTarget(firstTid);
-          }
-          ctx.rebuildAndKeepFocus();
-          syncLiveDeck(true);
-          setStatus(
-            `Chart animated in-place on original slide (${newTargets.length} voice cues ready)`
-          );
+          activateDetectedChartOnSlide(ctx.getActiveSlide());
+        });
+      }
+      if (chartReopenBtnEl) {
+        chartReopenBtnEl.addEventListener("click", () => {
+          activateDetectedChartOnSlide(ctx.getActiveSlide());
+        });
+      }
+      if (chartDisableBtnEl) {
+        chartDisableBtnEl.addEventListener("click", () => {
+          disableInlineChartOnSlide(ctx.getActiveSlide());
         });
       }
       if (chartDismissBtnEl) {
         chartDismissBtnEl.addEventListener("click", () => {
           const slide = ctx.getActiveSlide();
-          if (slide) {
-            detectedChartsBySlide.delete(slide.id);
+          const pdfEl = getSlidePdfElement(slide);
+          if (pdfEl) {
+            // Keep pdfEl.detected_chart intact so the user can ALWAYS animate later!
+            if (!pdfEl.detected_chart && slide && detectedChartsBySlide.has(slide.id)) {
+              pdfEl.detected_chart = detectedChartsBySlide.get(slide.id);
+            }
+            pdfEl.chart_offer_dismissed = true;
+            markDirty(true);
           }
-          if (chartOfferBoxEl) {
-            chartOfferBoxEl.classList.add("is-hidden");
-          }
-          setStatus("Kept original static slide");
+          syncInspector();
+          setStatus("Kept static for now — click 'Animate Slide Chart' anytime to enable");
         });
       }
       if (chartBaseToggleBtnEl) {

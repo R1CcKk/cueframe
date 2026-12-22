@@ -138,6 +138,10 @@ const slideTitleEl = document.getElementById("slide-title");
 const slideIndexEl = document.getElementById("slide-index");
 const slidesListEl = document.getElementById("slides-list");
 const slidesCountLabelEl = document.getElementById("slides-count-label");
+const presenterNextCardEl = document.getElementById("presenter-next-card");
+const presenterNextNumEl = document.getElementById("presenter-next-num");
+const presenterNextThumbEl = document.getElementById("presenter-next-thumb");
+const presenterNextTitleEl = document.getElementById("presenter-next-title");
 const targetPillsEl = document.getElementById("target-pills");
 const deckLabelEl = document.getElementById("deck-label");
 const deckFooterEl = document.getElementById("deck-footer-title");
@@ -435,11 +439,17 @@ function rebuildSlideDom() {
   slideGridEl.setAttribute("data-layout", slide.layout || "single");
 
   // Rebuild left scrollable slide navigator with live slide thumbnails for PDF/PPTX slides
+  const prevSlidesScrollTop = slidesListEl.scrollTop;
+  let activeSlideBtn = null;
   slidesListEl.textContent = "";
   deck.slides.forEach((s, idx) => {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = s.id === slide.id ? "slide-thumb is-active" : "slide-thumb";
+    const isCur = s.id === slide.id;
+    btn.className = isCur ? "slide-thumb is-active" : "slide-thumb";
+    if (isCur) {
+      activeSlideBtn = btn;
+    }
 
     const pdfEl = (s.elements || []).find(
       (e) => (e.type === "pdf_hotspot" || e.type === "diagram_hotspot") && e.asset_path
@@ -480,13 +490,74 @@ function rebuildSlideDom() {
       activeConfidence = null;
       rebuildSlideDom();
       if (studioEditor && studioEditor.isDirty() && typeof studioEditor.syncLiveDeck === "function") {
-        studioEditor.syncLiveDeck(true);
+        studioEditor.syncLiveDeck(true).then(() => {
+          sendCommand({ type: "load_slide", slide_id: s.id });
+        });
       } else {
         sendCommand({ type: "load_slide", slide_id: s.id });
       }
     });
     slidesListEl.appendChild(btn);
   });
+
+  slidesListEl.scrollTop = prevSlidesScrollTop;
+  if (activeSlideBtn && typeof activeSlideBtn.scrollIntoView === "function") {
+    activeSlideBtn.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+
+  // Update Presenter-only Next Slide Preview card (never visible in Edit or Stage)
+  if (presenterNextCardEl && presenterNextThumbEl) {
+    const nextIdx = sIdx + 1;
+    const hasNext = nextIdx >= 0 && nextIdx < deck.slides.length;
+    presenterNextCardEl.classList.toggle("is-end", !hasNext);
+    presenterNextThumbEl.textContent = "";
+    if (hasNext) {
+      const nextSlide = deck.slides[nextIdx];
+      if (presenterNextNumEl) {
+        presenterNextNumEl.textContent = `${String(nextIdx + 1).padStart(2, "0")} / ${String(
+          deck.slides.length
+        ).padStart(2, "0")}`;
+      }
+      if (presenterNextTitleEl) {
+        presenterNextTitleEl.textContent = nextSlide.title || `Slide ${nextIdx + 1}`;
+      }
+      const nextPdfEl = (nextSlide.elements || []).find(
+        (e) => (e.type === "pdf_hotspot" || e.type === "diagram_hotspot") && e.asset_path
+      );
+      if (nextPdfEl && isConnected) {
+        const img = document.createElement("img");
+        img.setAttribute(
+          "src",
+          `/deck-pdf-page?asset=${encodeURIComponent(nextPdfEl.asset_path)}&page=${Math.max(
+            1,
+            Number(nextPdfEl.page) || 1
+          )}&w=420`
+        );
+        img.setAttribute("alt", nextSlide.title || `Slide ${nextIdx + 1}`);
+        img.addEventListener("error", () => {
+          if (!presenterNextThumbEl) return;
+          presenterNextThumbEl.textContent = "";
+          const fallback = document.createElement("span");
+          fallback.className = "presenter-next-end mono";
+          fallback.textContent = nextSlide.title || `SLIDE ${nextIdx + 1}`;
+          presenterNextThumbEl.appendChild(fallback);
+        });
+        presenterNextThumbEl.appendChild(img);
+      } else {
+        const label = document.createElement("span");
+        label.className = "presenter-next-end mono";
+        label.textContent = nextSlide.title || `SLIDE ${nextIdx + 1}`;
+        presenterNextThumbEl.appendChild(label);
+      }
+    } else {
+      if (presenterNextNumEl) presenterNextNumEl.textContent = "LAST";
+      if (presenterNextTitleEl) presenterNextTitleEl.textContent = "End of presentation";
+      const endLbl = document.createElement("span");
+      endLbl.className = "presenter-next-end mono";
+      endLbl.textContent = "END OF PRESENTATION";
+      presenterNextThumbEl.appendChild(endLbl);
+    }
+  }
 
   // Rebuild center elements & bind dynamic visual engines
   slideGridEl.textContent = "";
@@ -568,8 +639,13 @@ function updateFocusClasses() {
   });
 
   const themeLabelEl = document.getElementById("theme-toggle-label");
+  const themeTxt = stageTheme === "studio-dark" ? "Dark Stage" : "Paper Stage";
   if (themeLabelEl) {
-    themeLabelEl.textContent = stageTheme === "studio-dark" ? "Dark Stage" : "Paper Stage";
+    themeLabelEl.textContent = themeTxt;
+  }
+  const settingsThemeBtn = document.getElementById("settings-theme-toggle");
+  if (settingsThemeBtn) {
+    settingsThemeBtn.textContent = themeTxt;
   }
 
   statusDotEl.classList.toggle("is-frozen", isFrozen);
@@ -819,28 +895,28 @@ function initLiveBridge() {
       if (noiseCalibTextEl) {
         noiseCalibTextEl.textContent = "Stay quiet (2s)…";
       }
-      if (calibrateNoiseBtnEl) {
-        calibrateNoiseBtnEl.disabled = true;
+      if (settingsNoiseCalibTextEl) {
+        settingsNoiseCalibTextEl.textContent = "Stay quiet (2s)…";
       }
+      if (calibrateNoiseBtnEl) calibrateNoiseBtnEl.disabled = true;
+      if (settingsCalibrateNoiseBtnEl) settingsCalibrateNoiseBtnEl.disabled = true;
       return;
     }
 
     if (msg.type === "noise_calibrated") {
-      if (calibrateNoiseBtnEl) {
-        calibrateNoiseBtnEl.disabled = false;
-      }
+      if (calibrateNoiseBtnEl) calibrateNoiseBtnEl.disabled = false;
+      if (settingsCalibrateNoiseBtnEl) settingsCalibrateNoiseBtnEl.disabled = false;
       const thr = typeof msg.threshold === "number" ? msg.threshold.toFixed(3) : "0.010";
-      if (noiseGateLabelEl) {
-        noiseGateLabelEl.textContent = `${thr} RMS`;
-      }
-      if (noiseCalibTextEl) {
-        noiseCalibTextEl.textContent = `Calibrated ✓ (${thr})`;
-        setTimeout(() => {
-          if (noiseCalibTextEl) {
-            noiseCalibTextEl.textContent = "Calibrate Room Noise (2s)";
-          }
-        }, 2800);
-      }
+      if (noiseGateLabelEl) noiseGateLabelEl.textContent = `${thr} RMS`;
+      if (settingsNoiseGateLabelEl) settingsNoiseGateLabelEl.textContent = `${thr} RMS`;
+      if (noiseCalibTextEl) noiseCalibTextEl.textContent = `Calibrated ✓ (${thr})`;
+      if (settingsNoiseCalibTextEl) settingsNoiseCalibTextEl.textContent = `Calibrated ✓ (${thr})`;
+      setTimeout(() => {
+        if (noiseCalibTextEl) noiseCalibTextEl.textContent = "Calibrate Room Noise (2s)";
+        if (settingsNoiseCalibTextEl) {
+          settingsNoiseCalibTextEl.textContent = "Calibrate Room Noise (2s)";
+        }
+      }, 2800);
       return;
     }
 
@@ -887,6 +963,11 @@ function initLiveBridge() {
         }
         if (autoAdvanceStateEl) {
           autoAdvanceStateEl.textContent = isAutoAdvanceEnabled ? "ON" : "OFF";
+        }
+        if (settingsAutoAdvanceBtnEl) {
+          settingsAutoAdvanceBtnEl.textContent = isAutoAdvanceEnabled ? "ON" : "OFF";
+          settingsAutoAdvanceBtnEl.classList.toggle("is-primary", isAutoAdvanceEnabled);
+          settingsAutoAdvanceBtnEl.classList.toggle("is-secondary", !isAutoAdvanceEnabled);
         }
       }
       if (readyNextBadgeEl) {
@@ -1002,30 +1083,45 @@ const projectHubEl = document.getElementById("project-hub");
 const hubGridEl = document.getElementById("hub-projects-grid");
 const hubWorkspacePathEl = document.getElementById("hub-workspace-path");
 const hubStatusBarEl = document.getElementById("hub-status-bar");
-const hubCloseBtnEl = document.getElementById("btn-hub-close");
 const hubImportBtnEl = document.getElementById("btn-hub-import");
+const hubSearchInputEl = document.getElementById("hub-search-input");
+const settingsAudioSelectEl = document.getElementById("settings-audio-device-select");
+const settingsCalibrateNoiseBtnEl = document.getElementById("settings-calibrate-noise");
+const settingsNoiseCalibTextEl = document.getElementById("settings-noise-calib-text");
+const settingsNoiseGateLabelEl = document.getElementById("settings-noise-gate-label");
+const settingsAutoAdvanceBtnEl = document.getElementById("settings-auto-advance-toggle");
+const settingsThemeBtnEl = document.getElementById("settings-theme-toggle");
+const settingsWorkspacePathEl = document.getElementById("settings-workspace-path");
+let cachedHubProjectsData = null;
 
-function renderAudioDevicesList(payload) {
-  if (!audioDeviceSelectEl || !payload || !Array.isArray(payload.devices)) {
-    return;
-  }
-  audioDeviceSelectEl.textContent = "";
+function populateAudioSelect(selectEl, payload) {
+  if (!selectEl || !payload || !Array.isArray(payload.devices)) return;
+  selectEl.textContent = "";
   const defOpt = document.createElement("option");
   defOpt.value = "";
   defOpt.textContent = "System Default Microphone";
-  audioDeviceSelectEl.appendChild(defOpt);
-
+  selectEl.appendChild(defOpt);
   payload.devices.forEach((d) => {
     const opt = document.createElement("option");
     opt.value = d.uid || "";
     opt.textContent = d.is_default ? `${d.name} (Default)` : d.name;
-    audioDeviceSelectEl.appendChild(opt);
+    selectEl.appendChild(opt);
   });
   if (typeof payload.active_uid === "string") {
-    audioDeviceSelectEl.value = payload.active_uid;
+    selectEl.value = payload.active_uid;
   }
-  if (noiseGateLabelEl && typeof payload.noise_threshold === "number") {
-    noiseGateLabelEl.textContent = `${payload.noise_threshold.toFixed(3)} RMS`;
+}
+
+function renderAudioDevicesList(payload) {
+  if (!payload || !Array.isArray(payload.devices)) {
+    return;
+  }
+  populateAudioSelect(audioDeviceSelectEl, payload);
+  populateAudioSelect(settingsAudioSelectEl, payload);
+  if (typeof payload.noise_threshold === "number") {
+    const label = `${payload.noise_threshold.toFixed(3)} RMS`;
+    if (noiseGateLabelEl) noiseGateLabelEl.textContent = label;
+    if (settingsNoiseGateLabelEl) settingsNoiseGateLabelEl.textContent = label;
   }
 }
 
@@ -1034,10 +1130,71 @@ if (audioDeviceSelectEl) {
     sendCommand({ type: "select_audio_device", device_uid: audioDeviceSelectEl.value || "" });
   });
 }
+if (settingsAudioSelectEl) {
+  settingsAudioSelectEl.addEventListener("change", () => {
+    sendCommand({ type: "select_audio_device", device_uid: settingsAudioSelectEl.value || "" });
+  });
+}
 
 if (calibrateNoiseBtnEl) {
   calibrateNoiseBtnEl.addEventListener("click", () => {
     sendCommand({ type: "calibrate_noise_floor" });
+  });
+}
+if (settingsCalibrateNoiseBtnEl) {
+  settingsCalibrateNoiseBtnEl.addEventListener("click", () => {
+    sendCommand({ type: "calibrate_noise_floor" });
+  });
+}
+if (settingsAutoAdvanceBtnEl) {
+  settingsAutoAdvanceBtnEl.addEventListener("click", () => {
+    isAutoAdvanceEnabled = !isAutoAdvanceEnabled;
+    if (autoAdvanceBtnEl) autoAdvanceBtnEl.classList.toggle("is-active", isAutoAdvanceEnabled);
+    if (autoAdvanceStateEl) autoAdvanceStateEl.textContent = isAutoAdvanceEnabled ? "ON" : "OFF";
+    settingsAutoAdvanceBtnEl.textContent = isAutoAdvanceEnabled ? "ON" : "OFF";
+    settingsAutoAdvanceBtnEl.classList.toggle("is-primary", isAutoAdvanceEnabled);
+    settingsAutoAdvanceBtnEl.classList.toggle("is-secondary", !isAutoAdvanceEnabled);
+    sendCommand({ type: "set_auto_advance", enabled: isAutoAdvanceEnabled });
+  });
+}
+if (settingsThemeBtnEl) {
+  settingsThemeBtnEl.addEventListener("click", () => {
+    stageTheme = stageTheme === "studio-dark" ? "paper-crisp" : "studio-dark";
+    updateFocusClasses();
+  });
+}
+
+function setHubTab(tabName) {
+  document.querySelectorAll("[data-hub-tab]").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.getAttribute("data-hub-tab") === tabName);
+  });
+  document.querySelectorAll("[data-hub-panel]").forEach((panel) => {
+    panel.classList.toggle("is-hidden", panel.getAttribute("data-hub-panel") !== tabName);
+  });
+  if (tabName === "settings" && isConnected) {
+    fetch("/api/audio-devices", {
+      method: "POST",
+      headers: { "X-Cueframe-Token": sessionTokenValue },
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d && d.ok) renderAudioDevicesList(d);
+      })
+      .catch(() => {});
+  }
+}
+
+document.querySelectorAll("[data-hub-tab]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    setHubTab(btn.getAttribute("data-hub-tab") || "projects");
+  });
+});
+
+if (hubSearchInputEl) {
+  hubSearchInputEl.addEventListener("input", () => {
+    if (cachedHubProjectsData) {
+      renderHubProjects(cachedHubProjectsData);
+    }
   });
 }
 
@@ -1059,6 +1216,7 @@ function formatBytesShort(n) {
 }
 
 function closeProjectHub() {
+  document.body.classList.remove("is-hub-open");
   if (projectHubEl) {
     projectHubEl.classList.add("is-hidden");
   }
@@ -1066,15 +1224,29 @@ function closeProjectHub() {
 
 function renderHubProjects(data) {
   if (!hubGridEl) return;
+  cachedHubProjectsData = data;
   if (hubWorkspacePathEl && data.workspace_dir) {
     hubWorkspacePathEl.textContent = data.workspace_dir;
   }
+  if (settingsWorkspacePathEl && data.workspace_dir) {
+    settingsWorkspacePathEl.textContent = data.workspace_dir;
+  }
   hubGridEl.textContent = "";
-  const list = Array.isArray(data.projects) ? data.projects : [];
+  const query = hubSearchInputEl ? hubSearchInputEl.value.trim().toLowerCase() : "";
+  const rawList = Array.isArray(data.projects) ? data.projects : [];
+  const list = query
+    ? rawList.filter(
+        (p) =>
+          (p.title || "").toLowerCase().includes(query) ||
+          (p.filename || "").toLowerCase().includes(query)
+      )
+    : rawList;
   if (list.length === 0) {
     const empty = document.createElement("div");
     empty.className = "hub-empty";
-    empty.textContent = "No Cueframe projects yet — click '+ Import PPTX / PDF' or drag a file here.";
+    empty.textContent = query
+      ? `No projects matching "${query}".`
+      : "No Cueframe projects yet — click '+ Import PPTX / PDF' or drag a file here.";
     hubGridEl.appendChild(empty);
     return;
   }
@@ -1085,19 +1257,85 @@ function renderHubProjects(data) {
 
     const thumb = document.createElement("div");
     thumb.className = "hub-card-thumb";
+
+    const buildVectorCover = () => {
+      const cover = document.createElement("div");
+      cover.className = "hub-cover-art";
+
+      const topRow = document.createElement("div");
+      topRow.className = "hub-cover-top";
+      const ns = "http://www.w3.org/2000/svg";
+      const logo = document.createElementNS(ns, "svg");
+      logo.setAttribute("viewBox", "0 0 100 70");
+      logo.setAttribute("class", "hub-cover-logo");
+      const p1 = document.createElementNS(ns, "polygon");
+      p1.setAttribute("points", "0,0 72,0 39,49 0,49");
+      p1.setAttribute("fill", "#2563eb");
+      const p2 = document.createElementNS(ns, "polygon");
+      p2.setAttribute("points", "68,19 100,19 100,70 34,70");
+      p2.setAttribute("fill", "#2563eb");
+      logo.appendChild(p1);
+      logo.appendChild(p2);
+
+      const kindTag = document.createElement("span");
+      kindTag.className = "hub-cover-tag mono";
+      kindTag.textContent = `${p.slide_count || 1} SLIDES · ${p.target_count || 0} CUES`;
+      topRow.appendChild(logo);
+      topRow.appendChild(kindTag);
+
+      const slideTitle = document.createElement("div");
+      slideTitle.className = "hub-cover-heading";
+      slideTitle.textContent = p.first_slide_title || p.title || p.filename;
+
+      const graphic = document.createElementNS(ns, "svg");
+      graphic.setAttribute("viewBox", "0 0 240 54");
+      graphic.setAttribute("class", "hub-cover-graphic");
+      if (p.preview_kind === "chart") {
+        const heights = [12, 22, 34, 44, 40, 28];
+        heights.forEach((h, i) => {
+          const bar = document.createElementNS(ns, "rect");
+          bar.setAttribute("x", String(12 + i * 36));
+          bar.setAttribute("y", String(50 - h));
+          bar.setAttribute("width", "24");
+          bar.setAttribute("height", String(h));
+          bar.setAttribute("rx", "3");
+          bar.setAttribute("fill", i === 3 ? "#2563eb" : "#1e293b");
+          graphic.appendChild(bar);
+        });
+      } else {
+        const widths = [148, 196, 118, 174];
+        widths.forEach((w, i) => {
+          const ln = document.createElementNS(ns, "rect");
+          ln.setAttribute("x", "8");
+          ln.setAttribute("y", String(6 + i * 12));
+          ln.setAttribute("width", String(w));
+          ln.setAttribute("height", "6");
+          ln.setAttribute("rx", "3");
+          ln.setAttribute("fill", i === 1 ? "#2563eb" : "#1e293b");
+          graphic.appendChild(ln);
+        });
+      }
+
+      cover.appendChild(topRow);
+      cover.appendChild(slideTitle);
+      cover.appendChild(graphic);
+      return cover;
+    };
+
     if (p.preview_asset) {
       const img = document.createElement("img");
       img.setAttribute(
         "src",
-        `/deck-pdf-page?asset=${encodeURIComponent(p.preview_asset)}&page=${p.preview_page || 1}&w=420`
+        `/deck-pdf-page?asset=${encodeURIComponent(p.preview_asset)}&page=${p.preview_page || 1}&w=480`
       );
       img.setAttribute("alt", p.title || p.filename);
+      img.addEventListener("error", () => {
+        img.remove();
+        thumb.insertBefore(buildVectorCover(), thumb.firstChild);
+      });
       thumb.appendChild(img);
     } else {
-      const ph = document.createElement("span");
-      ph.className = "hub-card-placeholder";
-      ph.textContent = `${p.slide_count || 1} SLIDE DECK`;
-      thumb.appendChild(ph);
+      thumb.appendChild(buildVectorCover());
     }
     if (p.is_portable) {
       const badge = document.createElement("span");
@@ -1224,7 +1462,13 @@ function renderHubProjects(data) {
 async function openProjectHub() {
   if (!projectHubEl) return;
   closeTopbarPopovers();
+  // Auto-save any pending edits to the active .cfm before returning to the Project Hub
+  if (isConnected && studioEditor && studioEditor.isDirty() && typeof studioEditor.saveDeck === "function") {
+    await studioEditor.saveDeck();
+  }
   projectHubEl.classList.remove("is-hidden");
+  document.body.classList.add("is-hub-open");
+  setHubTab("projects");
   setHubStatus("");
   if (!isConnected) {
     renderHubProjects({ workspace_dir: "Offline preview", projects: [] });
@@ -1248,7 +1492,6 @@ async function openProjectHub() {
 
 if (menuHubBtnEl) menuHubBtnEl.addEventListener("click", openProjectHub);
 if (brandHubBtnEl) brandHubBtnEl.addEventListener("click", openProjectHub);
-if (hubCloseBtnEl) hubCloseBtnEl.addEventListener("click", closeProjectHub);
 if (hubImportBtnEl) {
   hubImportBtnEl.addEventListener("click", () => {
     if (studioEditor && typeof studioEditor.triggerImportDialog === "function") {
@@ -1484,6 +1727,21 @@ document.addEventListener("fullscreenchange", () => {
   }
 });
 
+if (presenterNextCardEl) {
+  const advanceFromNextCard = () => {
+    if (!presenterNextCardEl.classList.contains("is-end")) {
+      switchSlideByOffset(1);
+    }
+  };
+  presenterNextCardEl.addEventListener("click", advanceFromNextCard);
+  presenterNextCardEl.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" || ev.key === " ") {
+      ev.preventDefault();
+      advanceFromNextCard();
+    }
+  });
+}
+
 document.getElementById("freeze-toggle").addEventListener("click", toggleFreeze);
 calibrateBtnEl.addEventListener("click", startCalibration);
 
@@ -1557,20 +1815,22 @@ window.addEventListener("keydown", (ev) => {
     return;
   }
   if (ev.key === "c" || ev.key === "C") {
+    ev.preventDefault();
     startCalibration();
     return;
   }
-  if (ev.key === "ArrowRight") {
+  if (ev.key === "ArrowRight" || ev.key === "ArrowDown") {
     ev.preventDefault();
     switchSlideByOffset(1);
     return;
   }
-  if (ev.key === "ArrowLeft") {
+  if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") {
     ev.preventDefault();
     switchSlideByOffset(-1);
     return;
   }
   if (ev.key === "Escape") {
+    ev.preventDefault();
     closeTopbarPopovers();
     if (calibState === "armed") {
       cancelCalibration();
@@ -1591,6 +1851,7 @@ window.addEventListener("keydown", (ev) => {
     return;
   }
   if (ev.key === "0") {
+    ev.preventDefault();
     activeTargetId = null;
     activeConfidence = null;
     updateFocusClasses();
@@ -1599,6 +1860,7 @@ window.addEventListener("keydown", (ev) => {
   }
   const num = Number(ev.key);
   if (num >= 1 && num <= 9) {
+    ev.preventDefault();
     const flat = getSlideTargetsFlat(getActiveSlide());
     if (num <= flat.length) {
       const tid = flat[num - 1].target.id;

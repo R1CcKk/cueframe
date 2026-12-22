@@ -94,7 +94,10 @@ std::string build_projects_list_json(const std::filesystem::path& root_dir,
   struct ProjEntry {
     std::string filename;
     std::string title;
+    std::string first_slide_title;
+    std::string preview_kind{"code"}; // "pdf", "chart", "code"
     std::size_t slide_count{0U};
+    std::size_t target_count{0U};
     std::string preview_asset;
     int preview_page{1};
     bool is_portable{false};
@@ -135,15 +138,43 @@ std::string build_projects_list_json(const std::filesystem::path& root_dir,
       if (parsed.ok()) {
         item.title = parsed.deck->title;
         item.slide_count = parsed.deck->slides.size();
-        if (!parsed.deck->slides.empty() && !parsed.deck->slides.front().elements.empty()) {
-          const auto& el0 = parsed.deck->slides.front().elements.front();
-          if (el0.type == cueframe::deck::ElementType::kPdfHotspot && !el0.asset_path.empty()) {
-            const auto confined = cueframe::security::resolve_confined_path(root_dir, el0.asset_path);
-            if (confined.has_value() && std::filesystem::exists(*confined, ec)) {
-              item.preview_asset = el0.asset_path;
-              item.preview_page = el0.page;
+        if (!parsed.deck->slides.empty()) {
+          item.first_slide_title = parsed.deck->slides.front().title;
+        }
+        bool has_chart = false;
+        std::string found_pdf_asset;
+        int found_pdf_page = 1;
+        for (const auto& s : parsed.deck->slides) {
+          for (const auto& el : s.elements) {
+            item.target_count += el.targets.size();
+            if (el.type == cueframe::deck::ElementType::kChart) {
+              has_chart = true;
+            }
+            if (found_pdf_asset.empty() &&
+                (el.type == cueframe::deck::ElementType::kPdfHotspot ||
+                 el.type == cueframe::deck::ElementType::kDiagramHotspot) &&
+                !el.asset_path.empty()) {
+              found_pdf_asset = el.asset_path;
+              found_pdf_page = el.page;
             }
           }
+        }
+        if (!found_pdf_asset.empty()) {
+          auto confined = cueframe::security::resolve_confined_path(root_dir, found_pdf_asset);
+          if (confined.has_value() && !std::filesystem::exists(*confined, ec) &&
+              meta.is_portable_archive) {
+            // Lazily materialize assets of a newly dropped portable .cfm so its real cover renders!
+            (void)cueframe::deck::open_cfm_or_json_deck(p, root_dir);
+          }
+          if (confined.has_value() && std::filesystem::exists(*confined, ec)) {
+            item.preview_asset = found_pdf_asset;
+            item.preview_page = found_pdf_page;
+            item.preview_kind = "pdf";
+          } else {
+            item.preview_kind = has_chart ? "chart" : "code";
+          }
+        } else {
+          item.preview_kind = has_chart ? "chart" : "code";
         }
       } else {
         item.title = p.stem().string();
@@ -166,8 +197,11 @@ std::string build_projects_list_json(const std::filesystem::path& root_dir,
     }
     const auto& it = items[i];
     oss << "{\"filename\":\"" << cueframe::ipc::json_escape(it.filename) << "\",\"title\":\""
-        << cueframe::ipc::json_escape(it.title) << "\",\"slide_count\":" << it.slide_count
-        << ",\"preview_asset\":\"" << cueframe::ipc::json_escape(it.preview_asset)
+        << cueframe::ipc::json_escape(it.title) << "\",\"first_slide_title\":\""
+        << cueframe::ipc::json_escape(it.first_slide_title) << "\",\"preview_kind\":\""
+        << cueframe::ipc::json_escape(it.preview_kind) << "\",\"slide_count\":" << it.slide_count
+        << ",\"target_count\":" << it.target_count << ",\"preview_asset\":\""
+        << cueframe::ipc::json_escape(it.preview_asset)
         << "\",\"preview_page\":" << it.preview_page
         << ",\"is_portable\":" << (it.is_portable ? "true" : "false")
         << ",\"is_active\":" << (it.is_active ? "true" : "false")

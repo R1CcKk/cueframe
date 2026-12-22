@@ -25,13 +25,16 @@ cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
 cmake --build "${BUILD_DIR}" --target cueframe_cli Cueframe -j 8
 
 ditto --norsrc "${BUILD_DIR}/Cueframe.app" "${APP_BUNDLE}"
+# Remove intermediate .app in build/ so macOS Spotlight/LaunchServices never indexes duplicates
+rm -rf "${BUILD_DIR}/Cueframe.app"
 
 MACOS_DIR="${APP_BUNDLE}/Contents/MacOS"
 RES_DIR="${APP_BUNDLE}/Contents/Resources"
 mkdir -p "${RES_DIR}/ui" "${RES_DIR}/examples"
 
-echo "==> Bundling cueframe_cli, UI assets, and example decks..."
+echo "==> Bundling cueframe_cli, app icon, UI assets, and example decks..."
 cp "${BUILD_DIR}/cueframe_cli" "${MACOS_DIR}/cueframe_cli"
+cp "${ROOT_DIR}/app/macos/Cueframe.icns" "${RES_DIR}/Cueframe.icns"
 ditto --norsrc "${ROOT_DIR}/ui" "${RES_DIR}/ui"
 cp "${ROOT_DIR}/examples/hpc_strong_scaling.deck.json" "${RES_DIR}/examples/"
 ditto --norsrc "${ROOT_DIR}/examples/benchmarks" "${RES_DIR}/examples/benchmarks"

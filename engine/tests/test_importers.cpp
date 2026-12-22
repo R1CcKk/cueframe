@@ -178,6 +178,66 @@ CUEFRAME_TEST(importer_extracts_pptx_slides_and_embedded_ooxml_charts_into_live_
   std::filesystem::remove_all(tmp_root, ec);
 }
 
+CUEFRAME_TEST(importer_extracts_pptx_charts_with_absolute_opc_paths) {
+  const std::string slide1_xml = R"(
+    <p:sld><p:cSld><p:spTree>
+      <p:graphicFrame>
+        <p:xfrm><a:off x="723900" y="2190750"/><a:ext cx="6724650" cy="2752725"/></p:xfrm>
+        <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">
+          <c:chart r:id="R0a93aeca5d084662"/>
+        </a:graphicData></a:graphic>
+      </p:graphicFrame>
+    </p:spTree></p:cSld></p:sld>
+  )";
+  const std::string slide1_rels = R"(
+    <Relationships>
+      <Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="/ppt/slides/charts/chart1.xml" Id="R0a93aeca5d084662" />
+    </Relationships>
+  )";
+  const std::string chart1_xml = R"(
+    <c:chartSpace><c:chart><c:plotArea><c:barChart>
+      <c:ser>
+        <c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>Throughput</c:v></c:pt></c:strCache></c:strRef></c:tx>
+        <c:cat><c:numRef><c:numCache>
+          <c:pt idx="0"><c:v>1</c:v></c:pt>
+          <c:pt idx="1"><c:v>4</c:v></c:pt>
+          <c:pt idx="2"><c:v>8</c:v></c:pt>
+        </c:numCache></c:numRef></c:cat>
+        <c:val><c:numRef><c:numCache>
+          <c:pt idx="0"><c:v>265.6</c:v></c:pt>
+          <c:pt idx="1"><c:v>1097.5</c:v></c:pt>
+          <c:pt idx="2"><c:v>2000.0</c:v></c:pt>
+        </c:numCache></c:numRef></c:val>
+      </c:ser>
+    </c:barChart></c:plotArea></c:chart></c:chartSpace>
+  )";
+
+  const auto zip_bytes = build_test_zip({
+      {"ppt/slides/slide1.xml", slide1_xml},
+      {"ppt/slides/_rels/slide1.xml.rels", slide1_rels},
+      {"ppt/slides/charts/chart1.xml", chart1_xml},
+  });
+
+  const std::filesystem::path tmp_root =
+      std::filesystem::temp_directory_path() / "cueframe_pptx_abs_chart_test";
+  const std::filesystem::path imports_dir = tmp_root / "imports";
+  std::filesystem::create_directories(imports_dir);
+
+  const auto charts =
+      cueframe::import::extract_pptx_slide_charts(zip_bytes, imports_dir, "imports", "mosaico");
+  CF_REQUIRE_EQ(charts.size(), 1U);
+  CF_REQUIRE_EQ(charts[0].slide_number, 1);
+  CF_REQUIRE_EQ(charts[0].points_count, 3U);
+  CF_REQUIRE(charts[0].inline_chart_json.find("\"kind\":\"bar_col\"") != std::string::npos);
+
+  const auto res = cueframe::import::import_pptx_bytes(zip_bytes, imports_dir, "imports", "mosaico");
+  CF_REQUIRE(res.ok);
+  CF_REQUIRE_EQ(res.extracted_charts, 1U);
+
+  std::error_code ec;
+  std::filesystem::remove_all(tmp_root, ec);
+}
+
 #ifdef __APPLE__
 CUEFRAME_TEST(pdf_vision_analyzer_detects_regions_and_ocr_on_real_canva_pdf) {
   const std::filesystem::path pdf_path =
