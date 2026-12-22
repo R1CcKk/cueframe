@@ -545,6 +545,7 @@ HttpPostResponse handle_studio_api_post(const HttpPostRequest& req, StudioApiCon
 
   if (req.path == "/api/sync-deck" || req.path == "/api/save-deck") {
     const bool persist_to_disk = (req.path == "/api/save-deck");
+    const bool quiet_autosave = (get_query_param(req.query, "quiet") == "1");
     const std::string requested_slide = get_query_param(req.query, "slide");
     const std::string save_as_raw = get_query_param(req.query, "save_as");
     const std::string candidate_json(reinterpret_cast<const char*>(req.body.data()),
@@ -613,7 +614,7 @@ HttpPostResponse handle_studio_api_post(const HttpPostRequest& req, StudioApiCon
     }
     slide_idx = next_idx;
     ctx.activate_slide(slide_idx);
-    ctx.send_full_sync(0, !persist_to_disk);
+    ctx.send_full_sync(0, !persist_to_disk || quiet_autosave);
 
     const nlp::HashedNgramEmbedder emb(256U);
     const nlp::SlidePreAnalyzer pre(emb);

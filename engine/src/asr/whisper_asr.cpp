@@ -209,7 +209,8 @@ struct WhisperStreamingAsr::Impl {
   }
 
 #ifdef CUEFRAME_HAS_WHISPER
-  std::string run_whisper_decode(std::span<const float> pcm, const std::string& prompt) const {
+  std::string run_whisper_decode(std::span<const float> pcm, const std::string& prompt,
+                                 const std::string& lang) const {
     if (ctx == nullptr || pcm.empty()) {
       return {};
     }
@@ -228,7 +229,8 @@ struct WhisperStreamingAsr::Impl {
     wparams.temperature = 0.0F;
     wparams.logprob_thold = -1.0F;
     wparams.no_speech_thold = 0.50F;
-    wparams.language = language.c_str();
+    wparams.language = lang.c_str();
+    wparams.detect_language = false;
     if (!prompt.empty()) {
       wparams.initial_prompt = prompt.c_str();
       wparams.carry_initial_prompt = true;
@@ -260,6 +262,7 @@ struct WhisperStreamingAsr::Impl {
     while (running.load(std::memory_order_acquire)) {
       std::vector<float> pcm_copy;
       std::string prompt_copy;
+      std::string lang_copy;
       std::int64_t ts_copy = 0;
       bool finalize_utterance = false;
 
@@ -287,6 +290,7 @@ struct WhisperStreamingAsr::Impl {
 
         pcm_copy = audio_window;
         prompt_copy = prompt_text;
+        lang_copy = language;
         ts_copy = latest_audio_ms;
         finalize_utterance = pause_reached;
         last_decode_ms = latest_audio_ms;
@@ -307,7 +311,7 @@ struct WhisperStreamingAsr::Impl {
         continue;
       }
 
-      std::string text = run_whisper_decode(pcm_copy, prompt_copy);
+      std::string text = run_whisper_decode(pcm_copy, prompt_copy, lang_copy);
       if (!text.empty()) {
         std::lock_guard<std::mutex> lock(mtx);
         if (text != last_emitted_text || finalize_utterance) {
@@ -531,17 +535,29 @@ float WhisperStreamingAsr::voice_rms_threshold() const noexcept {
   return impl_->voice_rms_threshold.load(std::memory_order_relaxed);
 }
 
+void WhisperStreamingAsr::set_language(std::string_view lang_or_locale) {
+  std::lock_guard<std::mutex> lock(impl_->mtx);
+  impl_->language = normalize_whisper_lang(lang_or_locale);
+}
+
+std::string WhisperStreamingAsr::language() const {
+  std::lock_guard<std::mutex> lock(impl_->mtx);
+  return impl_->language;
+}
+
 std::string WhisperStreamingAsr::transcribe_buffer_sync(std::span<const float> pcm_16khz) {
 #ifndef CUEFRAME_HAS_WHISPER
   (void)pcm_16khz;
   return {};
 #else
   std::string prompt_copy;
+  std::string lang_copy;
   {
     std::lock_guard<std::mutex> lock(impl_->mtx);
     prompt_copy = impl_->prompt_text;
+    lang_copy = impl_->language;
   }
-  return impl_->run_whisper_decode(pcm_16khz, prompt_copy);
+  return impl_->run_whisper_decode(pcm_16khz, prompt_copy, lang_copy);
 #endif
 }
 

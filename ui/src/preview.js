@@ -718,6 +718,10 @@ function rebuildSlideDom() {
     });
   }
 
+  if (currentMode === "edit" && isStageBlackedOut) {
+    applyStageBlackout(false);
+    sendCommand({ type: "set_blackout", enabled: false });
+  }
   if (currentMode === "presenter") {
     if (!talkTimerRunning && talkTimerSeconds === 0) {
       setTalkTimerRunning(true);
@@ -989,6 +993,11 @@ function initLiveBridge() {
       return;
     }
 
+    if (msg.type === "stage_blackout") {
+      applyStageBlackout(Boolean(msg.enabled));
+      return;
+    }
+
     if (msg.type === "noise_calibration_started") {
       if (noiseCalibTextEl) {
         noiseCalibTextEl.textContent = "Stay quiet (2s)…";
@@ -1152,7 +1161,11 @@ document.querySelectorAll("[data-mode-btn]").forEach((btn) => {
         studioEditor.syncLiveDeck(true);
       }
     }
-    if (currentMode === "presenter") {
+    if (currentMode === "edit" && isStageBlackedOut) {
+    applyStageBlackout(false);
+    sendCommand({ type: "set_blackout", enabled: false });
+  }
+  if (currentMode === "presenter") {
       if (!talkTimerRunning && talkTimerSeconds === 0) {
         setTalkTimerRunning(true);
       }
@@ -1176,6 +1189,9 @@ const menuImportBtnEl = document.getElementById("btn-menu-import");
 const menuHubBtnEl = document.getElementById("btn-menu-hub");
 const brandHubBtnEl = document.getElementById("btn-brand-hub");
 const audioDeviceSelectEl = document.getElementById("audio-device-select");
+const audioLangSelectEl = document.getElementById("audio-lang-select");
+const audioMicWarnEl = document.getElementById("audio-mic-warn");
+const stageBlackoutCurtainEl = document.getElementById("stage-blackout-curtain");
 const calibrateNoiseBtnEl = document.getElementById("btn-calibrate-noise");
 const noiseCalibTextEl = document.getElementById("noise-calib-text");
 const noiseGateLabelEl = document.getElementById("noise-gate-label");
@@ -1187,6 +1203,15 @@ const hubStatusBarEl = document.getElementById("hub-status-bar");
 const hubImportBtnEl = document.getElementById("btn-hub-import");
 const hubSearchInputEl = document.getElementById("hub-search-input");
 const settingsAudioSelectEl = document.getElementById("settings-audio-device-select");
+const settingsAudioLangSelectEl = document.getElementById("settings-audio-lang-select");
+let isStageBlackedOut = false;
+
+function applyStageBlackout(enabled) {
+  isStageBlackedOut = Boolean(enabled);
+  if (stageBlackoutCurtainEl) {
+    stageBlackoutCurtainEl.classList.toggle("is-hidden", !isStageBlackedOut);
+  }
+}
 const settingsCalibrateNoiseBtnEl = document.getElementById("settings-calibrate-noise");
 const settingsNoiseCalibTextEl = document.getElementById("settings-noise-calib-text");
 const settingsNoiseGateLabelEl = document.getElementById("settings-noise-gate-label");
@@ -1219,6 +1244,21 @@ function renderAudioDevicesList(payload) {
   }
   populateAudioSelect(audioDeviceSelectEl, payload);
   populateAudioSelect(settingsAudioSelectEl, payload);
+  if (typeof payload.active_language === "string") {
+    const langVal = ["auto", "en", "it"].includes(payload.active_language)
+      ? payload.active_language
+      : "auto";
+    if (audioLangSelectEl) audioLangSelectEl.value = langVal;
+    if (settingsAudioLangSelectEl) settingsAudioLangSelectEl.value = langVal;
+  }
+  if (audioMicWarnEl) {
+    const micOff = payload.mic_available === false;
+    audioMicWarnEl.classList.toggle("is-hidden", !micOff);
+    if (micOff) {
+      statusDotEl.classList.add("is-frozen");
+      statusTextEl.textContent = "MIC OFF";
+    }
+  }
   if (typeof payload.noise_threshold === "number") {
     const label = `${payload.noise_threshold.toFixed(3)} RMS`;
     if (noiseGateLabelEl) noiseGateLabelEl.textContent = label;
@@ -1234,6 +1274,20 @@ if (audioDeviceSelectEl) {
 if (settingsAudioSelectEl) {
   settingsAudioSelectEl.addEventListener("change", () => {
     sendCommand({ type: "select_audio_device", device_uid: settingsAudioSelectEl.value || "" });
+  });
+}
+if (audioLangSelectEl) {
+  audioLangSelectEl.addEventListener("change", () => {
+    const lang = audioLangSelectEl.value || "auto";
+    if (settingsAudioLangSelectEl) settingsAudioLangSelectEl.value = lang;
+    sendCommand({ type: "set_language", language: lang });
+  });
+}
+if (settingsAudioLangSelectEl) {
+  settingsAudioLangSelectEl.addEventListener("change", () => {
+    const lang = settingsAudioLangSelectEl.value || "auto";
+    if (audioLangSelectEl) audioLangSelectEl.value = lang;
+    sendCommand({ type: "set_language", language: lang });
   });
 }
 
@@ -1771,6 +1825,10 @@ function applyPresentingUiState(active, mode) {
       studioEditor.syncLiveDeck(true);
     }
   }
+  if (currentMode === "edit" && isStageBlackedOut) {
+    applyStageBlackout(false);
+    sendCommand({ type: "set_blackout", enabled: false });
+  }
   if (currentMode === "presenter") {
     if (!talkTimerRunning && talkTimerSeconds === 0) {
       setTalkTimerRunning(true);
@@ -1866,6 +1924,10 @@ calibrateBtnEl.addEventListener("click", startCalibration);
 
 document.getElementById("theme-toggle").addEventListener("click", () => {
   stageTheme = stageTheme === "studio-dark" ? "paper-crisp" : "studio-dark";
+  if (currentMode === "edit" && isStageBlackedOut) {
+    applyStageBlackout(false);
+    sendCommand({ type: "set_blackout", enabled: false });
+  }
   if (currentMode === "presenter") {
     if (!talkTimerRunning && talkTimerSeconds === 0) {
       setTalkTimerRunning(true);
@@ -1935,6 +1997,15 @@ window.addEventListener("keydown", (ev) => {
     renderSlideJumpHud();
     return;
   }
+  if ((ev.key === "b" || ev.key === "B") && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+    if (currentMode === "presenter" || currentMode === "stage") {
+      ev.preventDefault();
+      const nextState = !isStageBlackedOut;
+      applyStageBlackout(nextState);
+      sendCommand({ type: "set_blackout", enabled: nextState });
+      return;
+    }
+  }
   if (ev.code === "Space") {
     ev.preventDefault();
     toggleFreeze();
@@ -1958,6 +2029,11 @@ window.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") {
     ev.preventDefault();
     closeTopbarPopovers();
+    if (isStageBlackedOut) {
+      applyStageBlackout(false);
+      sendCommand({ type: "set_blackout", enabled: false });
+      return;
+    }
     if (calibState === "armed") {
       cancelCalibration();
       return;

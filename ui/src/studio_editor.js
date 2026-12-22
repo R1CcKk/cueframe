@@ -32,6 +32,8 @@
       const redoBtnEl = document.getElementById("btn-redo");
       const edLinkedGroupEl = document.getElementById("ed-linked-group");
       let liveSyncTimer = null;
+      let autoSaveTimer = null;
+      let isSavingToDisk = false;
       let activeRibbonTab = "focus";
       const undoStack = [];
       const redoStack = [];
@@ -268,8 +270,24 @@
         }
       }
 
+      function scheduleAutoSave(delayMs = 1600) {
+        if (autoSaveTimer !== null) {
+          clearTimeout(autoSaveTimer);
+        }
+        autoSaveTimer = setTimeout(() => {
+          autoSaveTimer = null;
+          if (isDirty && ctx.isConnected() && !isSavingToDisk) {
+            saveDeckToDisk("", { silent: true });
+          }
+        }, delayMs);
+      }
+
       function markDirty(flag) {
         isDirty = flag;
+        if (!isDirty && autoSaveTimer !== null) {
+          clearTimeout(autoSaveTimer);
+          autoSaveTimer = null;
+        }
         if (saveDeckBtnEl) {
           saveDeckBtnEl.classList.toggle("is-dirty", isDirty);
           const lbl = document.getElementById("save-deck-label");
@@ -294,6 +312,9 @@
             }
           }
         } catch (_) {}
+        if (isDirty && ctx.isConnected()) {
+          scheduleAutoSave(1600);
+        }
       }
 
       function setRibbonTab(tabName) {
@@ -1124,17 +1145,31 @@
         setStatus(`Added ${chosen.length} confirmed region(s) — voice cues active now`);
       }
 
-      async function saveDeckToDisk(saveAsName = "") {
+      async function saveDeckToDisk(saveAsName = "", options = {}) {
+        const silent = Boolean(options && options.silent);
         if (!ctx.isConnected()) {
-          setStatus("Offline standalone mode — launch Cueframe app/CLI to save to disk");
+          if (!silent) {
+            setStatus("Offline standalone mode — launch Cueframe app/CLI to save to disk");
+          }
           return;
         }
-        setStatus("Validating & saving deck...");
+        if (autoSaveTimer !== null) {
+          clearTimeout(autoSaveTimer);
+          autoSaveTimer = null;
+        }
+        if (isSavingToDisk && silent) {
+          return;
+        }
+        isSavingToDisk = true;
+        if (!silent) {
+          setStatus("Validating & saving deck...");
+        }
         try {
           const slide = ctx.getActiveSlide();
           const qs = [];
           if (slide) qs.push(`slide=${encodeURIComponent(slide.id)}`);
           if (saveAsName) qs.push(`save_as=${encodeURIComponent(saveAsName)}`);
+          if (silent) qs.push("quiet=1");
           const query = qs.length > 0 ? `?${qs.join("&")}` : "";
           const payload = JSON.stringify(ctx.getDeck(), null, 2);
           const resp = await fetch(`/api/save-deck${query}`, {
@@ -1153,12 +1188,32 @@
           }
           const savedLabel = data.saved_file ? ` (${data.saved_file})` : "";
           setStatus(
-            `Saved ✓${savedLabel} · Readiness ${data.readiness_score}% (${data.diagnostics_count} warn)`
+            silent
+              ? `Auto-saved${savedLabel}`
+              : `Saved ✓${savedLabel} · Readiness ${data.readiness_score}% (${data.diagnostics_count} warn)`
           );
         } catch (err) {
-          setStatus(`Save failed: ${String(err)}`);
+          if (!silent) {
+            setStatus(`Save failed: ${String(err)}`);
+          }
+        } finally {
+          isSavingToDisk = false;
         }
       }
+
+      window.addEventListener("pagehide", () => {
+        if (!isDirty || !ctx.isConnected()) return;
+        try {
+          const slide = ctx.getActiveSlide();
+          const query = slide ? `?slide=${encodeURIComponent(slide.id)}` : "";
+          fetch(`/api/save-deck${query}`, {
+            method: "POST",
+            headers: { "X-Cueframe-Token": ctx.getSessionToken() },
+            body: JSON.stringify(ctx.getDeck()),
+            keepalive: true,
+          });
+        } catch (_) {}
+      });
 
       // Bind Desktop Ribbon tabs, tool buttons & sidebar events
       document.querySelectorAll("[data-ribbon-tab]").forEach((btn) => {

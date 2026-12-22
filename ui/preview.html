@@ -101,10 +101,21 @@
                   <span class="metric mono" id="noise-gate-label">0.010 RMS</span>
                 </div>
               </div>
+              <div class="audio-mic-warn is-hidden" id="audio-mic-warn">
+                Microphone unavailable — grant access in macOS Privacy &amp; Security, or use keyboard controls.
+              </div>
               <div class="audio-device-box">
                 <label class="audio-field-lbl" for="audio-device-select">Input Microphone</label>
                 <select class="audio-device-select" id="audio-device-select">
                   <option value="">macOS Default Input</option>
+                </select>
+              </div>
+              <div class="audio-device-box">
+                <label class="audio-field-lbl" for="audio-lang-select">Speech Language</label>
+                <select class="audio-device-select" id="audio-lang-select">
+                  <option value="auto">Auto-detect (EN / IT)</option>
+                  <option value="en">English</option>
+                  <option value="it">Italiano</option>
                 </select>
               </div>
               <div class="popover-sep"></div>
@@ -358,6 +369,9 @@
               <span id="deck-footer-title">MULTI-NODE GPU STRONG SCALING</span>
               <span id="active-footer">FOCUS: OVERVIEW</span>
             </div>
+          </div>
+          <div class="stage-blackout-curtain is-hidden" id="stage-blackout-curtain">
+            <span class="blackout-pill mono">STAGE BLACKED OUT · Press B to resume</span>
           </div>
         </section>
 
@@ -776,6 +790,14 @@
                     </select>
                   </div>
                   <div class="settings-row">
+                    <label class="settings-label" for="settings-audio-lang-select">Speech Language</label>
+                    <select class="audio-device-select settings-select" id="settings-audio-lang-select">
+                      <option value="auto">Auto-detect (EN / IT)</option>
+                      <option value="en">English</option>
+                      <option value="it">Italiano</option>
+                    </select>
+                  </div>
+                  <div class="settings-row">
                     <div class="settings-label-stack">
                       <span class="settings-label">Room Noise Gate</span>
                       <span class="settings-val mono" id="settings-noise-gate-label">0.010 RMS</span>
@@ -878,6 +900,10 @@
                     <div class="guide-row">
                       <span class="guide-cmd mono">Space</span>
                       <span class="guide-desc">Freeze / Resume voice listening</span>
+                    </div>
+                    <div class="guide-row">
+                      <span class="guide-cmd mono">B</span>
+                      <span class="guide-desc">Blackout / Resume projector Stage screen</span>
                     </div>
                     <div class="guide-row">
                       <span class="guide-cmd mono">Cmd + Z / Cmd + S</span>

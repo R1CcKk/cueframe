@@ -356,6 +356,11 @@ bool handle_common_bridge_command(
     }
     return true;
   }
+  if (cmd.type == "set_blackout") {
+    bridge.broadcast_json(std::string("{\"v\":1,\"type\":\"stage_blackout\",\"enabled\":") +
+                          (cmd.enabled ? "true" : "false") + "}");
+    return true;
+  }
   return false;
 }
 
@@ -752,12 +757,14 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
   };
 
   cueframe::audio::CoreAudioCapture mic(16000U * 5U, 640U);
-  const std::string mic_err = mic.start();
-  if (!mic_err.empty()) {
-    bridge.stop();
-    stop_asr();
-    std::cerr << "MICROPHONE START ERROR: " << mic_err << "\n";
-    return 4;
+  std::string mic_error = mic.start();
+  bool mic_available = mic_error.empty();
+  if (!mic_available) {
+    // Graceful fallback: keep Cueframe Studio & Presenter fully usable even if Microphone
+    // permission was denied or no audio input hardware is connected!
+    std::cerr << "MICROPHONE WARNING: " << mic_error
+              << " (continuing in keyboard/manual mode)\n"
+              << std::flush;
   }
 
   std::signal(SIGINT, handle_sigint);
@@ -784,6 +791,8 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
   std::size_t noise_rms_samples = 0U;
   float noise_rms_peak = 0.0F;
 
+  std::string active_language = whisper_asr ? whisper_asr->language() : std::string("en");
+
   auto build_audio_devices_payload = [&](bool as_ws_event) -> std::string {
     const auto devs = cueframe::audio::CoreAudioCapture::list_input_devices();
     const float gate_rms =
@@ -793,8 +802,11 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
     if (as_ws_event) {
       oss << ",\"type\":\"audio_devices\"";
     }
-    oss << ",\"active_uid\":\"" << cueframe::ipc::json_escape(mic.active_device_uid())
-        << "\",\"active_name\":\"" << cueframe::ipc::json_escape(mic.device_name())
+    oss << ",\"mic_available\":" << (mic_available ? "true" : "false") << ",\"mic_error\":\""
+        << cueframe::ipc::json_escape(mic_error) << "\",\"active_language\":\""
+        << cueframe::ipc::json_escape(active_language) << "\",\"active_uid\":\""
+        << cueframe::ipc::json_escape(mic.active_device_uid()) << "\",\"active_name\":\""
+        << cueframe::ipc::json_escape(mic_available ? mic.device_name() : std::string("Mic Off"))
         << "\",\"noise_threshold\":" << std::fixed << std::setprecision(4) << gate_rms
         << ",\"devices\":[";
     for (std::size_t i = 0U; i < devs.size(); ++i) {
@@ -852,8 +864,28 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
                                               fsm.active_target_id(), 0.0F, now_ms,
                                               navigator.auto_advance_enabled(),
                                               navigator.is_armed_for_next(now_ms)));
+    } else if (cmd.type == "set_language") {
+      if (whisper_asr) {
+        whisper_asr->set_language(cmd.language);
+        active_language = whisper_asr->language();
+        asr->reset();
+        transcript_buf.clear();
+      } else {
+        active_language = cmd.language.empty() ? std::string("auto") : cmd.language;
+      }
+      bridge.broadcast_json(build_audio_devices_payload(true));
+      std::cout << "\r                                                                              \r"
+                << "[ASR LANGUAGE] Switched to: " << active_language << "\n"
+                << std::flush;
     } else if (cmd.type == "select_audio_device") {
       const std::string dev_err = mic.set_input_device_uid(cmd.device_uid);
+      if (!mic_available && dev_err.empty()) {
+        mic_error = mic.start();
+        mic_available = mic_error.empty();
+      } else if (dev_err.empty()) {
+        mic_error.clear();
+        mic_available = mic.is_running();
+      }
       asr->reset();
       transcript_buf.clear();
       bridge.broadcast_json(build_audio_devices_payload(true));

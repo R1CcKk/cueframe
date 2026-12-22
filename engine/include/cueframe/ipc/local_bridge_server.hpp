@@ -11,10 +11,11 @@
 namespace cueframe::ipc {
 
 struct ClientCommandMessage {
-  std::string type; // "load_slide", "set_freeze", "set_auto_advance", "select_audio_device", "calibrate_noise_floor", "manual_focus", "manual_reset", "calibrate_target"
+  std::string type; // "load_slide", "set_freeze", "set_auto_advance", "set_language", "set_blackout", "select_audio_device", "calibrate_noise_floor", "manual_focus", "manual_reset", "calibrate_target"
   std::string slide_id;
   std::string target_id;
   std::string device_uid;
+  std::string language;
   bool frozen{false};
   bool enabled{true};
 };

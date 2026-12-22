@@ -295,6 +295,16 @@
   border: 1px solid var(--cf-border);
 }
 
+.audio-mic-warn {
+  font-size: 11px;
+  line-height: 1.4;
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  border-radius: 6px;
+  padding: 7px 9px;
+}
+
 .audio-metric-row {
   display: flex;
   align-items: center;
@@ -640,6 +650,38 @@ body.is-presenting-stage .slide-frame {
   background: var(--cf-bg-canvas);
   min-height: 0;
   position: relative;
+}
+
+.stage-blackout-curtain {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, 0.78);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.blackout-pill {
+  padding: 8px 14px;
+  border-radius: 7px;
+  background: #141418;
+  border: 1px solid var(--cf-border-strong);
+  color: var(--cf-text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.workspace[data-mode="stage"] .stage-blackout-curtain,
+body.is-presenting-stage .stage-blackout-curtain {
+  background: #000000;
+}
+
+.workspace[data-mode="stage"] .blackout-pill,
+body.is-presenting-stage .blackout-pill {
+  display: none;
 }
 
 .workspace[data-mode="stage"] .stage-viewport {

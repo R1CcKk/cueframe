@@ -44,6 +44,10 @@ public:
   void set_voice_rms_threshold(float rms_threshold) noexcept;
   [[nodiscard]] float voice_rms_threshold() const noexcept;
 
+  // Switches Whisper decoding language live ("auto", "en", "it") without restarting the model.
+  void set_language(std::string_view lang_or_locale);
+  [[nodiscard]] std::string language() const;
+
   // Synchronous offline decode helper used in unit/replay verification suites.
   [[nodiscard]] std::string transcribe_buffer_sync(std::span<const float> pcm_16khz);
 
