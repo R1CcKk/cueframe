@@ -204,7 +204,7 @@
             <button class="ribbon-btn" id="btn-detect-pdf" type="button">
               <span class="rb-icon">&#10022;</span>
               <span class="rb-copy">
-                <span class="rb-title">Auto-Detect M2</span>
+                <span class="rb-title">Auto-Detect</span>
                 <span class="rb-sub">Find slide regions</span>
               </span>
             </button>
@@ -393,7 +393,7 @@
 
               <div class="detect-review-box is-hidden" id="detect-review-box">
                 <div class="detect-review-title" id="detect-review-title">
-                  M2 Detected Regions
+                  Detected Regions
                 </div>
                 <div class="detect-review-list" id="detect-review-list"></div>
                 <div class="ed-row-2">
@@ -628,8 +628,23 @@
               </div>
             </div>
 
-            <!-- Read-Only Live Telemetry + Next Slide Preview (shown strictly in PRESENTER mode) -->
+            <!-- Read-Only Live Telemetry + Timer + Next Slide Preview (shown strictly in PRESENTER mode) -->
             <div class="presenter-inspector" id="presenter-inspector">
+              <div class="presenter-timer-bar" id="presenter-timer-bar">
+                <div class="presenter-timer-left">
+                  <span class="field-key">Talk Timer</span>
+                  <span class="presenter-timer-val mono" id="presenter-timer-val">00:00</span>
+                </div>
+                <div class="presenter-timer-actions">
+                  <button class="studio-btn is-subtle is-compact" id="btn-timer-toggle" type="button">
+                    Pause
+                  </button>
+                  <button class="studio-btn is-subtle is-compact" id="btn-timer-reset" type="button">
+                    Reset
+                  </button>
+                </div>
+              </div>
+
               <div class="presenter-next-card" id="presenter-next-card" role="button" tabindex="0" title="Click to advance to next slide">
                 <div class="presenter-next-hdr">
                   <span class="field-key">Next Slide</span>
@@ -668,15 +683,16 @@
             </button>
           </div>
 
-          <div class="preflight-box">
+          <div class="preflight-box" id="preflight-box">
             <div class="preflight-row">
               <span>PRE-FLIGHT</span>
               <span class="score-ok" id="preflight-score">100% READY</span>
             </div>
             <div class="preflight-row">
-              <span class="metric" id="preflight-diag">0 warnings</span>
-              <span class="metric" id="asr-engine-label">127.0.0.1</span>
+              <span class="metric" id="preflight-diag">No trigger conflicts</span>
+              <span class="metric" id="asr-engine-label">Local</span>
             </div>
+            <ul class="preflight-list is-hidden" id="preflight-list"></ul>
             <div class="kbd-hint">1–9 Cue · C Calibrate · ←/→ Slide · 0 Overview · Space Freeze</div>
           </div>
         </aside>
@@ -870,6 +886,17 @@
           </div>
         </div>
       </section>
+
+      <!-- Clean Modal Feedback Overlay during PPTX/PDF Import -->
+      <div class="import-overlay is-hidden" id="import-overlay" role="status" aria-live="polite">
+        <div class="import-overlay-card">
+          <div class="import-spinner" aria-hidden="true"></div>
+          <div class="import-overlay-title" id="import-overlay-title">Importing presentation…</div>
+          <div class="import-overlay-sub" id="import-overlay-sub">
+            Rendering slides &amp; analyzing embedded charts locally
+          </div>
+        </div>
+      </div>
     </div>
     <script src="./src/chart_engine.js"></script>
     <script src="./src/camera_engine.js"></script>

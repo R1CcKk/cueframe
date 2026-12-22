@@ -163,10 +163,25 @@ std::filesystem::path resolve_whisper_model_path(const std::filesystem::path& ov
   return std::filesystem::path(CUEFRAME_DEFAULT_WHISPER_MODEL);
 }
 
+std::string serialize_diagnostics_json(
+    const std::vector<cueframe::nlp::PreFlightDiagnostic>& diagnostics) {
+  std::ostringstream oss;
+  oss << "[";
+  const std::size_t limit = std::min<std::size_t>(diagnostics.size(), 6U);
+  for (std::size_t i = 0U; i < limit; ++i) {
+    if (i > 0U) {
+      oss << ",";
+    }
+    oss << "\"" << cueframe::ipc::json_escape(diagnostics[i].message) << "\"";
+  }
+  oss << "]";
+  return oss.str();
+}
+
 // Builds JSON messages adhering strictly to Cueframe IPC v1.
 std::string build_deck_sync_json(std::string_view raw_deck_json, std::string_view active_slide_id,
                                  std::string_view active_target_id, bool frozen,
-                                 int readiness_score, std::size_t diag_count,
+                                 const cueframe::nlp::PreFlightReport& report,
                                  std::string_view asr_engine_label, std::int64_t ts_ms,
                                  bool live_sync = false) {
   std::ostringstream oss;
@@ -175,21 +190,25 @@ std::string build_deck_sync_json(std::string_view raw_deck_json, std::string_vie
       << cueframe::ipc::json_escape(active_slide_id) << "\",\"target_id\":\""
       << cueframe::ipc::json_escape(active_target_id)
       << "\",\"frozen\":" << (frozen ? "true" : "false")
-      << ",\"readiness_score\":" << readiness_score << ",\"diagnostics_count\":" << diag_count
+      << ",\"readiness_score\":" << report.readiness_score
+      << ",\"diagnostics_count\":" << report.diagnostics.size()
+      << ",\"diagnostics\":" << serialize_diagnostics_json(report.diagnostics)
       << ",\"asr_engine\":\"" << cueframe::ipc::json_escape(asr_engine_label)
       << "\",\"deck\":" << raw_deck_json << "}";
   return oss.str();
 }
 
 std::string build_slide_changed_json(std::string_view slide_id, std::size_t slide_index,
-                                     std::string_view reason, int readiness_score,
-                                     std::size_t diag_count, std::int64_t ts_ms) {
+                                     std::string_view reason,
+                                     const cueframe::nlp::PreFlightReport& report,
+                                     std::int64_t ts_ms) {
   std::ostringstream oss;
   oss << "{\"v\":1,\"type\":\"slide_changed\",\"ts_ms\":" << ts_ms << ",\"slide_id\":\""
       << cueframe::ipc::json_escape(slide_id) << "\",\"slide_index\":" << slide_index
       << ",\"reason\":\"" << cueframe::ipc::json_escape(reason)
-      << "\",\"readiness_score\":" << readiness_score << ",\"diagnostics_count\":" << diag_count
-      << "}";
+      << "\",\"readiness_score\":" << report.readiness_score
+      << ",\"diagnostics_count\":" << report.diagnostics.size()
+      << ",\"diagnostics\":" << serialize_diagnostics_json(report.diagnostics) << "}";
   return oss.str();
 }
 
@@ -331,8 +350,7 @@ bool handle_common_bridge_command(
         activate_slide(i);
         const auto rep = analyzer.analyze(deck.slides[slide_idx].collect_target_specs());
         bridge.broadcast_json(build_slide_changed_json(deck.slides[slide_idx].id, slide_idx,
-                                                       "manual_load_slide", rep.readiness_score,
-                                                       rep.diagnostics.size(), now_ms));
+                                                       "manual_load_slide", rep, now_ms));
         break;
       }
     }
@@ -468,9 +486,8 @@ int run_interactive_on_deck(cueframe::deck::Deck deck,
     const auto& s = deck.slides[slide_idx];
     const auto report = analyzer.analyze(s.collect_target_specs());
     const std::string msg =
-        build_deck_sync_json(raw_deck_json, s.id, fsm.active_target_id(), fsm.is_frozen(),
-                             report.readiness_score, report.diagnostics.size(), "INTERACTIVE CLI",
-                             virtual_clock_ms, live_sync);
+        build_deck_sync_json(raw_deck_json, s.id, fsm.active_target_id(), fsm.is_frozen(), report,
+                             "INTERACTIVE CLI", virtual_clock_ms, live_sync);
     if (client_id > 0) {
       bridge.send_to_client(client_id, msg);
     } else {
@@ -750,9 +767,8 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
     const auto& s = deck.slides[slide_idx];
     const auto report = analyzer.analyze(s.collect_target_specs());
     const std::string msg =
-        build_deck_sync_json(raw_deck_json, s.id, fsm.active_target_id(), fsm.is_frozen(),
-                             report.readiness_score, report.diagnostics.size(), asr_short_label,
-                             current_ms(), live_sync);
+        build_deck_sync_json(raw_deck_json, s.id, fsm.active_target_id(), fsm.is_frozen(), report,
+                             asr_short_label, current_ms(), live_sync);
     if (client_id > 0) {
       bridge.send_to_client(client_id, msg);
     } else {
@@ -901,6 +917,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
 
   std::array<float, 640> pcm_chunk{};
   std::int64_t last_meter_print_ms = 0;
+  std::int64_t last_mic_watchdog_ms = 0;
   std::string latest_short_win;
   std::string latest_match_label = "background";
   float latest_match_conf = 0.0F;
@@ -908,6 +925,18 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
   while (g_keep_running.load(std::memory_order_relaxed)) {
     const std::int64_t now_ms = current_ms();
     bridge.poll_once(0);
+
+    if ((now_ms - last_mic_watchdog_ms) >= 500) {
+      last_mic_watchdog_ms = now_ms;
+      if (mic.check_and_recover_if_stalled(now_ms)) {
+        asr->reset();
+        transcript_buf.clear();
+        bridge.broadcast_json(build_audio_devices_payload(true));
+        std::cout << "\r                                                                              \r"
+                  << "[AUDIO RECOVERY] Reconnected input stream: " << mic.device_name() << "\n"
+                  << std::flush;
+      }
+    }
 
     bool did_work = false;
     while (true) {
@@ -1018,8 +1047,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
           asr->reset();
           const auto rep = analyzer.analyze(deck.slides[slide_idx].collect_target_specs());
           bridge.broadcast_json(build_slide_changed_json(deck.slides[slide_idx].id, slide_idx,
-                                                         nav_dec.reason, rep.readiness_score,
-                                                         rep.diagnostics.size(), now_ms));
+                                                         nav_dec.reason, rep, now_ms));
           std::cout << "\r                                                                         "
                        "                           \r";
           std::cout << ">>> [VOICE SLIDE NAV | " << nav_dec.reason << "]  -->  Slide "
@@ -1047,8 +1075,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
         asr->reset();
         const auto rep = analyzer.analyze(deck.slides[slide_idx].collect_target_specs());
         bridge.broadcast_json(build_slide_changed_json(deck.slides[slide_idx].id, slide_idx,
-                                                       pending_nav.reason, rep.readiness_score,
-                                                       rep.diagnostics.size(), now_ms));
+                                                       pending_nav.reason, rep, now_ms));
         std::cout << "\r                                                                           "
                      "                         \r";
         std::cout << ">>> [VOICE SLIDE NAV | " << pending_nav.reason << "]  -->  Slide "

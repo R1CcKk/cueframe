@@ -104,6 +104,10 @@ struct CoreAudioCapture::Impl {
   std::array<AudioQueueBufferRef, kNumBuffers> buffers{};
   std::atomic<bool> running{false};
   std::atomic<std::size_t> dropped{0U};
+  std::atomic<std::uint64_t> callback_count{0U};
+  std::uint64_t last_seen_callbacks{0U};
+  std::int64_t last_progress_ms{0};
+  std::int64_t last_recover_ms{0};
   std::string requested_device_uid;
   std::string active_device_uid;
   std::string active_device_name{"macOS Default Input"};
@@ -119,6 +123,7 @@ struct CoreAudioCapture::Impl {
     if (!self->running.load(std::memory_order_acquire)) {
       return;
     }
+    self->callback_count.fetch_add(1U, std::memory_order_relaxed);
 
     const std::size_t count = (in_num_packets > 0U)
                                   ? static_cast<std::size_t>(in_num_packets)
@@ -247,6 +252,9 @@ std::string CoreAudioCapture::start() {
 
   impl_->active_device_name = std::move(chosen_name);
   impl_->active_device_uid = std::move(chosen_uid);
+  impl_->callback_count.store(0U, std::memory_order_relaxed);
+  impl_->last_seen_callbacks = 0U;
+  impl_->last_progress_ms = 0;
   impl_->running.store(true, std::memory_order_release);
   status = AudioQueueStart(impl_->queue, nullptr);
   if (status != noErr) {
@@ -277,6 +285,33 @@ std::string CoreAudioCapture::set_input_device_uid(std::string_view device_uid) 
     (void)start();
   }
   return err;
+}
+
+bool CoreAudioCapture::check_and_recover_if_stalled(std::int64_t now_ms) {
+  if (!is_running() || impl_->queue == nullptr) {
+    return false;
+  }
+  const std::uint64_t cb = impl_->callback_count.load(std::memory_order_relaxed);
+  if (impl_->last_progress_ms == 0 || cb != impl_->last_seen_callbacks) {
+    impl_->last_seen_callbacks = cb;
+    impl_->last_progress_ms = now_ms;
+    return false;
+  }
+
+  UInt32 aq_running = 1U;
+  UInt32 prop_size = sizeof(aq_running);
+  (void)AudioQueueGetProperty(impl_->queue, kAudioQueueProperty_IsRunning, &aq_running, &prop_size);
+  const bool stalled = (aq_running == 0U) || ((now_ms - impl_->last_progress_ms) >= 2200);
+  if (!stalled || (now_ms - impl_->last_recover_ms) < 3000) {
+    return false;
+  }
+
+  impl_->last_recover_ms = now_ms;
+  stop();
+  const std::string err = start();
+  impl_->last_progress_ms = now_ms;
+  impl_->last_seen_callbacks = impl_->callback_count.load(std::memory_order_relaxed);
+  return err.empty();
 }
 
 void CoreAudioCapture::stop() noexcept {

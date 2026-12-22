@@ -68,6 +68,16 @@
       const deleteTargetBtnEl = document.getElementById("btn-delete-target");
       const detectReviewBoxEl = document.getElementById("detect-review-box");
       const detectReviewTitleEl = document.getElementById("detect-review-title");
+      const importOverlayEl = document.getElementById("import-overlay");
+      const importOverlayTitleEl = document.getElementById("import-overlay-title");
+      const importOverlaySubEl = document.getElementById("import-overlay-sub");
+
+      function setImportOverlay(visible, title, sub) {
+        if (!importOverlayEl) return;
+        if (title && importOverlayTitleEl) importOverlayTitleEl.textContent = title;
+        if (sub && importOverlaySubEl) importOverlaySubEl.textContent = sub;
+        importOverlayEl.classList.toggle("is-hidden", !visible);
+      }
       const detectReviewListEl = document.getElementById("detect-review-list");
       const detectApplyBtnEl = document.getElementById("btn-detect-apply");
       const detectCancelBtnEl = document.getElementById("btn-detect-cancel");
@@ -320,7 +330,7 @@
           const data = await resp.json();
           if (resp.ok && data.ok) {
             if (ctx.onReadinessUpdated) {
-              ctx.onReadinessUpdated(data.readiness_score, data.diagnostics_count);
+              ctx.onReadinessUpdated(data.readiness_score, data.diagnostics_count, data.diagnostics);
             }
             if (!silent) {
               setStatus(
@@ -430,7 +440,7 @@
         const selectedRegions = pendingDetections.regions.filter(
           (_, idx) => pendingDetections.checked[idx]
         );
-        detectReviewTitleEl.textContent = `M2 found ${pendingDetections.regions.length} region(s) — confirm to add`;
+        detectReviewTitleEl.textContent = `Found ${pendingDetections.regions.length} region(s) — confirm to add`;
         detectReviewListEl.textContent = "";
         pendingDetections.regions.forEach((r, idx) => {
           const row = document.createElement("label");
@@ -878,6 +888,14 @@
           return;
         }
         setStatus(`Importing ${file.name}...`);
+        const isPptx = /\.pptx$/i.test(file.name);
+        setImportOverlay(
+          true,
+          `Importing ${file.name}`,
+          isPptx
+            ? "Rendering native slides & analyzing embedded charts locally…"
+            : "Preparing slides & saving portable .cfm project…"
+        );
         try {
           const buf = await file.arrayBuffer();
           const resp = await fetch(`/api/import?filename=${encodeURIComponent(file.name)}`, {
@@ -997,12 +1015,14 @@
           }
         } catch (err) {
           setStatus(`Import failed: ${String(err)}`);
+        } finally {
+          setImportOverlay(false);
         }
       }
 
       async function detectRegionsOnActivePdf() {
         if (!ctx.isConnected()) {
-          setStatus("Connect to CLI (--live) to run Apple M2 Vision Auto-Detect");
+          setStatus("Launch Cueframe to run Vision Auto-Detect");
           return;
         }
         const slide = ctx.getActiveSlide();
@@ -1013,7 +1033,7 @@
           setStatus("No PDF element on this slide");
           return;
         }
-        setStatus("Running Apple M2 Neural Engine Vision Auto-Detect...");
+        setStatus("Analyzing slide regions with Apple Vision…");
         try {
           const page = Math.max(1, Number(pdfEl.page) || 1);
           const resp = await fetch(
@@ -1044,7 +1064,7 @@
           };
           renderPendingDetections();
           setStatus(
-            `M2 found ${regions.length} region(s) — review on slide and click Apply Selected`
+            `Found ${regions.length} region(s) — review on slide and click Apply Selected`
           );
         } catch (err) {
           setStatus(`Auto-Detect failed: ${String(err)}`);
@@ -1129,7 +1149,7 @@
           }
           markDirty(false);
           if (ctx.onReadinessUpdated) {
-            ctx.onReadinessUpdated(data.readiness_score, data.diagnostics_count);
+            ctx.onReadinessUpdated(data.readiness_score, data.diagnostics_count, data.diagnostics);
           }
           const savedLabel = data.saved_file ? ` (${data.saved_file})` : "";
           setStatus(

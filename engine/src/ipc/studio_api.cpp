@@ -625,7 +625,15 @@ HttpPostResponse handle_studio_api_post(const HttpPostRequest& req, StudioApiCon
         << json_escape(deck.slides[slide_idx].id)
         << "\",\"targets_count\":" << deck.slides[slide_idx].collect_target_specs().size()
         << ",\"readiness_score\":" << rep.readiness_score
-        << ",\"diagnostics_count\":" << rep.diagnostics.size() << "}";
+        << ",\"diagnostics_count\":" << rep.diagnostics.size() << ",\"diagnostics\":[";
+    const std::size_t max_d = std::min<std::size_t>(rep.diagnostics.size(), 6U);
+    for (std::size_t di = 0U; di < max_d; ++di) {
+      if (di > 0U) {
+        oss << ",";
+      }
+      oss << "\"" << json_escape(rep.diagnostics[di].message) << "\"";
+    }
+    oss << "]}";
     return {.status = "200 OK", .body = oss.str()};
   }
 

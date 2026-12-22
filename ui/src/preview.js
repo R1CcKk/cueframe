@@ -138,6 +138,9 @@ const slideTitleEl = document.getElementById("slide-title");
 const slideIndexEl = document.getElementById("slide-index");
 const slidesListEl = document.getElementById("slides-list");
 const slidesCountLabelEl = document.getElementById("slides-count-label");
+const presenterTimerValEl = document.getElementById("presenter-timer-val");
+const presenterTimerToggleBtnEl = document.getElementById("btn-timer-toggle");
+const presenterTimerResetBtnEl = document.getElementById("btn-timer-reset");
 const presenterNextCardEl = document.getElementById("presenter-next-card");
 const presenterNextNumEl = document.getElementById("presenter-next-num");
 const presenterNextThumbEl = document.getElementById("presenter-next-thumb");
@@ -157,10 +160,102 @@ const inspTranscriptEl = document.getElementById("insp-transcript");
 const activeFooterEl = document.getElementById("active-footer");
 const preflightScoreEl = document.getElementById("preflight-score");
 const preflightDiagEl = document.getElementById("preflight-diag");
+const preflightListEl = document.getElementById("preflight-list");
 const asrEngineLabelEl = document.getElementById("asr-engine-label");
 const calibrateBtnEl = document.getElementById("calibrate-btn");
 let calibState = "idle"; // "idle" | "armed" | "learned"
 let calibResetTimer = null;
+
+// Zero-ms slide transition cache: preloads Slide N+1 and N-1 PNGs in background
+const preloadedSlideCache = new Map();
+const MAX_PRELOADED_SLIDES = 24;
+
+function preloadSlideAtIndex(idx) {
+  if (!isConnected || !deck || !Array.isArray(deck.slides)) return;
+  if (idx < 0 || idx >= deck.slides.length) return;
+  const s = deck.slides[idx];
+  const pdfEl = (s.elements || []).find(
+    (e) => (e.type === "pdf_hotspot" || e.type === "diagram_hotspot") && e.asset_path
+  );
+  if (!pdfEl) return;
+  const pageNum = Math.max(1, Number(pdfEl.page) || 1);
+  const url = `/deck-pdf-page?asset=${encodeURIComponent(pdfEl.asset_path)}&page=${pageNum}`;
+  if (preloadedSlideCache.has(url)) return;
+  if (preloadedSlideCache.size >= MAX_PRELOADED_SLIDES) {
+    const oldestKey = preloadedSlideCache.keys().next().value;
+    preloadedSlideCache.delete(oldestKey);
+  }
+  const img = new Image();
+  img.decoding = "async";
+  img.src = url;
+  preloadedSlideCache.set(url, img);
+}
+
+function renderPreflight(score, diagCount, diagnostics) {
+  if (typeof score === "number" && preflightScoreEl) {
+    preflightScoreEl.textContent = `${score}% READY`;
+    preflightScoreEl.className = score >= 85 ? "score-ok" : "score-warn";
+  }
+  const list = Array.isArray(diagnostics) ? diagnostics.filter(Boolean) : [];
+  const count = typeof diagCount === "number" ? diagCount : list.length;
+  if (preflightDiagEl) {
+    preflightDiagEl.textContent =
+      count === 0 ? "No trigger conflicts" : `${count} warning${count === 1 ? "" : "s"}`;
+  }
+  if (preflightListEl) {
+    preflightListEl.textContent = "";
+    if (list.length > 0) {
+      list.forEach((msg) => {
+        const li = document.createElement("li");
+        li.className = "preflight-item";
+        li.textContent = String(msg);
+        preflightListEl.appendChild(li);
+      });
+      preflightListEl.classList.remove("is-hidden");
+    } else {
+      preflightListEl.classList.add("is-hidden");
+    }
+  }
+}
+
+// Presenter-only Talk Timer (auto-starts in Presenter mode, pause/reset on click)
+let talkTimerSeconds = 0;
+let talkTimerRunning = false;
+let talkTimerHandle = null;
+
+function renderTalkTimer() {
+  if (presenterTimerValEl) {
+    const mins = Math.floor(talkTimerSeconds / 60);
+    const secs = talkTimerSeconds % 60;
+    presenterTimerValEl.textContent = `${String(mins).padStart(2, "0")}:${String(secs).padStart(
+      2,
+      "0"
+    )}`;
+  }
+  if (presenterTimerToggleBtnEl) {
+    presenterTimerToggleBtnEl.textContent = talkTimerRunning ? "Pause" : "Start";
+  }
+}
+
+function setTalkTimerRunning(shouldRun) {
+  talkTimerRunning = Boolean(shouldRun);
+  if (talkTimerHandle !== null) {
+    clearInterval(talkTimerHandle);
+    talkTimerHandle = null;
+  }
+  if (talkTimerRunning) {
+    talkTimerHandle = setInterval(() => {
+      talkTimerSeconds += 1;
+      renderTalkTimer();
+    }, 1000);
+  }
+  renderTalkTimer();
+}
+
+function resetTalkTimer() {
+  talkTimerSeconds = 0;
+  renderTalkTimer();
+}
 
 function refreshCalibrateButton(label) {
   calibrateBtnEl.classList.remove("is-armed", "is-learned", "is-disabled");
@@ -555,6 +650,10 @@ function rebuildSlideDom() {
     }
   }
 
+  // Preload adjacent slides (N+1, N-1) so stepping forward/backward renders instantaneously
+  preloadSlideAtIndex(sIdx + 1);
+  preloadSlideAtIndex(sIdx - 1);
+
   // Rebuild center elements & bind dynamic visual engines
   slideGridEl.textContent = "";
   elementControllers = [];
@@ -595,7 +694,7 @@ function rebuildSlideDom() {
     const empty = document.createElement("div");
     empty.className = "empty-cues-hint";
     empty.textContent = isOriginalSlide
-      ? "No cues on this slide yet. Click '+ Zoom Box' to draw a focus area, or 'Auto-Detect M2'."
+      ? "No cues on this slide yet. Use 'Spotlight Zoom' above to draw a focus area, or click 'Auto-Detect'."
       : "No cues on this slide yet. Click '+ Add Cue' above.";
     targetPillsEl.appendChild(empty);
   } else {
@@ -619,6 +718,13 @@ function rebuildSlideDom() {
     });
   }
 
+  if (currentMode === "presenter") {
+    if (!talkTimerRunning && talkTimerSeconds === 0) {
+      setTalkTimerRunning(true);
+    }
+  } else if (talkTimerRunning) {
+    setTalkTimerRunning(false);
+  }
   updateFocusClasses();
 }
 
@@ -827,9 +933,7 @@ function initLiveBridge() {
       // while ALWAYS keeping Stage & Presenter windows synchronized in real time!
       if (msg.live_sync && hasReceivedInitialSync && currentMode === "edit") {
         const score = typeof msg.readiness_score === "number" ? msg.readiness_score : 100;
-        preflightScoreEl.textContent = `${score}% READY`;
-        preflightScoreEl.className = score >= 85 ? "score-ok" : "score-warn";
-        preflightDiagEl.textContent = `${msg.diagnostics_count || 0} warnings`;
+        renderPreflight(score, msg.diagnostics_count || 0, msg.diagnostics);
         return;
       }
 
@@ -867,9 +971,7 @@ function initLiveBridge() {
       isFrozen = Boolean(msg.frozen);
 
       const score = typeof msg.readiness_score === "number" ? msg.readiness_score : 100;
-      preflightScoreEl.textContent = `${score}% READY`;
-      preflightScoreEl.className = score >= 85 ? "score-ok" : "score-warn";
-      preflightDiagEl.textContent = `${msg.diagnostics_count || 0} warnings`;
+      renderPreflight(score, msg.diagnostics_count || 0, msg.diagnostics);
       if (asrEngineLabelEl && msg.asr_engine) {
         asrEngineLabelEl.textContent = msg.asr_engine;
       }
@@ -922,12 +1024,8 @@ function initLiveBridge() {
         activeSlideId = msg.slide_id;
         activeTargetId = null;
         activeConfidence = null;
-        if (typeof msg.readiness_score === "number") {
-          preflightScoreEl.textContent = `${msg.readiness_score}% READY`;
-          preflightScoreEl.className = msg.readiness_score >= 85 ? "score-ok" : "score-warn";
-        }
-        if (typeof msg.diagnostics_count === "number") {
-          preflightDiagEl.textContent = `${msg.diagnostics_count} warnings`;
+        if (typeof msg.readiness_score === "number" || typeof msg.diagnostics_count === "number") {
+          renderPreflight(msg.readiness_score, msg.diagnostics_count, msg.diagnostics);
         }
         if (changed) {
           rebuildSlideDom();
@@ -1053,6 +1151,13 @@ document.querySelectorAll("[data-mode-btn]").forEach((btn) => {
       if (typeof studioEditor.syncLiveDeck === "function") {
         studioEditor.syncLiveDeck(true);
       }
+    }
+    if (currentMode === "presenter") {
+      if (!talkTimerRunning && talkTimerSeconds === 0) {
+        setTalkTimerRunning(true);
+      }
+    } else if (talkTimerRunning) {
+      setTalkTimerRunning(false);
     }
     updateFocusClasses();
   });
@@ -1666,6 +1771,13 @@ function applyPresentingUiState(active, mode) {
       studioEditor.syncLiveDeck(true);
     }
   }
+  if (currentMode === "presenter") {
+    if (!talkTimerRunning && talkTimerSeconds === 0) {
+      setTalkTimerRunning(true);
+    }
+  } else if (talkTimerRunning) {
+    setTalkTimerRunning(false);
+  }
   updateFocusClasses();
 }
 
@@ -1723,6 +1835,17 @@ document.addEventListener("fullscreenchange", () => {
   }
 });
 
+if (presenterTimerToggleBtnEl) {
+  presenterTimerToggleBtnEl.addEventListener("click", () => {
+    setTalkTimerRunning(!talkTimerRunning);
+  });
+}
+if (presenterTimerResetBtnEl) {
+  presenterTimerResetBtnEl.addEventListener("click", () => {
+    resetTalkTimer();
+  });
+}
+
 if (presenterNextCardEl) {
   const advanceFromNextCard = () => {
     if (!presenterNextCardEl.classList.contains("is-end")) {
@@ -1743,6 +1866,13 @@ calibrateBtnEl.addEventListener("click", startCalibration);
 
 document.getElementById("theme-toggle").addEventListener("click", () => {
   stageTheme = stageTheme === "studio-dark" ? "paper-crisp" : "studio-dark";
+  if (currentMode === "presenter") {
+    if (!talkTimerRunning && talkTimerSeconds === 0) {
+      setTalkTimerRunning(true);
+    }
+  } else if (talkTimerRunning) {
+    setTalkTimerRunning(false);
+  }
   updateFocusClasses();
 });
 
@@ -1918,14 +2048,8 @@ if (window.CueframeStudioEditor) {
         }
       });
     },
-    onReadinessUpdated: (score, diagCount) => {
-      if (typeof score === "number") {
-        preflightScoreEl.textContent = `${score}% READY`;
-        preflightScoreEl.className = score >= 85 ? "score-ok" : "score-warn";
-      }
-      if (typeof diagCount === "number") {
-        preflightDiagEl.textContent = `${diagCount} warnings`;
-      }
+    onReadinessUpdated: (score, diagCount, diagnostics) => {
+      renderPreflight(score, diagCount, diagnostics);
     },
     isConnected: () => isConnected,
     getSessionToken: () => sessionTokenValue,

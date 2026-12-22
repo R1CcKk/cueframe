@@ -55,6 +55,9 @@ public:
   void stop() noexcept override;
   // Switches input microphone live (empty UID = macOS system default). Returns empty on success.
   [[nodiscard]] std::string set_input_device_uid(std::string_view device_uid);
+  // Consumer-thread watchdog: detects stalled/interrupted AudioQueue (e.g. Zoom/Meet call or
+  // headset switch) and automatically re-opens the input stream. Returns true if recovered.
+  [[nodiscard]] bool check_and_recover_if_stalled(std::int64_t now_ms);
 
   [[nodiscard]] std::size_t read_samples(std::span<float> dest) noexcept override;
   [[nodiscard]] std::size_t dropped_samples() const noexcept override;
