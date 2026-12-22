@@ -132,11 +132,13 @@ set(
   engine/src/asr/whisper_asr.cpp
   engine/src/audio/vad_gate.cpp
   engine/src/audio/wav_reader.cpp
+  engine/src/common/zip_reader.cpp
   engine/src/deck/cfm_archive.cpp
   engine/src/deck/deck_loader.cpp
   engine/src/import/pptx_converter.cpp
   engine/src/import/slide_importer.cpp
   engine/src/ipc/local_bridge_server.cpp
+  engine/src/ipc/studio_api.cpp
   engine/src/security/security.cpp
   engine/src/nlp/matcher.cpp
   engine/src/nlp/pre_analyzer.cpp

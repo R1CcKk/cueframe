@@ -1,5 +1,6 @@
 #include "cueframe/import/slide_importer.hpp"
 
+#include "cueframe/common/zip_reader.hpp"
 #include "cueframe/ipc/local_bridge_server.hpp"
 
 #include <algorithm>
@@ -11,7 +12,6 @@
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
-#include <zlib.h>
 
 namespace cueframe::import {
 
@@ -19,18 +19,6 @@ namespace {
 
 constexpr std::size_t kMaxZipEntries = 512U;
 constexpr std::size_t kMaxEntryUncompressedBytes = 8U * 1024U * 1024U; // 8 MB per XML/entry
-
-std::uint16_t read_le16(std::span<const std::uint8_t> buf, std::size_t off) noexcept {
-  return static_cast<std::uint16_t>(static_cast<std::uint16_t>(buf[off]) |
-                                    (static_cast<std::uint16_t>(buf[off + 1U]) << 8U));
-}
-
-std::uint32_t read_le32(std::span<const std::uint8_t> buf, std::size_t off) noexcept {
-  return static_cast<std::uint32_t>(buf[off]) |
-         (static_cast<std::uint32_t>(buf[off + 1U]) << 8U) |
-         (static_cast<std::uint32_t>(buf[off + 2U]) << 16U) |
-         (static_cast<std::uint32_t>(buf[off + 3U]) << 24U);
-}
 
 std::string slugify_id(std::string_view raw, std::string_view fallback) {
   std::string out;
@@ -180,104 +168,30 @@ std::vector<std::string_view> extract_xml_blocks(std::string_view xml, std::stri
   return out;
 }
 
-// Minimal, zero-subprocess ZIP reader supporting Stored (0) and Deflate (8) via system zlib.
+// Extracts only slide/chart/presentation XML entries from an OOXML .pptx ZIP via shared zip_reader.
 bool extract_zip_entries(std::span<const std::uint8_t> zip,
                          std::unordered_map<std::string, std::string>& files_out,
                          std::string& err_out) {
-  if (zip.size() < 22U) {
-    err_out = "File is too small to be a valid ZIP/PPTX archive";
+  common::ZipReadOptions opts;
+  opts.max_entries = kMaxZipEntries;
+  opts.max_entry_bytes = kMaxEntryUncompressedBytes;
+  opts.max_total_bytes = 64U * 1024U * 1024U;
+  opts.verify_crc32 = false;
+  opts.fail_on_unsafe_name = false;
+  opts.fail_on_bad_entry = false;
+  opts.filter = [](std::string_view name) {
+    return name.rfind("ppt/slides/", 0U) == 0U || name.rfind("ppt/charts/", 0U) == 0U ||
+           name.find("/charts/") != std::string_view::npos || name == "ppt/presentation.xml";
+  };
+
+  std::vector<common::ZipEntry> entries;
+  if (!common::read_zip_entries(zip, opts, entries, err_out)) {
     return false;
   }
-
-  // Locate End of Central Directory (EOCD) signature 0x06054b50 from the tail.
-  std::size_t eocd_pos = std::string::npos;
-  const std::size_t min_scan = (zip.size() > 65557U) ? (zip.size() - 65557U) : 0U;
-  for (std::size_t p = zip.size() - 22U;; --p) {
-    if (read_le32(zip, p) == 0x06054b50U) {
-      eocd_pos = p;
-      break;
-    }
-    if (p == min_scan) {
-      break;
-    }
-  }
-  if (eocd_pos == std::string::npos) {
-    err_out = "Invalid PPTX/ZIP archive (missing EOCD header)";
-    return false;
-  }
-
-  const std::uint16_t entry_count = read_le16(zip, eocd_pos + 10U);
-  const std::uint32_t cd_size = read_le32(zip, eocd_pos + 12U);
-  const std::uint32_t cd_offset = read_le32(zip, eocd_pos + 16U);
-
-  if (entry_count > kMaxZipEntries || static_cast<std::size_t>(cd_offset) + cd_size > zip.size()) {
-    err_out = "PPTX archive exceeds safety limits or has truncated central directory";
-    return false;
-  }
-
-  std::size_t cursor = cd_offset;
-  for (std::uint16_t idx = 0U; idx < entry_count; ++idx) {
-    if (cursor + 46U > zip.size() || read_le32(zip, cursor) != 0x02014b50U) {
-      break;
-    }
-    const std::uint16_t method = read_le16(zip, cursor + 10U);
-    const std::uint32_t comp_size = read_le32(zip, cursor + 20U);
-    const std::uint32_t uncomp_size = read_le32(zip, cursor + 24U);
-    const std::uint16_t name_len = read_le16(zip, cursor + 28U);
-    const std::uint16_t extra_len = read_le16(zip, cursor + 30U);
-    const std::uint16_t comment_len = read_le16(zip, cursor + 32U);
-    const std::uint32_t local_hdr_off = read_le32(zip, cursor + 42U);
-
-    if (cursor + 46U + name_len > zip.size()) {
-      break;
-    }
-    const std::string name(reinterpret_cast<const char*>(zip.data() + cursor + 46U), name_len);
-    cursor += 46U + name_len + extra_len + comment_len;
-
-    // Only extract relevant XML files and reject path-traversal entries.
-    if (name.find("..") != std::string::npos || uncomp_size > kMaxEntryUncompressedBytes) {
-      continue;
-    }
-    const bool interesting = (name.rfind("ppt/slides/", 0U) == 0U ||
-                              name.rfind("ppt/charts/", 0U) == 0U ||
-                              name.find("/charts/") != std::string::npos ||
-                              name == "ppt/presentation.xml");
-    if (!interesting) {
-      continue;
-    }
-
-    if (static_cast<std::size_t>(local_hdr_off) + 30U > zip.size() ||
-        read_le32(zip, local_hdr_off) != 0x04034b50U) {
-      continue;
-    }
-    const std::uint16_t lh_name_len = read_le16(zip, local_hdr_off + 26U);
-    const std::uint16_t lh_extra_len = read_le16(zip, local_hdr_off + 28U);
-    const std::size_t data_off = static_cast<std::size_t>(local_hdr_off) + 30U + lh_name_len + lh_extra_len;
-    if (data_off + comp_size > zip.size()) {
-      continue;
-    }
-
-    if (method == 0U) {
-      files_out[name] =
-          std::string(reinterpret_cast<const char*>(zip.data() + data_off), comp_size);
-    } else if (method == 8U) {
-      std::string out(uncomp_size, '\0');
-      z_stream zs{};
-      if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) {
-        continue;
-      }
-      zs.next_in = const_cast<Bytef*>(reinterpret_cast<const Bytef*>(zip.data() + data_off));
-      zs.avail_in = static_cast<uInt>(comp_size);
-      zs.next_out = reinterpret_cast<Bytef*>(out.data());
-      zs.avail_out = static_cast<uInt>(out.size());
-      const int ret = inflate(&zs, Z_FINISH);
-      const std::size_t produced = zs.total_out;
-      inflateEnd(&zs);
-      if (ret == Z_STREAM_END || ret == Z_OK) {
-        out.resize(produced);
-        files_out[name] = std::move(out);
-      }
-    }
+  files_out.clear();
+  for (auto& e : entries) {
+    files_out[std::move(e.name)] =
+        std::string(reinterpret_cast<const char*>(e.data.data()), e.data.size());
   }
   return true;
 }

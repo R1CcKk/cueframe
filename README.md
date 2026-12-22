@@ -27,13 +27,6 @@ Download the latest universal Apple Silicon disk image (`M1–M5+`, `macOS 13.0+
 - **Portable `.cfm` archives**: Projects are saved in `~/Documents/Cueframe/` as self-contained ZIP-based `.cfm` files bundling slide metadata, cues, PDFs, and CSVs.
 - **Live microphone & noise calibration**: Switch CoreAudio input devices live and run a 2-second room noise floor calibration to tune the VAD gate to any lecture hall or conference room.
 
-## Systems & Performance Architecture
-
-- **Real-time C++20 engine (`-Wall -Wextra -Wpedantic -Werror`)**: Lock-free single-producer/single-consumer (`SpscRingBuffer`) audio pipeline between CoreAudio capture and streaming ASR inference.
-- **On-device GPU speech recognition**: Statically linked `whisper.cpp` + `ggml` with embedded Metal shaders (`GGML_METAL_EMBED_LIBRARY=ON`) targeting universal Apple Silicon (`-mcpu=apple-m1`), plus optional Apple `Speech.framework` backend.
-- **Deterministic cue matching & FSM**: Hybrid lexical + hashed n-gram embedding matcher with strict numeric integrity (preventing false triggers like `8` vs `28`), hysteresis, anti-double-skip cooldowns, and live acoustic calibration.
-- **Zero-dependency packaging**: Pure C++20 + `zlib` portable `.cfm` archive and OOXML parser, `simdjson` strict schema validation, authenticated loopback-only (`127.0.0.1`) HTTP/WebSocket bridge, and strict CSP (`script-src 'self'; style-src 'self'`).
-
 ## Build from Source (macOS Apple Silicon)
 
 ### 1. Run Unit Tests with Sanitizers (ASan+UBSan and TSan)

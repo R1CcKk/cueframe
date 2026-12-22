@@ -11,9 +11,7 @@
 
       const stageViewportEl = document.getElementById("stage-viewport");
       const studioStatusEl = document.getElementById("studio-status");
-      const importBtnEl = document.getElementById("btn-import-file");
       const importInputEl = document.getElementById("import-file-input");
-      const addSlideBtnEl = document.getElementById("btn-add-slide");
       const toolSelectBtnEl = document.getElementById("btn-tool-select");
       const ribbonTrayEl = document.getElementById("ribbon-tray");
       const chartAnimateRibbonBtnEl = document.getElementById("btn-chart-animate-ribbon");
@@ -88,7 +86,6 @@
       const edBarChipsEl = document.getElementById("ed-bar-chips");
 
       let pendingDetections = null; // { slideId, elId, regions: [], checked: boolean[] }
-      const detectedChartsBySlide = new Map(); // Legacy in-memory fallback: slideId -> offer
 
       function getSlidePdfElement(slide) {
         if (!slide || !Array.isArray(slide.elements)) return null;
@@ -99,9 +96,6 @@
         const pdfEl = getSlidePdfElement(slide);
         if (pdfEl && pdfEl.detected_chart && pdfEl.detected_chart.inline_chart) {
           return pdfEl.detected_chart;
-        }
-        if (slide && detectedChartsBySlide.has(slide.id)) {
-          return detectedChartsBySlide.get(slide.id);
         }
         return null;
       }
@@ -310,8 +304,6 @@
           p.classList.toggle("is-hidden", p.getAttribute("data-ribbon-panel") !== tabName);
         });
       }
-
-      function closeEffectsMenu() {}
 
       async function syncLiveDeck(silent = true) {
         if (!ctx.isConnected()) {
@@ -927,27 +919,24 @@
             }
             // Persist any embedded OOXML charts directly onto each slide's pdf_hotspot element
             // so the option to animate/disable them survives .cfm save, close, and reopen forever!
-            detectedChartsBySlide.clear();
             const chartSlideNums = [];
             if (Array.isArray(data.detected_charts)) {
               data.detected_charts.forEach((ch) => {
                 const idx = Math.max(0, (Number(ch.slide_number) || 1) - 1);
                 if (idx < deck.slides.length && ch.inline_chart) {
                   const targetSlide = deck.slides[idx];
-                  const offerPayload = {
-                    title: ch.title || "Embedded Chart",
-                    series_count: ch.series_count || 1,
-                    points_count: ch.points_count || 0,
-                    regimes_count: ch.regimes_count || 2,
-                    inline_chart: ch.inline_chart,
-                    inline_targets: ch.inline_targets || [],
-                  };
                   const pdfEl = getSlidePdfElement(targetSlide);
                   if (pdfEl) {
-                    pdfEl.detected_chart = offerPayload;
+                    pdfEl.detected_chart = {
+                      title: ch.title || "Embedded Chart",
+                      series_count: ch.series_count || 1,
+                      points_count: ch.points_count || 0,
+                      regimes_count: ch.regimes_count || 2,
+                      inline_chart: ch.inline_chart,
+                      inline_targets: ch.inline_targets || [],
+                    };
                     pdfEl.chart_offer_dismissed = false;
                   }
-                  detectedChartsBySlide.set(targetSlide.id, offerPayload);
                   chartSlideNums.push(idx + 1);
                 }
               });
@@ -1355,9 +1344,6 @@
         });
       });
 
-      if (importBtnEl && importInputEl) {
-        importBtnEl.addEventListener("click", () => importInputEl.click());
-      }
       importInputEl.addEventListener("change", () => {
         if (importInputEl.files && importInputEl.files[0]) {
           uploadFile(importInputEl.files[0]);
@@ -1381,43 +1367,7 @@
         }
       });
 
-      if (addSlideBtnEl) {
-        addSlideBtnEl.addEventListener("click", () => {
-          const deck = ctx.getDeck();
-          const existingIds = new Set(deck.slides.map((s) => s.id));
-          const sid = makeUniqueId("slide-custom", existingIds);
-          deck.slides.push({
-            id: sid,
-            title: `New Engineering Slide ${deck.slides.length + 1}`,
-            layout: "single",
-            hotwords: [],
-            elements: [
-              {
-                id: `code-${deck.slides.length + 1}`,
-                type: "code",
-                lang: "cpp",
-                source:
-                  "// Drop a .pdf, .pptx, .csv or .cpp file onto this stage\n" +
-                  "void kernel_stage() {\n  // Ready for voice-directed highlights\n}",
-                targets: [
-                  {
-                    id: `t-init-${deck.slides.length + 1}`,
-                    label: "Kernel Entry",
-                    triggers: ["kernel stage", "entry point"],
-                    transition: { action: "spotlight", lines: [2, 3], zoom: 1.12 },
-                  },
-                ],
-              },
-            ],
-          });
-          markDirty(true);
-          ctx.selectSlide(sid);
-          setStatus("Created new slide — drop a PDF, PPTX, CSV or code file here");
-        });
-      }
-
       detectPdfBtnEl.addEventListener("click", () => {
-        closeEffectsMenu();
         detectRegionsOnActivePdf();
       });
       if (detectApplyBtnEl) {
@@ -1449,10 +1399,6 @@
           const slide = ctx.getActiveSlide();
           const pdfEl = getSlidePdfElement(slide);
           if (pdfEl) {
-            // Keep pdfEl.detected_chart intact so the user can ALWAYS animate later!
-            if (!pdfEl.detected_chart && slide && detectedChartsBySlide.has(slide.id)) {
-              pdfEl.detected_chart = detectedChartsBySlide.get(slide.id);
-            }
             pdfEl.chart_offer_dismissed = true;
             markDirty(true);
           }
@@ -1614,7 +1560,6 @@
         triggerImportDialog: () => importInputEl && importInputEl.click(),
         importFile: (f) => uploadFile(f),
         exitEditTools() {
-          closeEffectsMenu();
           clearPendingDetections();
           setTool("select");
         },

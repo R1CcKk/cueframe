@@ -143,7 +143,6 @@ const presenterNextNumEl = document.getElementById("presenter-next-num");
 const presenterNextThumbEl = document.getElementById("presenter-next-thumb");
 const presenterNextTitleEl = document.getElementById("presenter-next-title");
 const targetPillsEl = document.getElementById("target-pills");
-const deckLabelEl = document.getElementById("deck-label");
 const deckFooterEl = document.getElementById("deck-footer-title");
 const connBadgeEl = document.getElementById("conn-badge");
 const vuMeterEl = document.getElementById("vu-meter");
@@ -414,9 +413,6 @@ function friendlyActionLabel(action) {
 
 function rebuildSlideDom() {
   const slide = getActiveSlide();
-  if (deckLabelEl) {
-    deckLabelEl.textContent = deck.title || deck.id;
-  }
   deckFooterEl.textContent = deck.title.toUpperCase();
   slideTitleEl.textContent = slide.title;
 

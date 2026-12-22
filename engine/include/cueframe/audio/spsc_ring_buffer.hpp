@@ -55,7 +55,8 @@ public:
       std::copy_n(input.data() + first_chunk, second_chunk, storage_.data());
     }
 
-    const std::size_t next_head = (head + to_write) % capacity_;
+    const std::size_t sum = head + to_write;
+    const std::size_t next_head = (sum >= capacity_) ? (sum - capacity_) : sum;
     write_idx_.store(next_head, std::memory_order_release);
     return to_write;
   }
@@ -81,17 +82,26 @@ public:
       std::copy_n(storage_.data(), second_chunk, output.data() + first_chunk);
     }
 
-    const std::size_t next_tail = (tail + to_read) % capacity_;
+    const std::size_t sum = tail + to_read;
+    const std::size_t next_tail = (sum >= capacity_) ? (sum - capacity_) : sum;
     read_idx_.store(next_tail, std::memory_order_release);
     return to_read;
   }
 
 private:
+#if defined(__APPLE__) && defined(__aarch64__)
+  // Apple Silicon M-series cores use 128-byte cache lines; aligning producer/consumer
+  // atomics to 128 B prevents false sharing across audio capture and ASR threads.
+  static constexpr std::size_t kCacheLineSize = 128U;
+#else
+  static constexpr std::size_t kCacheLineSize = 64U;
+#endif
+
   const std::size_t capacity_;
   std::vector<T> storage_;
 
-  alignas(64) std::atomic<std::size_t> write_idx_{0U};
-  alignas(64) std::atomic<std::size_t> read_idx_{0U};
+  alignas(kCacheLineSize) std::atomic<std::size_t> write_idx_{0U};
+  alignas(kCacheLineSize) std::atomic<std::size_t> read_idx_{0U};
 };
 
 } // namespace cueframe::audio
