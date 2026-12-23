@@ -756,7 +756,6 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
       }
     }
     fsm.load_slide_targets(s.collect_ordered_target_ids());
-    navigator.index_deck(build_slide_nav_summaries(deck));
     navigator.on_slide_entered(slide_idx, current_ms());
     if (asr != nullptr) {
       asr->set_slide_hotwords(build_slide_contextual_hotwords(s));
@@ -890,6 +889,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
         .slide_idx = slide_idx,
         .activate_slide = activate_slide,
         .send_full_sync = send_full_sync,
+        .on_deck_changed = [&]() { navigator.index_deck(build_slide_nav_summaries(deck)); },
     };
     const auto resp = cueframe::ipc::handle_studio_api_post(req, api_ctx);
     std::cout << "\r                                                                              \r"
@@ -1441,9 +1441,13 @@ int main(int argc, char** argv) {
     } else if (arg == "--model" && (i + 1) < argc) {
       whisper_model_override = argv[++i];
     } else if (arg == "--port" && (i + 1) < argc) {
-      const int p = std::stoi(argv[++i]);
-      if (p > 0 && p <= 65535) {
-        port = static_cast<std::uint16_t>(p);
+      try {
+        const int p = std::stoi(argv[++i]);
+        if (p >= 0 && p <= 65535) {
+          port = static_cast<std::uint16_t>(p);
+        }
+      } catch (...) {
+        std::cerr << "WARNING: invalid --port argument; using default " << port << "\n";
       }
     } else if (!arg.empty() && arg[0] != '-') {
       if (mode == "--bench-e2e" && arg.size() > 4U && arg.substr(arg.size() - 4U) == ".wav") {

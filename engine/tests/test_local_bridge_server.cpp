@@ -1,10 +1,13 @@
+#include "cueframe/deck/deck_loader.hpp"
 #include "cueframe/ipc/local_bridge_server.hpp"
+#include "cueframe/ipc/studio_api.hpp"
 #include "test_harness.hpp"
 
 #include <array>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <netinet/in.h>
 #include <string>
 #include <string_view>
@@ -250,4 +253,98 @@ CUEFRAME_TEST(local_bridge_server_http_csp_ws_origin_auth_and_bidirectional_ipc)
   }
 
   srv.stop();
+}
+
+CUEFRAME_TEST(studio_api_save_deck_unique_overwrite_and_orphan_import_cleanup) {
+  const std::filesystem::path tmp_root =
+      std::filesystem::temp_directory_path() / "cueframe_studio_api_safety_test";
+  std::error_code ec;
+  std::filesystem::remove_all(tmp_root, ec);
+  std::filesystem::create_directories(tmp_root / "imports", ec);
+
+  // Create two import assets: one referenced by our deck, one orphaned.
+  const std::filesystem::path live_pdf = tmp_root / "imports" / "live_talk.pdf";
+  const std::filesystem::path orphan_pdf = tmp_root / "imports" / "orphan_old.pdf";
+  {
+    std::ofstream f1(live_pdf, std::ios::binary);
+    f1 << "%PDF-1.4\n%%EOF\n";
+    std::ofstream f2(orphan_pdf, std::ios::binary);
+    f2 << "%PDF-1.4\n%%EOF\n";
+  }
+
+  const std::string deck_json = R"({
+    "schema_version": "1.0",
+    "id": "safety-demo",
+    "title": "Safety Demo",
+    "theme": "studio-dark",
+    "language": "en",
+    "slides": [{
+      "id": "s1",
+      "title": "Slide 1",
+      "layout": "single",
+      "hotwords": [],
+      "elements": [{
+        "id": "pdf-1",
+        "type": "pdf_hotspot",
+        "asset_path": "imports/live_talk.pdf",
+        "page": 1,
+        "targets": []
+      }]
+    }]
+  })";
+
+  const auto loaded = cueframe::deck::load_deck_from_string(deck_json, tmp_root, true);
+  CF_REQUIRE(loaded.ok());
+
+  cueframe::deck::Deck deck = *loaded.deck;
+  std::string raw_json = deck_json;
+  std::filesystem::path deck_file = tmp_root / "safety.cfm";
+  std::size_t slide_idx = 0U;
+  int deck_changed_calls = 0;
+
+  cueframe::ipc::StudioApiContext ctx{
+      .deck = deck,
+      .raw_deck_json = raw_json,
+      .deck_file_path = deck_file,
+      .slide_idx = slide_idx,
+      .activate_slide = [&](std::size_t) {},
+      .send_full_sync = [&](int, bool) {},
+      .on_deck_changed = [&]() { ++deck_changed_calls; },
+  };
+
+  auto make_save_req = [&](std::string q) {
+    return cueframe::ipc::HttpPostRequest{
+        .path = "/api/save-deck",
+        .query = std::move(q),
+        .filename = "",
+        .body = std::vector<std::uint8_t>(deck_json.begin(), deck_json.end()),
+    };
+  };
+
+  // 1. unique=1 creates distinct .cfm archives and prunes orphaned imports (keeping live_talk.pdf!)
+  const auto r1 = cueframe::ipc::handle_studio_api_post(make_save_req("save_as=talk&unique=1"), ctx);
+  CF_REQUIRE_EQ(r1.status, std::string("200 OK"));
+  CF_REQUIRE(r1.body.find("\"saved_file\":\"talk.cfm\"") != std::string::npos);
+  CF_REQUIRE(std::filesystem::exists(tmp_root / "talk.cfm"));
+  CF_REQUIRE(std::filesystem::exists(live_pdf));
+  CF_REQUIRE(!std::filesystem::exists(orphan_pdf));
+  CF_REQUIRE(deck_changed_calls >= 1);
+
+  const auto r2 = cueframe::ipc::handle_studio_api_post(make_save_req("save_as=talk&unique=1"), ctx);
+  CF_REQUIRE_EQ(r2.status, std::string("200 OK"));
+  CF_REQUIRE(r2.body.find("\"saved_file\":\"talk-2.cfm\"") != std::string::npos);
+  CF_REQUIRE(std::filesystem::exists(tmp_root / "talk-2.cfm"));
+
+  // 2. overwrite=0 MUST refuse overwriting existing .cfm with 409 Conflict!
+  const auto r3 =
+      cueframe::ipc::handle_studio_api_post(make_save_req("save_as=talk&overwrite=0"), ctx);
+  CF_REQUIRE_EQ(r3.status, std::string("409 Conflict"));
+  CF_REQUIRE(r3.body.find("\"code\":\"exists\"") != std::string::npos);
+
+  // 3. Explicit overwrite=1 succeeds cleanly
+  const auto r4 =
+      cueframe::ipc::handle_studio_api_post(make_save_req("save_as=talk&overwrite=1"), ctx);
+  CF_REQUIRE_EQ(r4.status, std::string("200 OK"));
+
+  std::filesystem::remove_all(tmp_root, ec);
 }

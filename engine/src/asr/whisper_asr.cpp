@@ -198,6 +198,7 @@ struct WhisperStreamingAsr::Impl {
   std::int64_t latest_audio_ms{0};
   std::int64_t last_voice_ms{0};
   std::int64_t last_decode_ms{0};
+  std::uint64_t reset_generation{0U};
   int voice_onset_streak{0};
   bool speech_active{false};
   bool dirty{false};
@@ -264,6 +265,7 @@ struct WhisperStreamingAsr::Impl {
       std::string prompt_copy;
       std::string lang_copy;
       std::int64_t ts_copy = 0;
+      std::uint64_t gen_copy = 0U;
       bool finalize_utterance = false;
 
       {
@@ -292,6 +294,7 @@ struct WhisperStreamingAsr::Impl {
         prompt_copy = prompt_text;
         lang_copy = language;
         ts_copy = latest_audio_ms;
+        gen_copy = reset_generation;
         finalize_utterance = pause_reached;
         last_decode_ms = latest_audio_ms;
         dirty = false;
@@ -306,7 +309,9 @@ struct WhisperStreamingAsr::Impl {
       if (compute_rms(pcm_copy) < min_win_rms) {
         if (finalize_utterance) {
           std::lock_guard<std::mutex> lock(mtx);
-          last_emitted_text.clear();
+          if (reset_generation == gen_copy) {
+            last_emitted_text.clear();
+          }
         }
         continue;
       }
@@ -314,6 +319,10 @@ struct WhisperStreamingAsr::Impl {
       std::string text = run_whisper_decode(pcm_copy, prompt_copy, lang_copy);
       if (!text.empty()) {
         std::lock_guard<std::mutex> lock(mtx);
+        // Drop stale in-flight decode results if reset() or set_language() ran while decoding!
+        if (reset_generation != gen_copy) {
+          continue;
+        }
         if (text != last_emitted_text || finalize_utterance) {
           last_emitted_text = finalize_utterance ? std::string() : text;
           pending_tokens.push_back(StreamingToken{
@@ -327,7 +336,9 @@ struct WhisperStreamingAsr::Impl {
         }
       } else if (finalize_utterance) {
         std::lock_guard<std::mutex> lock(mtx);
-        last_emitted_text.clear();
+        if (reset_generation == gen_copy) {
+          last_emitted_text.clear();
+        }
       }
     }
   }
@@ -517,6 +528,7 @@ std::vector<StreamingToken> WhisperStreamingAsr::poll_tokens() {
 
 void WhisperStreamingAsr::reset() {
   std::lock_guard<std::mutex> lock(impl_->mtx);
+  ++impl_->reset_generation;
   impl_->pre_roll.clear();
   impl_->audio_window.clear();
   impl_->pending_tokens.clear();
@@ -537,6 +549,7 @@ float WhisperStreamingAsr::voice_rms_threshold() const noexcept {
 
 void WhisperStreamingAsr::set_language(std::string_view lang_or_locale) {
   std::lock_guard<std::mutex> lock(impl_->mtx);
+  ++impl_->reset_generation;
   impl_->language = normalize_whisper_lang(lang_or_locale);
 }
 

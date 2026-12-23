@@ -15,6 +15,7 @@
 #include <iomanip>
 #include <sstream>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 namespace cueframe::ipc {
@@ -37,6 +38,56 @@ bool has_project_extension(const std::filesystem::path& p) {
   const std::string name = p.filename().string();
   return (name.size() >= 4U && name.substr(name.size() - 4U) == ".cfm") ||
          (name.size() >= 10U && name.substr(name.size() - 10U) == ".deck.json");
+}
+
+// Removes files inside `<root_dir>/imports/` that are no longer referenced by the active deck
+// OR by any remaining project (.cfm / .deck.json) in the workspace.
+void prune_orphaned_import_assets(const std::filesystem::path& root_dir,
+                                  const deck::Deck& active_deck) {
+  std::error_code ec;
+  const std::filesystem::path imports_dir = root_dir / "imports";
+  if (!std::filesystem::exists(imports_dir, ec) ||
+      !std::filesystem::is_directory(imports_dir, ec)) {
+    return;
+  }
+
+  std::unordered_set<std::string> live_import_names;
+  auto record_deck_assets = [&](const deck::Deck& d) {
+    for (const std::string& rel : collect_deck_asset_paths(d)) {
+      if (rel.rfind("imports/", 0U) == 0U) {
+        live_import_names.insert(std::filesystem::path(rel).filename().string());
+      }
+    }
+  };
+  record_deck_assets(active_deck);
+
+  for (const auto& entry : std::filesystem::directory_iterator(root_dir, ec)) {
+    if (ec || !entry.is_regular_file(ec) || !has_project_extension(entry.path())) {
+      continue;
+    }
+    const auto meta = deck::read_cfm_deck_json_only(entry.path());
+    if (!meta.ok) {
+      // Conservative: if any project failed to inspect, abort pruning so we never delete live data.
+      return;
+    }
+    const auto parsed = deck::load_deck_from_string(meta.raw_deck_json, root_dir,
+                                                    /*require_assets_exist=*/false);
+    if (!parsed.ok()) {
+      return;
+    }
+    record_deck_assets(*parsed.deck);
+  }
+
+  for (const auto& entry : std::filesystem::directory_iterator(imports_dir, ec)) {
+    if (ec || !entry.is_regular_file(ec)) {
+      continue;
+    }
+    const std::string fname = entry.path().filename().string();
+    if (!live_import_names.contains(fname)) {
+      std::error_code rm_ec;
+      std::filesystem::remove(entry.path(), rm_ec);
+    }
+  }
 }
 
 std::string url_decode_param(std::string_view raw) {
@@ -306,6 +357,9 @@ HttpPostResponse handle_studio_api_post(const HttpPostRequest& req, StudioApiCon
     raw_deck_json = opened.raw_deck_json;
     deck_file_path = *confined;
     slide_idx = 0U;
+    if (ctx.on_deck_changed) {
+      ctx.on_deck_changed();
+    }
     ctx.activate_slide(0U);
     ctx.send_full_sync(0, false);
     return {.status = "200 OK",
@@ -393,6 +447,7 @@ HttpPostResponse handle_studio_api_post(const HttpPostRequest& req, StudioApiCon
       return {.status = "500 Internal Server Error",
               .body = "{\"ok\":false,\"error\":\"Failed to delete project\"}"};
     }
+    prune_orphaned_import_assets(deck.root_dir, deck);
     return {.status = "200 OK", .body = build_projects_list_json(deck.root_dir, deck_file_path)};
   }
 
@@ -633,8 +688,14 @@ HttpPostResponse handle_studio_api_post(const HttpPostRequest& req, StudioApiCon
       }
     }
     slide_idx = next_idx;
+    if (ctx.on_deck_changed) {
+      ctx.on_deck_changed();
+    }
     ctx.activate_slide(slide_idx);
     ctx.send_full_sync(0, !persist_to_disk || quiet_autosave);
+    if (persist_to_disk && !quiet_autosave) {
+      prune_orphaned_import_assets(deck.root_dir, deck);
+    }
 
     const nlp::HashedNgramEmbedder emb(256U);
     const nlp::SlidePreAnalyzer pre(emb);

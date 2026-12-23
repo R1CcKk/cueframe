@@ -10,6 +10,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <fstream>
+#include <list>
 #include <netinet/in.h>
 #include <poll.h>
 #include <simdjson.h>
@@ -285,7 +286,14 @@ struct LocalBridgeServer::Impl {
   CommandCallback on_command;
   ClientAuthenticatedCallback on_client_authed;
   HttpPostCallback on_http_post;
-  std::unordered_map<std::string, std::string> pdf_png_cache;
+
+  // O(1) LRU cache for rendered PDF page PNGs (bounded by both entry count and memory budget).
+  static constexpr std::size_t kMaxPngCacheEntries = 192U;
+  static constexpr std::size_t kMaxPngCacheBytes = 96U * 1024U * 1024U;
+  using PngLruList = std::list<std::pair<std::string, std::string>>;
+  PngLruList pdf_png_lru;
+  std::unordered_map<std::string, PngLruList::iterator> pdf_png_index;
+  std::size_t pdf_png_cache_bytes{0U};
 
   explicit Impl(BridgeServerConfig cfg)
       : config(std::move(cfg)), session_token(security::generate_session_token_hex()) {}
@@ -524,24 +532,32 @@ struct LocalBridgeServer::Impl {
       }
       const std::string cache_key =
           confined->string() + "#" + std::to_string(page_num) + "@" + std::to_string(req_w);
-      auto it = pdf_png_cache.find(cache_key);
-      if (it == pdf_png_cache.end()) {
-        const auto png_bytes = import::render_pdf_page_to_png(*confined, page_num, req_w);
-        if (png_bytes.empty()) {
-          queue_http_response(c, "500 Internal Server Error", "text/plain",
-                              "PDF page render failed");
-          return;
-        }
-        if (pdf_png_cache.size() >= 96U) {
-          pdf_png_cache.clear();
-        }
-        it = pdf_png_cache
-                 .emplace(cache_key,
-                          std::string(reinterpret_cast<const char*>(png_bytes.data()),
-                                      png_bytes.size()))
-                 .first;
+      auto it = pdf_png_index.find(cache_key);
+      if (it != pdf_png_index.end()) {
+        pdf_png_lru.splice(pdf_png_lru.begin(), pdf_png_lru, it->second);
+        queue_http_response(c, "200 OK", "image/png", it->second->second);
+        return;
       }
-      queue_http_response(c, "200 OK", "image/png", it->second);
+      const auto png_bytes = import::render_pdf_page_to_png(*confined, page_num, req_w);
+      if (png_bytes.empty()) {
+        queue_http_response(c, "500 Internal Server Error", "text/plain",
+                            "PDF page render failed");
+        return;
+      }
+      std::string png_str(reinterpret_cast<const char*>(png_bytes.data()), png_bytes.size());
+      const std::size_t entry_bytes = png_str.size();
+      while (!pdf_png_lru.empty() && (pdf_png_lru.size() >= kMaxPngCacheEntries ||
+                                      pdf_png_cache_bytes + entry_bytes > kMaxPngCacheBytes)) {
+        const auto& victim = pdf_png_lru.back();
+        pdf_png_cache_bytes =
+            (pdf_png_cache_bytes >= victim.second.size()) ? (pdf_png_cache_bytes - victim.second.size()) : 0U;
+        pdf_png_index.erase(victim.first);
+        pdf_png_lru.pop_back();
+      }
+      pdf_png_lru.emplace_front(cache_key, std::move(png_str));
+      pdf_png_index[cache_key] = pdf_png_lru.begin();
+      pdf_png_cache_bytes += entry_bytes;
+      queue_http_response(c, "200 OK", "image/png", pdf_png_lru.front().second);
       return;
     }
 #endif

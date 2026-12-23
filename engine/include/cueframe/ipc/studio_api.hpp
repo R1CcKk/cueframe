@@ -17,6 +17,7 @@ struct StudioApiContext {
   std::size_t& slide_idx;
   std::function<void(std::size_t)> activate_slide;
   std::function<void(int, bool)> send_full_sync;
+  std::function<void()> on_deck_changed{};
 };
 
 // Authenticated POST /api/* dispatcher for Studio EDIT & Project Hub endpoints

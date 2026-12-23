@@ -133,6 +133,25 @@ let sessionTokenValue = "";
 let studioEditor = null;
 const csvTableCache = new Map();
 let elementControllers = [];
+let lastSlidesListSig = "";
+const prefersReducedMotion =
+  typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-reduced-motion: reduce)")
+    : null;
+
+function syncPresenterTimerAndBlackout() {
+  if (currentMode === "edit" && isStageBlackedOut) {
+    applyStageBlackout(false);
+    sendCommand({ type: "set_blackout", enabled: false });
+  }
+  if (currentMode === "presenter") {
+    if (!talkTimerRunning && talkTimerSeconds === 0) {
+      setTalkTimerRunning(true);
+    }
+  } else if (talkTimerRunning) {
+    setTalkTimerRunning(false);
+  }
+}
 
 // DOM references
 const workspaceEl = document.getElementById("workspace");
@@ -537,75 +556,100 @@ function rebuildSlideDom() {
   }
   slideGridEl.setAttribute("data-layout", slide.layout || "single");
 
-  // Rebuild left scrollable slide navigator with live slide thumbnails for PDF/PPTX slides
-  const prevSlidesScrollTop = slidesListEl.scrollTop;
+  // Build left slide navigator thumbnails ONLY when deck structure/titles/connection change;
+  // on normal slide navigation, simply toggle `.is-active` so 100-slide decks never flicker!
+  const nextSlidesSig =
+    `${isConnected ? "1" : "0"}|` +
+    deck.slides
+      .map((s) => {
+        const p = (s.elements || []).find(
+          (e) => (e.type === "pdf_hotspot" || e.type === "diagram_hotspot") && e.asset_path
+        );
+        return `${s.id}:${s.title || ""}:${p ? `${p.asset_path}#${p.page || 1}` : ""}`;
+      })
+      .join("|");
+
   let activeSlideBtn = null;
-  slidesListEl.textContent = "";
-  deck.slides.forEach((s, idx) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    const isCur = s.id === slide.id;
-    btn.className = isCur ? "slide-thumb is-active" : "slide-thumb";
-    if (isCur) {
-      activeSlideBtn = btn;
-    }
-
-    const pdfEl = (s.elements || []).find(
-      (e) => (e.type === "pdf_hotspot" || e.type === "diagram_hotspot") && e.asset_path
-    );
-    if (pdfEl && isConnected) {
-      const thumbWrap = document.createElement("div");
-      thumbWrap.className = "slide-thumb-preview";
-      const thumbImg = document.createElement("img");
-      thumbImg.className = "slide-thumb-img";
-      thumbImg.setAttribute("loading", "lazy");
-      thumbImg.setAttribute("alt", s.title || `Slide ${idx + 1}`);
-      thumbImg.setAttribute(
-        "src",
-        `/deck-pdf-page?asset=${encodeURIComponent(pdfEl.asset_path)}&page=${Math.max(
-          1,
-          Number(pdfEl.page) || 1
-        )}&w=420`
-      );
-      thumbWrap.appendChild(thumbImg);
-      btn.appendChild(thumbWrap);
-    }
-
-    const meta = document.createElement("div");
-    meta.className = "slide-thumb-meta";
-    const num = document.createElement("span");
-    num.className = "slide-thumb-num mono";
-    num.textContent = String(idx + 1).padStart(2, "0");
-    const name = document.createElement("span");
-    name.className = "slide-thumb-title";
-    name.textContent = s.title || `Slide ${idx + 1}`;
-    meta.appendChild(num);
-    meta.appendChild(name);
-    btn.appendChild(meta);
-
-    btn.addEventListener("click", () => {
-      activeSlideId = s.id;
-      activeTargetId = null;
-      activeConfidence = null;
-      rebuildSlideDom();
-      if (!isConnected) {
-        pendingSlideResync = true;
-        return;
+  if (nextSlidesSig !== lastSlidesListSig) {
+    lastSlidesListSig = nextSlidesSig;
+    const prevSlidesScrollTop = slidesListEl.scrollTop;
+    slidesListEl.textContent = "";
+    deck.slides.forEach((s, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const isCur = s.id === slide.id;
+      btn.className = isCur ? "slide-thumb is-active" : "slide-thumb";
+      btn.setAttribute("data-slide-id", s.id);
+      if (isCur) {
+        activeSlideBtn = btn;
       }
-      if (studioEditor && studioEditor.isDirty() && typeof studioEditor.syncLiveDeck === "function") {
-        studioEditor.syncLiveDeck(true).then(() => {
+
+      const pdfEl = (s.elements || []).find(
+        (e) => (e.type === "pdf_hotspot" || e.type === "diagram_hotspot") && e.asset_path
+      );
+      if (pdfEl && isConnected) {
+        const thumbWrap = document.createElement("div");
+        thumbWrap.className = "slide-thumb-preview";
+        const thumbImg = document.createElement("img");
+        thumbImg.className = "slide-thumb-img";
+        thumbImg.setAttribute("loading", "lazy");
+        thumbImg.setAttribute("alt", s.title || `Slide ${idx + 1}`);
+        thumbImg.setAttribute(
+          "src",
+          `/deck-pdf-page?asset=${encodeURIComponent(pdfEl.asset_path)}&page=${Math.max(
+            1,
+            Number(pdfEl.page) || 1
+          )}&w=420`
+        );
+        thumbWrap.appendChild(thumbImg);
+        btn.appendChild(thumbWrap);
+      }
+
+      const meta = document.createElement("div");
+      meta.className = "slide-thumb-meta";
+      const num = document.createElement("span");
+      num.className = "slide-thumb-num mono";
+      num.textContent = String(idx + 1).padStart(2, "0");
+      const name = document.createElement("span");
+      name.className = "slide-thumb-title";
+      name.textContent = s.title || `Slide ${idx + 1}`;
+      meta.appendChild(num);
+      meta.appendChild(name);
+      btn.appendChild(meta);
+
+      btn.addEventListener("click", () => {
+        activeSlideId = s.id;
+        activeTargetId = null;
+        activeConfidence = null;
+        rebuildSlideDom();
+        if (!isConnected) {
+          pendingSlideResync = true;
+          return;
+        }
+        if (studioEditor && studioEditor.isDirty() && typeof studioEditor.syncLiveDeck === "function") {
+          studioEditor.syncLiveDeck(true).then(() => {
+            sendCommand({ type: "load_slide", slide_id: s.id });
+          });
+        } else {
           sendCommand({ type: "load_slide", slide_id: s.id });
-        });
-      } else {
-        sendCommand({ type: "load_slide", slide_id: s.id });
+        }
+      });
+      slidesListEl.appendChild(btn);
+    });
+    slidesListEl.scrollTop = prevSlidesScrollTop;
+  } else {
+    slidesListEl.querySelectorAll(".slide-thumb").forEach((btn) => {
+      const isCur = btn.getAttribute("data-slide-id") === slide.id;
+      btn.classList.toggle("is-active", isCur);
+      if (isCur) {
+        activeSlideBtn = btn;
       }
     });
-    slidesListEl.appendChild(btn);
-  });
+  }
 
-  slidesListEl.scrollTop = prevSlidesScrollTop;
   if (activeSlideBtn && typeof activeSlideBtn.scrollIntoView === "function") {
-    activeSlideBtn.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    const scrollBeh = prefersReducedMotion && prefersReducedMotion.matches ? "auto" : "smooth";
+    activeSlideBtn.scrollIntoView({ block: "nearest", behavior: scrollBeh });
   }
 
   // Update Presenter-only Next Slide Preview card (never visible in Edit or Stage)
@@ -730,17 +774,7 @@ function rebuildSlideDom() {
     });
   }
 
-  if (currentMode === "edit" && isStageBlackedOut) {
-    applyStageBlackout(false);
-    sendCommand({ type: "set_blackout", enabled: false });
-  }
-  if (currentMode === "presenter") {
-    if (!talkTimerRunning && talkTimerSeconds === 0) {
-      setTalkTimerRunning(true);
-    }
-  } else if (talkTimerRunning) {
-    setTalkTimerRunning(false);
-  }
+  syncPresenterTimerAndBlackout();
   updateFocusClasses();
   if (window.__cfNotifyHostState) window.__cfNotifyHostState();
 }
@@ -1252,18 +1286,9 @@ document.querySelectorAll("[data-mode-btn]").forEach((btn) => {
         studioEditor.syncLiveDeck(true);
       }
     }
-    if (currentMode === "edit" && isStageBlackedOut) {
-    applyStageBlackout(false);
-    sendCommand({ type: "set_blackout", enabled: false });
-  }
-  if (currentMode === "presenter") {
-      if (!talkTimerRunning && talkTimerSeconds === 0) {
-        setTalkTimerRunning(true);
-      }
-    } else if (talkTimerRunning) {
-      setTalkTimerRunning(false);
-    }
+    syncPresenterTimerAndBlackout();
     updateFocusClasses();
+    if (window.__cfNotifyHostState) window.__cfNotifyHostState();
   });
 });
 
@@ -2323,17 +2348,7 @@ function applyPresentingUiState(active, mode) {
       studioEditor.syncLiveDeck(true);
     }
   }
-  if (currentMode === "edit" && isStageBlackedOut) {
-    applyStageBlackout(false);
-    sendCommand({ type: "set_blackout", enabled: false });
-  }
-  if (currentMode === "presenter") {
-    if (!talkTimerRunning && talkTimerSeconds === 0) {
-      setTalkTimerRunning(true);
-    }
-  } else if (talkTimerRunning) {
-    setTalkTimerRunning(false);
-  }
+  syncPresenterTimerAndBlackout();
   updateFocusClasses();
   if (window.__cfNotifyHostState) window.__cfNotifyHostState();
 }
@@ -2423,22 +2438,74 @@ calibrateBtnEl.addEventListener("click", startCalibration);
 
 document.getElementById("theme-toggle").addEventListener("click", () => {
   stageTheme = stageTheme === "studio-dark" ? "paper-crisp" : "studio-dark";
-  if (currentMode === "edit" && isStageBlackedOut) {
-    applyStageBlackout(false);
-    sendCommand({ type: "set_blackout", enabled: false });
-  }
-  if (currentMode === "presenter") {
-    if (!talkTimerRunning && talkTimerSeconds === 0) {
-      setTalkTimerRunning(true);
-    }
-  } else if (talkTimerRunning) {
-    setTalkTimerRunning(false);
-  }
+  syncPresenterTimerAndBlackout();
   updateFocusClasses();
   if (window.__cfNotifyHostState) window.__cfNotifyHostState();
 });
 
+function getTopOpenModal() {
+  const candidates = [
+    document.getElementById("tour-overlay"),
+    document.getElementById("rehearsal-modal"),
+    document.getElementById("update-deck-modal"),
+  ];
+  for (const el of candidates) {
+    if (el && !el.classList.contains("is-hidden")) {
+      return el;
+    }
+  }
+  return null;
+}
+
+function trapFocusInModal(modalEl, ev) {
+  const focusables = Array.from(
+    modalEl.querySelectorAll(
+      'button:not([disabled]):not(.is-hidden), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )
+  ).filter((node) => node.offsetParent !== null);
+  if (focusables.length === 0) {
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (ev.shiftKey && (document.activeElement === first || !modalEl.contains(document.activeElement))) {
+    ev.preventDefault();
+    last.focus();
+  } else if (!ev.shiftKey && (document.activeElement === last || !modalEl.contains(document.activeElement))) {
+    ev.preventDefault();
+    first.focus();
+  }
+}
+
 window.addEventListener("keydown", (ev) => {
+  // 1. Guard active modals (60s Voice Check, Update Deck, Guided Tour): trap Tab, close on Esc,
+  //    and NEVER let presentation shortcuts (Space, arrows, 1-9, C, G, B) leak underneath!
+  const openModal = getTopOpenModal();
+  if (openModal) {
+    if (ev.key === "Tab") {
+      trapFocusInModal(openModal, ev);
+      return;
+    }
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      if (openModal.id === "rehearsal-modal") {
+        closeVoiceRehearsalModal();
+      } else if (openModal.id === "update-deck-modal") {
+        const cancelBtn = document.getElementById("btn-update-cancel");
+        if (cancelBtn) cancelBtn.click();
+      }
+    }
+    return;
+  }
+
+  // 2. Guard Project Hub Home overlay: block canvas/presentation hotkeys while browsing projects/settings
+  if (document.body.classList.contains("is-hub-open")) {
+    if (ev.key === "Escape") {
+      closeTopbarPopovers();
+    }
+    return;
+  }
+
   const tag = ev.target && ev.target.tagName ? ev.target.tagName.toUpperCase() : "";
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
     return;

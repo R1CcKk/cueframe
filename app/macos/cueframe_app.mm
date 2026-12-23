@@ -189,13 +189,21 @@
   NSString* html =
       @"<!doctype html><html><head><meta charset='utf-8'><style>"
        "body{margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;"
-       "justify-content:center;background:#0a0c10;color:#e5e7eb;"
-       "font-family:-apple-system,BlinkMacSystemFont,sans-serif;}"
-       ".logo{font-size:20px;font-weight:700;letter-spacing:0.14em;color:#38bdf8;}"
-       ".sub{margin-top:10px;font-size:13px;color:#94a3b8;}"
+       "justify-content:center;background:#09090b;color:#f4f4f5;"
+       "font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;}"
+       ".mark{display:flex;align-items:center;gap:12px;}"
+       ".mark svg{width:30px;height:21px;color:#f4f4f5;display:block;}"
+       ".logo{font-size:20px;font-weight:600;letter-spacing:-0.02em;color:#f4f4f5;}"
+       ".sub{margin-top:12px;font-size:12.5px;color:#71717a;}"
        "</style></head><body>"
-       "<div class='logo'>CUEFRAME</div>"
-       "<div class='sub'>Starting local C++20 engine &amp; Whisper Metal GPU…</div>"
+       "<div class='mark'>"
+       "<svg viewBox='0 0 100 70' aria-hidden='true'>"
+       "<polygon points='0,0 72,0 39,49 0,49' fill='currentColor'/>"
+       "<polygon points='68,19 100,19 100,70 34,70' fill='currentColor'/>"
+       "</svg>"
+       "<div class='logo'>Cueframe</div>"
+       "</div>"
+       "<div class='sub'>Starting local engine &amp; Whisper Metal GPU…</div>"
        "</body></html>";
   [self.mainWebView loadHTMLString:html baseURL:nil];
 }
@@ -785,7 +793,7 @@
                                                         defer:NO];
   win.title = @"Cueframe";
   win.releasedWhenClosed = NO;
-  win.backgroundColor = [NSColor colorWithRed:0.043 green:0.051 blue:0.063 alpha:1.0];
+  win.backgroundColor = [NSColor colorWithRed:0.035 green:0.035 blue:0.043 alpha:1.0];
   win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
   win.titlebarAppearsTransparent = YES;
   [win center];
