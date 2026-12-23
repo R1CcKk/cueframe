@@ -68,6 +68,7 @@
               </button>
             </div>
           </div>
+          <span class="import-provenance-badge mono is-hidden" id="import-provenance-badge"></span>
         </div>
 
         <nav class="mode-tabs" aria-label="Surface Mode">
@@ -189,7 +190,6 @@
                 Cancel
               </button>
             </div>
-            <span class="import-provenance-badge mono is-hidden" id="import-provenance-badge"></span>
             <span class="studio-status" id="studio-status">Drop a .pptx or .pdf presentation</span>
           </div>
         </div>
@@ -996,6 +996,18 @@
               <p class="cf-modal-sub" id="rehearsal-modal-sub">Speak your cues naturally using the live microphone to verify triggers before presenting.</p>
             </div>
             <div class="rehearsal-timer-badge mono" id="rehearsal-timer">01:00</div>
+          </div>
+          <div class="rehearsal-prompt-card" id="rehearsal-prompt-card">
+            <div class="rehearsal-prompt-hdr">
+              <span class="field-key mono" id="rehearsal-step-label">STEP 1 · READ ALOUD</span>
+              <button class="studio-btn is-subtle is-compact" id="btn-rehearsal-skip" type="button">
+                Skip &#8594;
+              </button>
+            </div>
+            <div class="rehearsal-prompt-phrase" id="rehearsal-prompt-phrase">
+              Click "Start 60s Check" to see the exact phrase to read aloud.
+            </div>
+            <div class="rehearsal-prompt-hint" id="rehearsal-prompt-hint"></div>
           </div>
           <div class="rehearsal-live-strip">
             <span class="metric mono" id="rehearsal-mic-label">MIC [........]</span>

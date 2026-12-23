@@ -1289,6 +1289,11 @@ const voiceRehearsalBtnEl = document.getElementById("btn-voice-rehearsal");
 const preflightRehearsalBtnEl = document.getElementById("btn-preflight-rehearsal");
 const rehearsalModalEl = document.getElementById("rehearsal-modal");
 const rehearsalTimerEl = document.getElementById("rehearsal-timer");
+const rehearsalPromptCardEl = document.getElementById("rehearsal-prompt-card");
+const rehearsalStepLabelEl = document.getElementById("rehearsal-step-label");
+const rehearsalPromptPhraseEl = document.getElementById("rehearsal-prompt-phrase");
+const rehearsalPromptHintEl = document.getElementById("rehearsal-prompt-hint");
+const rehearsalSkipBtnEl = document.getElementById("btn-rehearsal-skip");
 const rehearsalMicLabelEl = document.getElementById("rehearsal-mic-label");
 const rehearsalLangLabelEl = document.getElementById("rehearsal-lang-label");
 const rehearsalTranscriptEl = document.getElementById("rehearsal-transcript");
@@ -1410,12 +1415,25 @@ function renderAudioDevicesList(payload) {
 }
 
 // ---------------------------------------------------------------------------
-// 60-Second Guided Live Voice Check (Matched / Missed / Ambiguous Cues)
+// 60-Second Guided Live Voice Check (Step-by-Step Read-Aloud Soundcheck)
 // ---------------------------------------------------------------------------
 let rehearsalActive = false;
 let rehearsalSecondsLeft = 60;
 let rehearsalInterval = null;
-let rehearsalItems = []; // [{ slideId, slideIdx, targetId, label, triggers, status, note, bestConf }]
+let rehearsalItems = []; // [{ slideId, slideIdx, targetId, label, triggers, promptPhrase, status, note, bestConf, isMicProbe }]
+let rehearsalCurrentIdx = 0;
+
+function formatReadAloudPrompt(label, triggers) {
+  const mainTrig =
+    Array.isArray(triggers) && triggers.length > 0 && triggers[0].trim()
+      ? triggers[0].trim()
+      : String(label || "this section").trim();
+  const normLang = String(activeEngineLanguage || "auto").toLowerCase();
+  if (normLang.startsWith("it")) {
+    return `"Qui vediamo ${mainTrig}"`;
+  }
+  return `"Let's look at ${mainTrig}"`;
+}
 
 function buildRehearsalItems() {
   const curSlide = getActiveSlide();
@@ -1424,18 +1442,57 @@ function buildRehearsalItems() {
   const flat = getSlideTargetsFlat(curSlide);
   const sIdx = deck.slides.findIndex((s) => s.id === curSlide.id);
   flat.forEach(({ target }) => {
+    const trigs = Array.isArray(target.triggers) ? target.triggers : [];
     items.push({
       slideId: curSlide.id,
       slideIdx: sIdx,
       targetId: target.id,
       label: target.label || target.id,
-      triggers: Array.isArray(target.triggers) ? target.triggers : [],
+      triggers: trigs,
+      promptPhrase: formatReadAloudPrompt(target.label || target.id, trigs),
       status: "missed", // "matched" | "ambiguous" | "missed"
-      note: "Not triggered yet",
+      note: "Waiting to be spoken",
       bestConf: 0,
+      isMicProbe: false,
     });
   });
+  if (items.length === 0) {
+    const isIt = String(activeEngineLanguage || "auto").toLowerCase().startsWith("it");
+    items.push({
+      slideId: curSlide.id,
+      slideIdx: sIdx,
+      targetId: "__mic_probe__",
+      label: "Microphone & Speech Recognition Check",
+      triggers: isIt ? ["prova microfono uno due tre"] : ["testing microphone one two three"],
+      promptPhrase: isIt
+        ? `"Prova microfono uno due tre, siamo pronti per iniziare"`
+        : `"Testing microphone one two three, ready to begin the talk"`,
+      status: "missed",
+      note: "No cues on this slide — verifies live mic & Whisper transcription",
+      bestConf: 0,
+      isMicProbe: true,
+    });
+  }
   return items;
+}
+
+function advanceRehearsalCursor() {
+  if (rehearsalItems.length === 0) return;
+  // Find the next item not yet matched (wrapping around)
+  for (let offset = 1; offset <= rehearsalItems.length; offset += 1) {
+    const idx = (rehearsalCurrentIdx + offset) % rehearsalItems.length;
+    if (rehearsalItems[idx].status !== "matched") {
+      rehearsalCurrentIdx = idx;
+      return;
+    }
+  }
+  // All cues matched! Finish cleanly.
+  if (rehearsalActive) {
+    stopVoiceRehearsal();
+    if (rehearsalTranscriptEl) {
+      rehearsalTranscriptEl.textContent = "All cues verified cleanly — you are ready to present!";
+    }
+  }
 }
 
 function renderRehearsalUi() {
@@ -1459,6 +1516,34 @@ function renderRehearsalUi() {
   const matched = rehearsalItems.filter((x) => x.status === "matched").length;
   const ambiguous = rehearsalItems.filter((x) => x.status === "ambiguous").length;
   const missed = rehearsalItems.filter((x) => x.status === "missed").length;
+  const allDone = rehearsalItems.length > 0 && matched === rehearsalItems.length;
+
+  // Guided read-aloud teleprompter card
+  if (rehearsalPromptCardEl && rehearsalStepLabelEl && rehearsalPromptPhraseEl) {
+    rehearsalPromptCardEl.classList.toggle("is-complete", allDone);
+    if (allDone) {
+      rehearsalStepLabelEl.textContent = `COMPLETE · ${matched}/${rehearsalItems.length} VERIFIED`;
+      rehearsalPromptPhraseEl.textContent = "All cues recognized cleanly — ready for live stage!";
+      if (rehearsalPromptHintEl) {
+        rehearsalPromptHintEl.textContent = "Your microphone, room noise gate, and triggers are working.";
+      }
+      if (rehearsalSkipBtnEl) rehearsalSkipBtnEl.classList.add("is-hidden");
+    } else if (rehearsalItems.length > 0) {
+      const cur = rehearsalItems[Math.min(rehearsalCurrentIdx, rehearsalItems.length - 1)];
+      rehearsalStepLabelEl.textContent = rehearsalActive
+        ? `STEP ${rehearsalCurrentIdx + 1} OF ${rehearsalItems.length} · READ ALOUD NOW`
+        : `STEP ${rehearsalCurrentIdx + 1} OF ${rehearsalItems.length} · PHRASE TO READ`;
+      rehearsalPromptPhraseEl.textContent = cur.promptPhrase;
+      if (rehearsalPromptHintEl) {
+        const altTrigs =
+          cur.triggers.length > 1 ? ` · Alternatives: ${cur.triggers.slice(1).join(", ")}` : "";
+        rehearsalPromptHintEl.textContent = `Target: ${cur.label}${altTrigs}`;
+      }
+      if (rehearsalSkipBtnEl) {
+        rehearsalSkipBtnEl.classList.toggle("is-hidden", !rehearsalActive || rehearsalItems.length <= 1);
+      }
+    }
+  }
 
   if (rehearsalStatsEl) {
     rehearsalStatsEl.textContent = "";
@@ -1476,24 +1561,22 @@ function renderRehearsalUi() {
 
   if (rehearsalListEl) {
     rehearsalListEl.textContent = "";
-    if (rehearsalItems.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "cf-modal-row-sub";
-      empty.textContent = "This slide has no voice cues yet. Add a spotlight, chart, or box cue first.";
-      rehearsalListEl.appendChild(empty);
-      return;
-    }
-    rehearsalItems.forEach((it) => {
+    rehearsalItems.forEach((it, idx) => {
+      const isCur = idx === rehearsalCurrentIdx && !allDone;
       const row = document.createElement("div");
-      row.className = "cf-modal-row";
+      row.className = `cf-modal-row is-clickable${isCur ? " is-current" : ""}`;
+      row.addEventListener("click", () => {
+        rehearsalCurrentIdx = idx;
+        renderRehearsalUi();
+      });
       const main = document.createElement("div");
       main.className = "cf-modal-row-main";
       const title = document.createElement("div");
       title.className = "cf-modal-row-title";
-      title.textContent = it.label;
+      title.textContent = `${idx + 1}. ${it.label}`;
       const sub = document.createElement("div");
       sub.className = "cf-modal-row-sub";
-      sub.textContent = `Triggers: ${it.triggers.join(", ") || "—"} · ${it.note}`;
+      sub.textContent = `Say: ${it.promptPhrase} · ${it.note}`;
       main.appendChild(title);
       main.appendChild(sub);
 
@@ -1509,7 +1592,9 @@ function renderRehearsalUi() {
           ? `MATCHED (${Math.round(it.bestConf * 100)}%)`
           : it.status === "ambiguous"
             ? "AMBIGUOUS"
-            : "MISSED";
+            : isCur && rehearsalActive
+              ? "LISTENING…"
+              : "MISSED";
       row.appendChild(main);
       row.appendChild(badge);
       rehearsalListEl.appendChild(row);
@@ -1534,13 +1619,14 @@ function startVoiceRehearsal() {
     return;
   }
   rehearsalItems = buildRehearsalItems();
+  rehearsalCurrentIdx = 0;
   rehearsalSecondsLeft = 60;
   rehearsalActive = true;
   if (isFrozen) {
     toggleFreeze();
   }
   if (rehearsalTranscriptEl) {
-    rehearsalTranscriptEl.textContent = "Listening live — speak each cue naturally…";
+    rehearsalTranscriptEl.textContent = "Listening — read the highlighted phrase above aloud…";
   }
   if (rehearsalInterval !== null) clearInterval(rehearsalInterval);
   rehearsalInterval = setInterval(() => {
@@ -1561,6 +1647,7 @@ function startVoiceRehearsal() {
 function openVoiceRehearsalModal() {
   closeTopbarPopovers();
   rehearsalItems = buildRehearsalItems();
+  rehearsalCurrentIdx = 0;
   rehearsalSecondsLeft = 60;
   rehearsalActive = false;
   if (rehearsalModalEl) {
@@ -1587,9 +1674,20 @@ window.__cfOnRehearsalTranscript = (msg) => {
   if (rehearsalTranscriptEl && msg.text) {
     rehearsalTranscriptEl.textContent = `"${msg.text}"`;
   }
+  // Built-in mic & ASR probe when slide has no cues yet: passes once Whisper hears >= 3 words
+  const probe = rehearsalItems.find((x) => x.isMicProbe);
+  if (probe && msg.text && msg.text.trim().split(/\s+/).length >= 3 && probe.status !== "matched") {
+    probe.status = "matched";
+    probe.bestConf = 1.0;
+    probe.note = `Heard cleanly: "${msg.text.trim().slice(0, 44)}"`;
+    advanceRehearsalCursor();
+    renderRehearsalUi();
+    return;
+  }
   if (msg.target_id) {
-    const item = rehearsalItems.find((x) => x.targetId === msg.target_id);
-    if (item) {
+    const idx = rehearsalItems.findIndex((x) => x.targetId === msg.target_id);
+    if (idx >= 0) {
+      const item = rehearsalItems[idx];
       const conf = typeof msg.confidence === "number" ? msg.confidence : 0;
       const margin = typeof msg.margin === "number" ? msg.margin : 1.0;
       item.bestConf = Math.max(item.bestConf, conf);
@@ -1597,8 +1695,12 @@ window.__cfOnRehearsalTranscript = (msg) => {
         item.status = "ambiguous";
         item.note = `Low separation margin (${margin.toFixed(2)}) — overlaps another cue`;
       } else if (conf >= 0.55 && margin >= 0.08) {
+        const wasMatched = item.status === "matched";
         item.status = "matched";
-        item.note = `Matched cleanly via "${(msg.text || "").slice(0, 36)}"`;
+        item.note = `Matched via "${(msg.text || "").slice(0, 36)}"`;
+        if (!wasMatched && idx === rehearsalCurrentIdx) {
+          advanceRehearsalCursor();
+        }
       } else if (conf >= 0.35 && item.status === "missed") {
         item.status = "ambiguous";
         item.note = `Weak match (${Math.round(conf * 100)}%) — refine or calibrate trigger`;
@@ -1610,13 +1712,18 @@ window.__cfOnRehearsalTranscript = (msg) => {
 
 window.__cfOnRehearsalFocus = (msg) => {
   if (!rehearsalActive || !msg.target_id) return;
-  const item = rehearsalItems.find((x) => x.targetId === msg.target_id);
-  if (item) {
+  const idx = rehearsalItems.findIndex((x) => x.targetId === msg.target_id);
+  if (idx >= 0) {
+    const item = rehearsalItems[idx];
     const conf = typeof msg.confidence === "number" ? msg.confidence : 0.85;
     item.bestConf = Math.max(item.bestConf, conf);
+    const wasMatched = item.status === "matched";
     if (item.status !== "ambiguous") {
       item.status = "matched";
       item.note = "Triggered live on Stage";
+      if (!wasMatched && idx === rehearsalCurrentIdx) {
+        advanceRehearsalCursor();
+      }
     }
     renderRehearsalUi();
   }
@@ -1627,6 +1734,16 @@ if (preflightRehearsalBtnEl) {
   preflightRehearsalBtnEl.addEventListener("click", openVoiceRehearsalModal);
 }
 if (rehearsalCloseBtnEl) rehearsalCloseBtnEl.addEventListener("click", closeVoiceRehearsalModal);
+if (rehearsalSkipBtnEl) {
+  rehearsalSkipBtnEl.addEventListener("click", () => {
+    const cur = rehearsalItems[rehearsalCurrentIdx];
+    if (cur && cur.status !== "matched") {
+      cur.note = "Skipped — try simplifying or calibrating its trigger";
+    }
+    advanceRehearsalCursor();
+    renderRehearsalUi();
+  });
+}
 if (rehearsalToggleBtnEl) {
   rehearsalToggleBtnEl.addEventListener("click", () => {
     if (rehearsalActive) {

@@ -3085,17 +3085,25 @@ body.is-hub-open .brand-group .divider {
   font-size: 13.5px;
 }
 
-/* Import Provenance Badge, Audio Language Info & Pre-Flight Voice Check */
+/* Import Provenance Badge (Topbar title-bar pill, hidden in Home Hub & Stage) */
 .import-provenance-badge {
   display: inline-flex;
   align-items: center;
-  padding: 3px 8px;
+  height: 22px;
+  padding: 0 8px;
+  margin-left: 4px;
   border-radius: 5px;
   border: 1px solid var(--cf-border);
-  background: var(--cf-bg-surface);
-  color: var(--cf-text-secondary);
-  font-size: 11px;
+  background: var(--cf-bg-canvas);
+  color: var(--cf-text-muted);
+  font-size: 10.5px;
+  letter-spacing: 0.01em;
   white-space: nowrap;
+}
+
+body.is-hub-open .import-provenance-badge,
+body.is-presenting-stage .import-provenance-badge {
+  display: none;
 }
 
 .import-provenance-badge.is-fallback {
@@ -3365,4 +3373,48 @@ body.is-hub-open .brand-group .divider {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.rehearsal-prompt-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 9px;
+  border: 1px solid var(--cf-border-strong);
+  background: #17171b;
+}
+
+.rehearsal-prompt-card.is-complete {
+  border-color: rgba(34, 197, 94, 0.45);
+  background: rgba(34, 197, 94, 0.08);
+}
+
+.rehearsal-prompt-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rehearsal-prompt-phrase {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #ffffff;
+  letter-spacing: -0.01em;
+}
+
+.rehearsal-prompt-hint {
+  font-size: 11.5px;
+  color: var(--cf-text-muted);
+}
+
+.cf-modal-row.is-current {
+  border-color: #f4f4f5;
+  background: #222228;
+}
+
+.cf-modal-row.is-clickable {
+  cursor: pointer;
 }
