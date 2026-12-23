@@ -3418,3 +3418,117 @@ body.is-presenting-stage .import-provenance-badge {
 .cf-modal-row.is-clickable {
   cursor: pointer;
 }
+
+/* Interactive First-Launch Spotlight Tour (100% strict CSP, zero gradients) */
+.tour-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  pointer-events: auto;
+}
+
+.tour-svg {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  display: block;
+}
+
+.tour-ring {
+  fill: none;
+  stroke: #f4f4f5;
+  stroke-width: 2;
+}
+
+.tour-card {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  padding: 16px 18px;
+  border-radius: 11px;
+  border: 1px solid var(--cf-border-strong);
+  background: #111114;
+  color: var(--cf-text-primary);
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  will-change: transform;
+}
+
+.tour-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tour-step-badge {
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: var(--cf-text-muted);
+}
+
+.tour-skip-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--cf-text-muted);
+  font-family: var(--cf-font-sans);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.tour-skip-btn:hover {
+  color: var(--cf-text-primary);
+}
+
+.tour-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.tour-body {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--cf-text-secondary);
+}
+
+.tour-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--cf-border);
+}
+
+.tour-dots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tour-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #27272a;
+}
+
+.tour-dot.is-active {
+  background: #f4f4f5;
+}
+
+.tour-nav-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

@@ -66,6 +66,10 @@
                 <span id="theme-toggle-label">Dark Stage</span>
                 <span class="popover-kbd mono">Theme</span>
               </button>
+              <button class="popover-item" id="btn-menu-tour" type="button" role="menuitem">
+                <span>Guided Tour</span>
+                <span class="popover-kbd mono">Help</span>
+              </button>
             </div>
           </div>
           <span class="import-provenance-badge mono is-hidden" id="import-provenance-badge"></span>
@@ -886,6 +890,11 @@
                   <h1 class="hub-title">Voice &amp; Shortcuts</h1>
                   <span class="hub-subtitle">Hands-free presentation commands (English &amp; Italian) and presenter keys</span>
                 </div>
+                <div class="hub-actions">
+                  <button class="hub-btn is-primary" id="btn-guide-tour" type="button">
+                    Start Guided Tour
+                  </button>
+                </div>
               </div>
 
               <div class="settings-grid">
@@ -1019,6 +1028,44 @@
           <div class="cf-modal-footer">
             <button class="hub-btn is-secondary" id="btn-rehearsal-close" type="button">Close</button>
             <button class="hub-btn is-primary" id="btn-rehearsal-toggle" type="button">Start 60s Check</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Interactive First-Launch Spotlight Onboarding Tour (100% strict CSP) -->
+      <div class="tour-overlay is-hidden" id="tour-overlay" role="dialog" aria-modal="true" aria-labelledby="tour-title">
+        <svg class="tour-svg" id="tour-svg" aria-hidden="true">
+          <defs>
+            <mask id="tour-spotlight-mask">
+              <rect id="tour-mask-bg" x="0" y="0" width="100%" height="100%" fill="#ffffff"></rect>
+              <rect id="tour-cutout" x="0" y="0" width="0" height="0" rx="8" fill="#000000"></rect>
+            </mask>
+          </defs>
+          <rect
+            id="tour-backdrop"
+            x="0"
+            y="0"
+            width="100%"
+            height="100%"
+            fill="#09090b"
+            fill-opacity="0.72"
+            mask="url(#tour-spotlight-mask)"
+          ></rect>
+          <rect id="tour-ring" class="tour-ring" x="0" y="0" width="0" height="0" rx="8"></rect>
+        </svg>
+        <div class="tour-card" id="tour-card">
+          <div class="tour-card-top">
+            <span class="tour-step-badge mono" id="tour-step-badge">STEP 1 OF 6</span>
+            <button class="tour-skip-btn" id="btn-tour-skip" type="button">Skip</button>
+          </div>
+          <h3 class="tour-title" id="tour-title">Welcome to Cueframe</h3>
+          <p class="tour-body" id="tour-body"></p>
+          <div class="tour-card-footer">
+            <div class="tour-dots" id="tour-dots"></div>
+            <div class="tour-nav-btns">
+              <button class="studio-btn is-subtle is-compact" id="btn-tour-prev" type="button">Back</button>
+              <button class="studio-btn is-primary is-compact" id="btn-tour-next" type="button">Next</button>
+            </div>
           </div>
         </div>
       </div>

@@ -1049,6 +1049,8 @@ function initLiveBridge() {
         if (openHubOnConnect) {
           openHubOnConnect = false;
           openProjectHub();
+        } else if (window.__cfMaybeStartFirstLaunchTour) {
+          window.__cfMaybeStartFirstLaunchTour();
         }
         return;
       }
@@ -1863,6 +1865,9 @@ function closeProjectHub() {
   if (projectHubEl) {
     projectHubEl.classList.add("is-hidden");
   }
+  if (window.__cfMaybeStartFirstLaunchTour) {
+    window.__cfMaybeStartFirstLaunchTour();
+  }
 }
 
 function renderHubProjects(data) {
@@ -2627,6 +2632,244 @@ if (window.CueframeStudioEditor) {
     closeProjectHub,
   });
 }
+
+// ---------------------------------------------------------------------------
+// Interactive First-Launch Spotlight Tour (100% strict CSP, WAAPI + SVG mask)
+// ---------------------------------------------------------------------------
+const TOUR_STORAGE_KEY = "cf_onboarding_v1_done";
+const tourOverlayEl = document.getElementById("tour-overlay");
+const tourSvgEl = document.getElementById("tour-svg");
+const tourCutoutEl = document.getElementById("tour-cutout");
+const tourRingEl = document.getElementById("tour-ring");
+const tourCardEl = document.getElementById("tour-card");
+const tourStepBadgeEl = document.getElementById("tour-step-badge");
+const tourTitleEl = document.getElementById("tour-title");
+const tourBodyEl = document.getElementById("tour-body");
+const tourDotsEl = document.getElementById("tour-dots");
+const tourSkipBtnEl = document.getElementById("btn-tour-skip");
+const tourPrevBtnEl = document.getElementById("btn-tour-prev");
+const tourNextBtnEl = document.getElementById("btn-tour-next");
+const menuTourBtnEl = document.getElementById("btn-menu-tour");
+const guideTourBtnEl = document.getElementById("btn-guide-tour");
+
+const TOUR_STEPS = [
+  {
+    selector: "#btn-file-menu",
+    title: "Import, Save & Update Decks",
+    body: "Import .pptx or .pdf decks without overwriting existing projects, save portable .cfm files, or use 'Update Deck' to apply slide revisions while keeping your voice cues.",
+  },
+  {
+    selector: "#app-ribbon",
+    title: "Add Voice-Driven Effects & Charts",
+    body: "Draw Spotlight Zooms, Multi-Focus comparisons, Reveal Curtains, or Flow Connectors on your slides — or open the Charts tab to animate PowerPoint bar and line charts in-place.",
+  },
+  {
+    selector: "#target-pills",
+    title: "Voice Cues & Calibration",
+    body: "Every effect creates a cue here. Edit its spoken triggers in the inspector or press C (Calibrate) to teach Cueframe how you naturally pronounce technical terms.",
+  },
+  {
+    selector: "#btn-audio-menu",
+    title: "Microphone, Language & Voice Navigation",
+    body: "Choose your input microphone, calibrate room noise, switch speech language (Auto / EN / IT), and toggle hands-free Auto-Slide Navigation whenever you want voice slide control.",
+  },
+  {
+    selector: "#preflight-box",
+    title: "Pre-Flight & 60s Live Voice Check",
+    body: "Spot overlapping triggers automatically before your talk and run the 60s Live Voice Check to read each cue aloud with your real microphone.",
+  },
+  {
+    selector: "#btn-present",
+    title: "Present with Dual-Monitor Stage",
+    body: "Start your talk fullscreen on an external projector (Stage) with Talk Timer & Next Slide Preview on your Mac (Presenter). Keyboard (1–9, arrows, G+N+Enter, B blackout) always works.",
+  },
+];
+
+let tourActive = false;
+let tourStepIdx = 0;
+
+function positionTourStep(animateCard = true) {
+  if (!tourActive || !tourOverlayEl || !tourCardEl) return;
+  const step = TOUR_STEPS[tourStepIdx];
+  if (!step) return;
+
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  if (tourSvgEl) {
+    tourSvgEl.setAttribute("viewBox", `0 0 ${vw} ${vh}`);
+  }
+
+  const targetEl = document.querySelector(step.selector);
+  let rx = vw / 2 - 140;
+  let ry = vh / 2 - 40;
+  let rw = 280;
+  let rh = 60;
+
+  if (targetEl) {
+    const rect = targetEl.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      const pad = 6;
+      rx = Math.max(4, rect.left - pad);
+      ry = Math.max(4, rect.top - pad);
+      rw = Math.min(vw - rx - 4, rect.width + pad * 2);
+      rh = Math.min(vh - ry - 4, rect.height + pad * 2);
+    }
+  }
+
+  [tourCutoutEl, tourRingEl].forEach((node) => {
+    if (!node) return;
+    node.setAttribute("x", rx.toFixed(1));
+    node.setAttribute("y", ry.toFixed(1));
+    node.setAttribute("width", Math.max(0, rw).toFixed(1));
+    node.setAttribute("height", Math.max(0, rh).toFixed(1));
+  });
+
+  if (tourStepBadgeEl) {
+    tourStepBadgeEl.textContent = `STEP ${tourStepIdx + 1} OF ${TOUR_STEPS.length}`;
+  }
+  if (tourTitleEl) tourTitleEl.textContent = step.title;
+  if (tourBodyEl) tourBodyEl.textContent = step.body;
+  if (tourPrevBtnEl) tourPrevBtnEl.disabled = tourStepIdx === 0;
+  if (tourNextBtnEl) {
+    tourNextBtnEl.textContent = tourStepIdx === TOUR_STEPS.length - 1 ? "Finish" : "Next";
+  }
+  if (tourDotsEl) {
+    tourDotsEl.textContent = "";
+    TOUR_STEPS.forEach((_, idx) => {
+      const d = document.createElement("span");
+      d.className = idx === tourStepIdx ? "tour-dot is-active" : "tour-dot";
+      tourDotsEl.appendChild(d);
+    });
+  }
+
+  // Compute smart card placement (below -> above -> left -> right) clamped inside viewport
+  const cardRect = tourCardEl.getBoundingClientRect();
+  const cw = cardRect.width || 340;
+  const ch = cardRect.height || 180;
+  const gap = 14;
+  let cx = rx;
+  let cy = ry + rh + gap;
+
+  if (cy + ch > vh - 16) {
+    // Try placing above the highlighted element
+    if (ry - gap - ch >= 16) {
+      cy = ry - gap - ch;
+    } else if (rx - gap - cw >= 16) {
+      // Place to the left (ideal for right-hand sidebar panels!)
+      cx = rx - gap - cw;
+      cy = Math.max(16, Math.min(vh - ch - 16, ry));
+    } else {
+      cx = Math.min(vw - cw - 16, rx + rw + gap);
+      cy = Math.max(16, Math.min(vh - ch - 16, ry));
+    }
+  }
+  cx = Math.max(16, Math.min(vw - cw - 16, cx));
+  cy = Math.max(16, Math.min(vh - ch - 16, cy));
+
+  if (typeof tourCardEl.animate === "function") {
+    tourCardEl.animate([{ transform: `translate3d(${cx.toFixed(1)}px, ${cy.toFixed(1)}px, 0)` }], {
+      duration: animateCard ? 220 : 0,
+      easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+      fill: "forwards",
+    });
+  }
+}
+
+function finishOnboardingTour() {
+  tourActive = false;
+  if (tourOverlayEl) tourOverlayEl.classList.add("is-hidden");
+  try {
+    localStorage.setItem(TOUR_STORAGE_KEY, "1");
+  } catch (_) {}
+}
+
+function startOnboardingTour(force = false) {
+  if (!tourOverlayEl) return;
+  if (!force) {
+    if (currentMode !== "edit" || document.body.classList.contains("is-hub-open")) {
+      return;
+    }
+    try {
+      if (localStorage.getItem(TOUR_STORAGE_KEY) === "1") {
+        return;
+      }
+    } catch (_) {}
+  } else {
+    if (document.body.classList.contains("is-hub-open")) {
+      document.body.classList.remove("is-hub-open");
+      if (projectHubEl) projectHubEl.classList.add("is-hidden");
+    }
+    if (currentMode !== "edit") {
+      applyPresentingUiState(false, "edit");
+    }
+  }
+  closeTopbarPopovers();
+  tourActive = true;
+  tourStepIdx = 0;
+  tourOverlayEl.classList.remove("is-hidden");
+  requestAnimationFrame(() => positionTourStep(false));
+}
+
+window.__cfMaybeStartFirstLaunchTour = () => {
+  setTimeout(() => startOnboardingTour(false), 380);
+};
+
+if (tourSkipBtnEl) tourSkipBtnEl.addEventListener("click", finishOnboardingTour);
+if (tourPrevBtnEl) {
+  tourPrevBtnEl.addEventListener("click", () => {
+    if (tourStepIdx > 0) {
+      tourStepIdx -= 1;
+      positionTourStep(true);
+    }
+  });
+}
+if (tourNextBtnEl) {
+  tourNextBtnEl.addEventListener("click", () => {
+    if (tourStepIdx < TOUR_STEPS.length - 1) {
+      tourStepIdx += 1;
+      positionTourStep(true);
+    } else {
+      finishOnboardingTour();
+    }
+  });
+}
+if (menuTourBtnEl) {
+  menuTourBtnEl.addEventListener("click", () => startOnboardingTour(true));
+}
+if (guideTourBtnEl) {
+  guideTourBtnEl.addEventListener("click", () => startOnboardingTour(true));
+}
+window.addEventListener("resize", () => {
+  if (tourActive) positionTourStep(false);
+});
+window.addEventListener(
+  "keydown",
+  (ev) => {
+    if (!tourActive) return;
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      finishOnboardingTour();
+    } else if (ev.key === "ArrowRight" || ev.key === "Enter") {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      if (tourStepIdx < TOUR_STEPS.length - 1) {
+        tourStepIdx += 1;
+        positionTourStep(true);
+      } else {
+        finishOnboardingTour();
+      }
+    } else if (ev.key === "ArrowLeft") {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      if (tourStepIdx > 0) {
+        tourStepIdx -= 1;
+        positionTourStep(true);
+      }
+    }
+  },
+  true
+);
 
 rebuildSlideDom();
 initLiveBridge();
