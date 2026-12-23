@@ -149,6 +149,10 @@
                   <span>Auto-Slide Navigation</span>
                   <span class="audio-ctrl-state mono" id="auto-advance-state">OFF</span>
                 </button>
+                <button class="audio-ctrl-btn" id="speaker-lock-toggle" type="button" disabled>
+                  <span>Speaker Voice Lock</span>
+                  <span class="audio-ctrl-state mono" id="speaker-lock-state">UNSET</span>
+                </button>
               </div>
               <div class="audio-pop-hint">
                 Voice: <strong>"go to page N"</strong> · <strong>"next slide"</strong> · <strong>"torna indietro"</strong> · Keys: <strong>G + N + Enter</strong>
@@ -869,6 +873,44 @@
                 </div>
 
                 <div class="settings-card">
+                  <h2 class="settings-card-title">Voice Profile &amp; Speaker Lock</h2>
+                  <p class="settings-card-desc">Enroll your acoustic voiceprint (8s) to ignore audience voices, and manage cross-deck learned pronunciations.</p>
+                  <div class="settings-row">
+                    <div class="settings-label-stack">
+                      <span class="settings-label">Speaker Voice Lock</span>
+                      <span class="settings-hint mono" id="settings-voiceprint-status">Not enrolled</span>
+                    </div>
+                    <button class="hub-btn is-secondary" id="settings-speaker-lock-toggle" type="button" disabled>
+                      OFF
+                    </button>
+                  </div>
+                  <div class="settings-row">
+                    <div class="voice-profile-actions">
+                      <button class="hub-btn is-primary" id="settings-enroll-speaker-btn" type="button">
+                        Enroll My Voice (8s)
+                      </button>
+                      <button class="hub-btn is-secondary is-hidden" id="settings-clear-voiceprint-btn" type="button">
+                        Clear Voiceprint
+                      </button>
+                    </div>
+                    <select class="audio-device-select settings-select" id="settings-speaker-threshold" aria-label="Speaker Lock Sensitivity">
+                      <option value="0.72">Relaxed (0.72)</option>
+                      <option value="0.78" selected>Balanced (0.78)</option>
+                      <option value="0.84">Strict (0.84)</option>
+                    </select>
+                  </div>
+                  <div class="settings-row">
+                    <span class="settings-label">Learned Pronunciations (All Decks)</span>
+                    <button class="hub-btn is-secondary" id="settings-clear-prons-btn" type="button">
+                      Clear All
+                    </button>
+                  </div>
+                  <div class="pron-list" id="settings-pronunciations-list">
+                    <span class="settings-hint">Calibrate any cue with C to remember your pronunciation across all decks.</span>
+                  </div>
+                </div>
+
+                <div class="settings-card">
                   <h2 class="settings-card-title">Workspace &amp; Privacy</h2>
                   <p class="settings-card-desc">All projects (.cfm) and audio processing stay 100% on your Mac. No account required.</p>
                   <div class="settings-row">
@@ -1072,6 +1114,9 @@
     </div>
     <script src="./src/chart_engine.js"></script>
     <script src="./src/camera_engine.js"></script>
+    <script src="./src/update_deck.js"></script>
+    <script src="./src/rehearsal.js"></script>
+    <script src="./src/onboarding_tour.js"></script>
     <script src="./src/studio_editor.js"></script>
     <script src="./src/preview.js"></script>
   </body>

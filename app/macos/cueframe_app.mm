@@ -816,7 +816,41 @@
   NSString* initialDeck =
       hasDirectFile ? self.pendingOpenDeckPath : [self resolveDefaultDeckPath];
   self.pendingOpenDeckPath = nil;
+
+  [[NSNotificationCenter defaultCenter]
+      addObserver:self
+         selector:@selector(handleScreenParametersChanged:)
+             name:NSApplicationDidChangeScreenParametersNotification
+           object:nil];
+
   [self startEngineWithDeck:initialDeck];
+}
+
+// Automatically recovers Dual-Monitor Stage placement when HDMI / USB-C projectors hot-plug!
+- (void)handleScreenParametersChanged:(NSNotification*)notification {
+  (void)notification;
+  NSArray<NSScreen*>* screens = [NSScreen screens];
+  if (self.stageWindow != nil) {
+    if (screens.count > 1) {
+      NSScreen* ext = screens.lastObject;
+      self.stageWindow.styleMask = NSWindowStyleMaskBorderless | NSWindowStyleMaskResizable;
+      [self.stageWindow setFrame:ext.frame display:YES animate:NO];
+      [self.stageWindow orderFront:nil];
+      if (self.mainWindow != nil) {
+        [self.mainWindow makeKeyAndOrderFront:nil];
+      }
+    } else {
+      // External projector unplugged: keep Stage safely reachable on the laptop display.
+      self.stageWindow.styleMask =
+          NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable |
+          NSWindowStyleMaskMiniaturizable;
+      [self.stageWindow setFrame:NSMakeRect(160, 120, 1080, 640) display:YES animate:NO];
+      [self.stageWindow center];
+    }
+  } else if (self.isPresentingSession && screens.count > 1 && self.liveUrl != nil) {
+    // Presenter plugged in a projector mid-talk: auto-launch Stage on the external screen!
+    [self menuOpenDualStage:nil];
+  }
 }
 
 // Handle Finder double-click or "Open With Cueframe" on .cfm / .deck.json files
@@ -848,6 +882,7 @@
 - (void)applicationWillTerminate:(NSNotification*)notification {
   (void)notification;
   self.isShuttingDown = YES;
+  [[NSNotificationCenter defaultCenter] removeObserver:self];
   [self stopEngine];
 }
 

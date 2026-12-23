@@ -1094,6 +1094,11 @@ function initLiveBridge() {
         return;
       }
 
+      if (msg.type === "voice_profile") {
+        renderVoiceProfile(msg);
+        return;
+      }
+
       if (msg.type === "stage_blackout") {
         applyStageBlackout(Boolean(msg.enabled));
         return;
@@ -1312,22 +1317,23 @@ const settingsAudioLangEffectiveEl = document.getElementById("settings-audio-lan
 const settingsAsrEngineValEl = document.getElementById("settings-asr-engine-val");
 const audioMicWarnEl = document.getElementById("audio-mic-warn");
 const stageBlackoutCurtainEl = document.getElementById("stage-blackout-curtain");
-const voiceRehearsalBtnEl = document.getElementById("btn-voice-rehearsal");
-const preflightRehearsalBtnEl = document.getElementById("btn-preflight-rehearsal");
-const rehearsalModalEl = document.getElementById("rehearsal-modal");
-const rehearsalTimerEl = document.getElementById("rehearsal-timer");
-const rehearsalPromptCardEl = document.getElementById("rehearsal-prompt-card");
-const rehearsalStepLabelEl = document.getElementById("rehearsal-step-label");
-const rehearsalPromptPhraseEl = document.getElementById("rehearsal-prompt-phrase");
-const rehearsalPromptHintEl = document.getElementById("rehearsal-prompt-hint");
-const rehearsalSkipBtnEl = document.getElementById("btn-rehearsal-skip");
-const rehearsalMicLabelEl = document.getElementById("rehearsal-mic-label");
-const rehearsalLangLabelEl = document.getElementById("rehearsal-lang-label");
-const rehearsalTranscriptEl = document.getElementById("rehearsal-transcript");
-const rehearsalStatsEl = document.getElementById("rehearsal-stats");
-const rehearsalListEl = document.getElementById("rehearsal-list");
-const rehearsalCloseBtnEl = document.getElementById("btn-rehearsal-close");
-const rehearsalToggleBtnEl = document.getElementById("btn-rehearsal-toggle");
+const speakerLockBtnEl = document.getElementById("speaker-lock-toggle");
+const speakerLockStateEl = document.getElementById("speaker-lock-state");
+const settingsSpeakerLockBtnEl = document.getElementById("settings-speaker-lock-toggle");
+const settingsVoiceprintStatusEl = document.getElementById("settings-voiceprint-status");
+const settingsEnrollSpeakerBtnEl = document.getElementById("settings-enroll-speaker-btn");
+const settingsClearVoiceprintBtnEl = document.getElementById("settings-clear-voiceprint-btn");
+const settingsSpeakerThresholdEl = document.getElementById("settings-speaker-threshold");
+const settingsPronunciationsListEl = document.getElementById("settings-pronunciations-list");
+const settingsClearPronsBtnEl = document.getElementById("settings-clear-prons-btn");
+let latestVoiceProfile = {
+  has_voiceprint: false,
+  speaker_lock_enabled: false,
+  speaker_threshold: 0.78,
+  is_enrolling: false,
+  enroll_progress: 0,
+  pronunciations: [],
+};
 const calibrateNoiseBtnEl = document.getElementById("btn-calibrate-noise");
 const noiseCalibTextEl = document.getElementById("noise-calib-text");
 const noiseGateLabelEl = document.getElementById("noise-gate-label");
@@ -1393,7 +1399,7 @@ function renderAudioDevicesList(payload) {
     const effLabel = `Active: ${activeEngineLanguage}`;
     if (audioLangEffectiveEl) audioLangEffectiveEl.textContent = effLabel;
     if (settingsAudioLangEffectiveEl) settingsAudioLangEffectiveEl.textContent = effLabel;
-    if (rehearsalLangLabelEl) rehearsalLangLabelEl.textContent = `LANG: ${activeEngineLanguage}`;
+    if (rehearsalCtrl) rehearsalCtrl.setLanguageLabel(activeEngineLanguage);
   }
   const canSwitchLang = payload.language_switch_supported !== false;
   if (audioLangSelectEl) audioLangSelectEl.disabled = !canSwitchLang;
@@ -1442,344 +1448,166 @@ function renderAudioDevicesList(payload) {
 }
 
 // ---------------------------------------------------------------------------
-// 60-Second Guided Live Voice Check (Step-by-Step Read-Aloud Soundcheck)
+// Voice Profile & Speaker Lock Controller (cross-deck pronunciations + voiceprint)
 // ---------------------------------------------------------------------------
-let rehearsalActive = false;
-let rehearsalSecondsLeft = 60;
-let rehearsalInterval = null;
-let rehearsalItems = []; // [{ slideId, slideIdx, targetId, label, triggers, promptPhrase, status, note, bestConf, isMicProbe }]
-let rehearsalCurrentIdx = 0;
+function renderVoiceProfile(payload) {
+  if (!payload) return;
+  latestVoiceProfile = { ...latestVoiceProfile, ...payload };
+  const hasVp = Boolean(latestVoiceProfile.has_voiceprint);
+  const locked = Boolean(latestVoiceProfile.speaker_lock_enabled) && hasVp;
+  const enrolling = Boolean(latestVoiceProfile.is_enrolling);
+  const pct = Math.round(Math.max(0, Math.min(1, Number(latestVoiceProfile.enroll_progress) || 0)) * 100);
 
-function formatReadAloudPrompt(label, triggers) {
-  const mainTrig =
-    Array.isArray(triggers) && triggers.length > 0 && triggers[0].trim()
-      ? triggers[0].trim()
-      : String(label || "this section").trim();
-  const normLang = String(activeEngineLanguage || "auto").toLowerCase();
-  if (normLang.startsWith("it")) {
-    return `"Qui vediamo ${mainTrig}"`;
+  if (speakerLockBtnEl) {
+    speakerLockBtnEl.disabled = !hasVp;
+    speakerLockBtnEl.classList.toggle("is-active", locked);
   }
-  return `"Let's look at ${mainTrig}"`;
-}
-
-function buildRehearsalItems() {
-  const curSlide = getActiveSlide();
-  const items = [];
-  if (!curSlide) return items;
-  const flat = getSlideTargetsFlat(curSlide);
-  const sIdx = deck.slides.findIndex((s) => s.id === curSlide.id);
-  flat.forEach(({ target }) => {
-    const trigs = Array.isArray(target.triggers) ? target.triggers : [];
-    items.push({
-      slideId: curSlide.id,
-      slideIdx: sIdx,
-      targetId: target.id,
-      label: target.label || target.id,
-      triggers: trigs,
-      promptPhrase: formatReadAloudPrompt(target.label || target.id, trigs),
-      status: "missed", // "matched" | "ambiguous" | "missed"
-      note: "Waiting to be spoken",
-      bestConf: 0,
-      isMicProbe: false,
-    });
-  });
-  if (items.length === 0) {
-    const isIt = String(activeEngineLanguage || "auto").toLowerCase().startsWith("it");
-    items.push({
-      slideId: curSlide.id,
-      slideIdx: sIdx,
-      targetId: "__mic_probe__",
-      label: "Microphone & Speech Recognition Check",
-      triggers: isIt ? ["prova microfono uno due tre"] : ["testing microphone one two three"],
-      promptPhrase: isIt
-        ? `"Prova microfono uno due tre, siamo pronti per iniziare"`
-        : `"Testing microphone one two three, ready to begin the talk"`,
-      status: "missed",
-      note: "No cues on this slide — verifies live mic & Whisper transcription",
-      bestConf: 0,
-      isMicProbe: true,
-    });
+  if (speakerLockStateEl) {
+    speakerLockStateEl.textContent = !hasVp ? "UNSET" : locked ? "ON" : "OFF";
   }
-  return items;
-}
-
-function advanceRehearsalCursor() {
-  if (rehearsalItems.length === 0) return;
-  // Find the next item not yet matched (wrapping around)
-  for (let offset = 1; offset <= rehearsalItems.length; offset += 1) {
-    const idx = (rehearsalCurrentIdx + offset) % rehearsalItems.length;
-    if (rehearsalItems[idx].status !== "matched") {
-      rehearsalCurrentIdx = idx;
-      return;
+  if (settingsSpeakerLockBtnEl) {
+    settingsSpeakerLockBtnEl.disabled = !hasVp;
+    settingsSpeakerLockBtnEl.textContent = locked ? "ON" : "OFF";
+    settingsSpeakerLockBtnEl.classList.toggle("is-primary", locked);
+    settingsSpeakerLockBtnEl.classList.toggle("is-secondary", !locked);
+  }
+  if (settingsVoiceprintStatusEl) {
+    if (enrolling) {
+      settingsVoiceprintStatusEl.textContent = `Listening… speak naturally (${pct}%)`;
+    } else if (hasVp) {
+      const simTxt =
+        typeof latestVoiceProfile.last_similarity === "number"
+          ? ` · last sim ${latestVoiceProfile.last_similarity.toFixed(2)}`
+          : "";
+      settingsVoiceprintStatusEl.textContent = locked
+        ? `Enrolled · Active${simTxt}`
+        : "Enrolled · Off";
+    } else {
+      settingsVoiceprintStatusEl.textContent = "Not enrolled";
     }
   }
-  // All cues matched! Finish cleanly.
-  if (rehearsalActive) {
-    stopVoiceRehearsal();
-    if (rehearsalTranscriptEl) {
-      rehearsalTranscriptEl.textContent = "All cues verified cleanly — you are ready to present!";
-    }
+  if (settingsEnrollSpeakerBtnEl) {
+    settingsEnrollSpeakerBtnEl.textContent = enrolling
+      ? `Cancel Enrollment (${pct}%)`
+      : hasVp
+        ? "Re-Enroll Voice (8s)"
+        : "Enroll My Voice (8s)";
   }
-}
-
-function renderRehearsalUi() {
-  if (!rehearsalModalEl) return;
-  if (rehearsalTimerEl) {
-    const m = Math.floor(rehearsalSecondsLeft / 60);
-    const s = rehearsalSecondsLeft % 60;
-    rehearsalTimerEl.textContent = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-    rehearsalTimerEl.classList.toggle("is-running", rehearsalActive);
+  if (settingsClearVoiceprintBtnEl) {
+    settingsClearVoiceprintBtnEl.classList.toggle("is-hidden", !hasVp || enrolling);
   }
-  if (rehearsalToggleBtnEl) {
-    rehearsalToggleBtnEl.textContent = rehearsalActive
-      ? "Stop Check"
-      : rehearsalSecondsLeft < 60
-        ? "Restart 60s Check"
-        : "Start 60s Check";
+  if (settingsSpeakerThresholdEl && typeof latestVoiceProfile.speaker_threshold === "number") {
+    const t = latestVoiceProfile.speaker_threshold;
+    settingsSpeakerThresholdEl.value = t >= 0.82 ? "0.84" : t <= 0.75 ? "0.72" : "0.78";
   }
-  if (rehearsalLangLabelEl) {
-    rehearsalLangLabelEl.textContent = `LANG: ${activeEngineLanguage}`;
-  }
-  const matched = rehearsalItems.filter((x) => x.status === "matched").length;
-  const ambiguous = rehearsalItems.filter((x) => x.status === "ambiguous").length;
-  const missed = rehearsalItems.filter((x) => x.status === "missed").length;
-  const allDone = rehearsalItems.length > 0 && matched === rehearsalItems.length;
-
-  // Guided read-aloud teleprompter card
-  if (rehearsalPromptCardEl && rehearsalStepLabelEl && rehearsalPromptPhraseEl) {
-    rehearsalPromptCardEl.classList.toggle("is-complete", allDone);
-    if (allDone) {
-      rehearsalStepLabelEl.textContent = `COMPLETE · ${matched}/${rehearsalItems.length} VERIFIED`;
-      rehearsalPromptPhraseEl.textContent = "All cues recognized cleanly — ready for live stage!";
-      if (rehearsalPromptHintEl) {
-        rehearsalPromptHintEl.textContent = "Your microphone, room noise gate, and triggers are working.";
-      }
-      if (rehearsalSkipBtnEl) rehearsalSkipBtnEl.classList.add("is-hidden");
-    } else if (rehearsalItems.length > 0) {
-      const cur = rehearsalItems[Math.min(rehearsalCurrentIdx, rehearsalItems.length - 1)];
-      rehearsalStepLabelEl.textContent = rehearsalActive
-        ? `STEP ${rehearsalCurrentIdx + 1} OF ${rehearsalItems.length} · READ ALOUD NOW`
-        : `STEP ${rehearsalCurrentIdx + 1} OF ${rehearsalItems.length} · PHRASE TO READ`;
-      rehearsalPromptPhraseEl.textContent = cur.promptPhrase;
-      if (rehearsalPromptHintEl) {
-        const altTrigs =
-          cur.triggers.length > 1 ? ` · Alternatives: ${cur.triggers.slice(1).join(", ")}` : "";
-        rehearsalPromptHintEl.textContent = `Target: ${cur.label}${altTrigs}`;
-      }
-      if (rehearsalSkipBtnEl) {
-        rehearsalSkipBtnEl.classList.toggle("is-hidden", !rehearsalActive || rehearsalItems.length <= 1);
-      }
-    }
-  }
-
-  if (rehearsalStatsEl) {
-    rehearsalStatsEl.textContent = "";
-    [
-      { text: `${matched} matched`, cls: "is-ok" },
-      { text: `${ambiguous} ambiguous`, cls: ambiguous > 0 ? "is-review" : "" },
-      { text: `${missed} missed`, cls: missed > 0 ? "is-missed" : "" },
-    ].forEach((st) => {
-      const pill = document.createElement("span");
-      pill.className = `cf-stat-pill mono${st.cls ? ` ${st.cls}` : ""}`;
-      pill.textContent = st.text;
-      rehearsalStatsEl.appendChild(pill);
-    });
-  }
-
-  if (rehearsalListEl) {
-    rehearsalListEl.textContent = "";
-    rehearsalItems.forEach((it, idx) => {
-      const isCur = idx === rehearsalCurrentIdx && !allDone;
-      const row = document.createElement("div");
-      row.className = `cf-modal-row is-clickable${isCur ? " is-current" : ""}`;
-      row.addEventListener("click", () => {
-        rehearsalCurrentIdx = idx;
-        renderRehearsalUi();
+  if (settingsPronunciationsListEl) {
+    settingsPronunciationsListEl.textContent = "";
+    const list = Array.isArray(latestVoiceProfile.pronunciations)
+      ? latestVoiceProfile.pronunciations
+      : [];
+    if (list.length === 0) {
+      const hint = document.createElement("span");
+      hint.className = "settings-hint";
+      hint.textContent =
+        "Calibrate any cue with C to remember your pronunciation across all decks.";
+      settingsPronunciationsListEl.appendChild(hint);
+    } else {
+      list.forEach((item) => {
+        const row = document.createElement("div");
+        row.className = "pron-row";
+        const txt = document.createElement("span");
+        txt.className = "pron-text mono";
+        txt.textContent = `"${item.canonical}" ← "${item.alias}"`;
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "pron-del-btn";
+        del.textContent = "×";
+        del.title = "Remove pronunciation";
+        del.addEventListener("click", () => {
+          sendCommand({
+            type: "remove_pronunciation",
+            canonical: item.canonical,
+            alias: item.alias,
+          });
+        });
+        row.appendChild(txt);
+        row.appendChild(del);
+        settingsPronunciationsListEl.appendChild(row);
       });
-      const main = document.createElement("div");
-      main.className = "cf-modal-row-main";
-      const title = document.createElement("div");
-      title.className = "cf-modal-row-title";
-      title.textContent = `${idx + 1}. ${it.label}`;
-      const sub = document.createElement("div");
-      sub.className = "cf-modal-row-sub";
-      sub.textContent = `Say: ${it.promptPhrase} · ${it.note}`;
-      main.appendChild(title);
-      main.appendChild(sub);
-
-      const badge = document.createElement("span");
-      badge.className =
-        it.status === "matched"
-          ? "cf-row-badge is-ok"
-          : it.status === "ambiguous"
-            ? "cf-row-badge is-review"
-            : "cf-row-badge is-missed";
-      badge.textContent =
-        it.status === "matched"
-          ? `MATCHED (${Math.round(it.bestConf * 100)}%)`
-          : it.status === "ambiguous"
-            ? "AMBIGUOUS"
-            : isCur && rehearsalActive
-              ? "LISTENING…"
-              : "MISSED";
-      row.appendChild(main);
-      row.appendChild(badge);
-      rehearsalListEl.appendChild(row);
-    });
-  }
-}
-
-function stopVoiceRehearsal() {
-  rehearsalActive = false;
-  if (rehearsalInterval !== null) {
-    clearInterval(rehearsalInterval);
-    rehearsalInterval = null;
-  }
-  renderRehearsalUi();
-}
-
-function startVoiceRehearsal() {
-  if (!isConnected) {
-    if (rehearsalTranscriptEl) {
-      rehearsalTranscriptEl.textContent = "Engine offline — connect live microphone to run check.";
     }
-    return;
   }
-  rehearsalItems = buildRehearsalItems();
-  rehearsalCurrentIdx = 0;
-  rehearsalSecondsLeft = 60;
-  rehearsalActive = true;
-  if (isFrozen) {
-    toggleFreeze();
-  }
-  if (rehearsalTranscriptEl) {
-    rehearsalTranscriptEl.textContent = "Listening — read the highlighted phrase above aloud…";
-  }
-  if (rehearsalInterval !== null) clearInterval(rehearsalInterval);
-  rehearsalInterval = setInterval(() => {
-    rehearsalSecondsLeft -= 1;
-    if (rehearsalSecondsLeft <= 0) {
-      rehearsalSecondsLeft = 0;
-      stopVoiceRehearsal();
-      if (rehearsalTranscriptEl) {
-        rehearsalTranscriptEl.textContent = "60s Voice Check complete — review missed or ambiguous cues below.";
-      }
-      return;
-    }
-    renderRehearsalUi();
-  }, 1000);
-  renderRehearsalUi();
 }
 
-function openVoiceRehearsalModal() {
-  closeTopbarPopovers();
-  rehearsalItems = buildRehearsalItems();
-  rehearsalCurrentIdx = 0;
-  rehearsalSecondsLeft = 60;
-  rehearsalActive = false;
-  if (rehearsalModalEl) {
-    rehearsalModalEl.classList.remove("is-hidden");
-  }
-  renderRehearsalUi();
+if (speakerLockBtnEl) {
+  speakerLockBtnEl.addEventListener("click", () => {
+    if (!latestVoiceProfile.has_voiceprint) return;
+    sendCommand({ type: "set_speaker_lock", enabled: !latestVoiceProfile.speaker_lock_enabled });
+  });
 }
+if (settingsSpeakerLockBtnEl) {
+  settingsSpeakerLockBtnEl.addEventListener("click", () => {
+    if (!latestVoiceProfile.has_voiceprint) return;
+    sendCommand({ type: "set_speaker_lock", enabled: !latestVoiceProfile.speaker_lock_enabled });
+  });
+}
+if (settingsEnrollSpeakerBtnEl) {
+  settingsEnrollSpeakerBtnEl.addEventListener("click", () => {
+    if (latestVoiceProfile.is_enrolling) {
+      sendCommand({ type: "enroll_speaker_cancel" });
+    } else {
+      sendCommand({ type: "enroll_speaker_start" });
+    }
+  });
+}
+if (settingsClearVoiceprintBtnEl) {
+  settingsClearVoiceprintBtnEl.addEventListener("click", () => {
+    sendCommand({ type: "clear_speaker_voiceprint" });
+  });
+}
+if (settingsSpeakerThresholdEl) {
+  settingsSpeakerThresholdEl.addEventListener("change", () => {
+    const val = parseFloat(settingsSpeakerThresholdEl.value);
+    if (Number.isFinite(val)) {
+      sendCommand({ type: "set_speaker_threshold", threshold: val });
+    }
+  });
+}
+if (settingsClearPronsBtnEl) {
+  settingsClearPronsBtnEl.addEventListener("click", () => {
+    sendCommand({ type: "clear_pronunciations" });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 60-Second Guided Live Voice Check (delegated to CueframeRehearsal module)
+// ---------------------------------------------------------------------------
+const rehearsalCtrl = window.CueframeRehearsal
+  ? window.CueframeRehearsal.create({
+      getDeck: () => deck,
+      getActiveSlide,
+      getSlideTargetsFlat,
+      getActiveLanguage: () => activeEngineLanguage,
+      isConnected: () => isConnected,
+      closePopovers: () => closeTopbarPopovers(),
+      ensureUnfrozen: () => {
+        if (isFrozen) toggleFreeze();
+      },
+    })
+  : null;
 
 function closeVoiceRehearsalModal() {
-  stopVoiceRehearsal();
-  if (rehearsalModalEl) {
-    rehearsalModalEl.classList.add("is-hidden");
-  }
+  if (rehearsalCtrl) rehearsalCtrl.close();
 }
 
 window.__cfOnRehearsalVu = (vuStr) => {
-  if (rehearsalMicLabelEl && rehearsalModalEl && !rehearsalModalEl.classList.contains("is-hidden")) {
-    rehearsalMicLabelEl.textContent = vuStr;
-  }
+  if (rehearsalCtrl) rehearsalCtrl.onVu(vuStr);
 };
-
 window.__cfOnRehearsalTranscript = (msg) => {
-  if (!rehearsalActive) return;
-  if (rehearsalTranscriptEl && msg.text) {
-    rehearsalTranscriptEl.textContent = `"${msg.text}"`;
-  }
-  // Built-in mic & ASR probe when slide has no cues yet: passes once Whisper hears >= 3 words
-  const probe = rehearsalItems.find((x) => x.isMicProbe);
-  if (probe && msg.text && msg.text.trim().split(/\s+/).length >= 3 && probe.status !== "matched") {
-    probe.status = "matched";
-    probe.bestConf = 1.0;
-    probe.note = `Heard cleanly: "${msg.text.trim().slice(0, 44)}"`;
-    advanceRehearsalCursor();
-    renderRehearsalUi();
-    return;
-  }
-  if (msg.target_id) {
-    const idx = rehearsalItems.findIndex((x) => x.targetId === msg.target_id);
-    if (idx >= 0) {
-      const item = rehearsalItems[idx];
-      const conf = typeof msg.confidence === "number" ? msg.confidence : 0;
-      const margin = typeof msg.margin === "number" ? msg.margin : 1.0;
-      item.bestConf = Math.max(item.bestConf, conf);
-      if (margin < 0.08 && item.status !== "matched") {
-        item.status = "ambiguous";
-        item.note = `Low separation margin (${margin.toFixed(2)}) — overlaps another cue`;
-      } else if (conf >= 0.55 && margin >= 0.08) {
-        const wasMatched = item.status === "matched";
-        item.status = "matched";
-        item.note = `Matched via "${(msg.text || "").slice(0, 36)}"`;
-        if (!wasMatched && idx === rehearsalCurrentIdx) {
-          advanceRehearsalCursor();
-        }
-      } else if (conf >= 0.35 && item.status === "missed") {
-        item.status = "ambiguous";
-        item.note = `Weak match (${Math.round(conf * 100)}%) — refine or calibrate trigger`;
-      }
-      renderRehearsalUi();
-    }
-  }
+  if (rehearsalCtrl) rehearsalCtrl.onTranscript(msg);
 };
-
 window.__cfOnRehearsalFocus = (msg) => {
-  if (!rehearsalActive || !msg.target_id) return;
-  const idx = rehearsalItems.findIndex((x) => x.targetId === msg.target_id);
-  if (idx >= 0) {
-    const item = rehearsalItems[idx];
-    const conf = typeof msg.confidence === "number" ? msg.confidence : 0.85;
-    item.bestConf = Math.max(item.bestConf, conf);
-    const wasMatched = item.status === "matched";
-    if (item.status !== "ambiguous") {
-      item.status = "matched";
-      item.note = "Triggered live on Stage";
-      if (!wasMatched && idx === rehearsalCurrentIdx) {
-        advanceRehearsalCursor();
-      }
-    }
-    renderRehearsalUi();
-  }
+  if (rehearsalCtrl) rehearsalCtrl.onFocus(msg);
 };
-
-if (voiceRehearsalBtnEl) voiceRehearsalBtnEl.addEventListener("click", openVoiceRehearsalModal);
-if (preflightRehearsalBtnEl) {
-  preflightRehearsalBtnEl.addEventListener("click", openVoiceRehearsalModal);
-}
-if (rehearsalCloseBtnEl) rehearsalCloseBtnEl.addEventListener("click", closeVoiceRehearsalModal);
-if (rehearsalSkipBtnEl) {
-  rehearsalSkipBtnEl.addEventListener("click", () => {
-    const cur = rehearsalItems[rehearsalCurrentIdx];
-    if (cur && cur.status !== "matched") {
-      cur.note = "Skipped — try simplifying or calibrating its trigger";
-    }
-    advanceRehearsalCursor();
-    renderRehearsalUi();
-  });
-}
-if (rehearsalToggleBtnEl) {
-  rehearsalToggleBtnEl.addEventListener("click", () => {
-    if (rehearsalActive) {
-      stopVoiceRehearsal();
-    } else {
-      startVoiceRehearsal();
-    }
-  });
-}
 
 if (audioDeviceSelectEl) {
   audioDeviceSelectEl.addEventListener("change", () => {
@@ -1849,6 +1677,15 @@ function setHubTab(tabName) {
       .then((r) => r.json())
       .then((d) => {
         if (d && d.ok) renderAudioDevicesList(d);
+      })
+      .catch(() => {});
+    fetch("/api/voice-profile", {
+      method: "POST",
+      headers: { "X-Cueframe-Token": sessionTokenValue },
+    })
+      .then((r) => r.json())
+      .then((vp) => {
+        if (vp && vp.ok) renderVoiceProfile(vp);
       })
       .catch(() => {});
   }
@@ -2701,242 +2538,28 @@ if (window.CueframeStudioEditor) {
 }
 
 // ---------------------------------------------------------------------------
-// Interactive First-Launch Spotlight Tour (100% strict CSP, WAAPI + SVG mask)
+// Interactive First-Launch Spotlight Tour (delegated to CueframeTour module)
 // ---------------------------------------------------------------------------
-const TOUR_STORAGE_KEY = "cf_onboarding_v1_done";
-const tourOverlayEl = document.getElementById("tour-overlay");
-const tourSvgEl = document.getElementById("tour-svg");
-const tourCutoutEl = document.getElementById("tour-cutout");
-const tourRingEl = document.getElementById("tour-ring");
-const tourCardEl = document.getElementById("tour-card");
-const tourStepBadgeEl = document.getElementById("tour-step-badge");
-const tourTitleEl = document.getElementById("tour-title");
-const tourBodyEl = document.getElementById("tour-body");
-const tourDotsEl = document.getElementById("tour-dots");
-const tourSkipBtnEl = document.getElementById("btn-tour-skip");
-const tourPrevBtnEl = document.getElementById("btn-tour-prev");
-const tourNextBtnEl = document.getElementById("btn-tour-next");
-const menuTourBtnEl = document.getElementById("btn-menu-tour");
-const guideTourBtnEl = document.getElementById("btn-guide-tour");
-
-const TOUR_STEPS = [
-  {
-    selector: "#btn-file-menu",
-    title: "Import, Save & Update Decks",
-    body: "Import .pptx or .pdf decks without overwriting existing projects, save portable .cfm files, or use 'Update Deck' to apply slide revisions while keeping your voice cues.",
-  },
-  {
-    selector: "#app-ribbon",
-    title: "Add Voice-Driven Effects & Charts",
-    body: "Draw Spotlight Zooms, Multi-Focus comparisons, Reveal Curtains, or Flow Connectors on your slides — or open the Charts tab to animate PowerPoint bar and line charts in-place.",
-  },
-  {
-    selector: "#target-pills",
-    title: "Voice Cues & Calibration",
-    body: "Every effect creates a cue here. Edit its spoken triggers in the inspector or press C (Calibrate) to teach Cueframe how you naturally pronounce technical terms.",
-  },
-  {
-    selector: "#btn-audio-menu",
-    title: "Microphone, Language & Voice Navigation",
-    body: "Choose your input microphone, calibrate room noise, switch speech language (Auto / EN / IT), and toggle hands-free Auto-Slide Navigation whenever you want voice slide control.",
-  },
-  {
-    selector: "#preflight-box",
-    title: "Pre-Flight & 60s Live Voice Check",
-    body: "Spot overlapping triggers automatically before your talk and run the 60s Live Voice Check to read each cue aloud with your real microphone.",
-  },
-  {
-    selector: "#btn-present",
-    title: "Present with Dual-Monitor Stage",
-    body: "Start your talk fullscreen on an external projector (Stage) with Talk Timer & Next Slide Preview on your Mac (Presenter). Keyboard (1–9, arrows, G+N+Enter, B blackout) always works.",
-  },
-];
-
-let tourActive = false;
-let tourStepIdx = 0;
-
-function positionTourStep(animateCard = true) {
-  if (!tourActive || !tourOverlayEl || !tourCardEl) return;
-  const step = TOUR_STEPS[tourStepIdx];
-  if (!step) return;
-
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  if (tourSvgEl) {
-    tourSvgEl.setAttribute("viewBox", `0 0 ${vw} ${vh}`);
-  }
-
-  const targetEl = document.querySelector(step.selector);
-  let rx = vw / 2 - 140;
-  let ry = vh / 2 - 40;
-  let rw = 280;
-  let rh = 60;
-
-  if (targetEl) {
-    const rect = targetEl.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      const pad = 6;
-      rx = Math.max(4, rect.left - pad);
-      ry = Math.max(4, rect.top - pad);
-      rw = Math.min(vw - rx - 4, rect.width + pad * 2);
-      rh = Math.min(vh - ry - 4, rect.height + pad * 2);
-    }
-  }
-
-  [tourCutoutEl, tourRingEl].forEach((node) => {
-    if (!node) return;
-    node.setAttribute("x", rx.toFixed(1));
-    node.setAttribute("y", ry.toFixed(1));
-    node.setAttribute("width", Math.max(0, rw).toFixed(1));
-    node.setAttribute("height", Math.max(0, rh).toFixed(1));
-  });
-
-  if (tourStepBadgeEl) {
-    tourStepBadgeEl.textContent = `STEP ${tourStepIdx + 1} OF ${TOUR_STEPS.length}`;
-  }
-  if (tourTitleEl) tourTitleEl.textContent = step.title;
-  if (tourBodyEl) tourBodyEl.textContent = step.body;
-  if (tourPrevBtnEl) tourPrevBtnEl.disabled = tourStepIdx === 0;
-  if (tourNextBtnEl) {
-    tourNextBtnEl.textContent = tourStepIdx === TOUR_STEPS.length - 1 ? "Finish" : "Next";
-  }
-  if (tourDotsEl) {
-    tourDotsEl.textContent = "";
-    TOUR_STEPS.forEach((_, idx) => {
-      const d = document.createElement("span");
-      d.className = idx === tourStepIdx ? "tour-dot is-active" : "tour-dot";
-      tourDotsEl.appendChild(d);
-    });
-  }
-
-  // Compute smart card placement (below -> above -> left -> right) clamped inside viewport
-  const cardRect = tourCardEl.getBoundingClientRect();
-  const cw = cardRect.width || 340;
-  const ch = cardRect.height || 180;
-  const gap = 14;
-  let cx = rx;
-  let cy = ry + rh + gap;
-
-  if (cy + ch > vh - 16) {
-    // Try placing above the highlighted element
-    if (ry - gap - ch >= 16) {
-      cy = ry - gap - ch;
-    } else if (rx - gap - cw >= 16) {
-      // Place to the left (ideal for right-hand sidebar panels!)
-      cx = rx - gap - cw;
-      cy = Math.max(16, Math.min(vh - ch - 16, ry));
-    } else {
-      cx = Math.min(vw - cw - 16, rx + rw + gap);
-      cy = Math.max(16, Math.min(vh - ch - 16, ry));
-    }
-  }
-  cx = Math.max(16, Math.min(vw - cw - 16, cx));
-  cy = Math.max(16, Math.min(vh - ch - 16, cy));
-
-  if (typeof tourCardEl.animate === "function") {
-    tourCardEl.animate([{ transform: `translate3d(${cx.toFixed(1)}px, ${cy.toFixed(1)}px, 0)` }], {
-      duration: animateCard ? 220 : 0,
-      easing: "cubic-bezier(0.16, 1, 0.3, 1)",
-      fill: "forwards",
-    });
-  }
-}
-
-function finishOnboardingTour() {
-  tourActive = false;
-  if (tourOverlayEl) tourOverlayEl.classList.add("is-hidden");
-  try {
-    localStorage.setItem(TOUR_STORAGE_KEY, "1");
-  } catch (_) {}
-}
-
-function startOnboardingTour(force = false) {
-  if (!tourOverlayEl) return;
-  if (!force) {
-    if (currentMode !== "edit" || document.body.classList.contains("is-hub-open")) {
-      return;
-    }
-    try {
-      if (localStorage.getItem(TOUR_STORAGE_KEY) === "1") {
-        return;
-      }
-    } catch (_) {}
-  } else {
-    if (document.body.classList.contains("is-hub-open")) {
-      document.body.classList.remove("is-hub-open");
-      if (projectHubEl) projectHubEl.classList.add("is-hidden");
-    }
-    if (currentMode !== "edit") {
-      applyPresentingUiState(false, "edit");
-    }
-  }
-  closeTopbarPopovers();
-  tourActive = true;
-  tourStepIdx = 0;
-  tourOverlayEl.classList.remove("is-hidden");
-  requestAnimationFrame(() => positionTourStep(false));
-}
+const tourCtrl = window.CueframeTour
+  ? window.CueframeTour.create({
+      getMode: () => currentMode,
+      isHubOpen: () => document.body.classList.contains("is-hub-open"),
+      closePopovers: () => closeTopbarPopovers(),
+      prepareStudioForTour: () => {
+        if (document.body.classList.contains("is-hub-open")) {
+          document.body.classList.remove("is-hub-open");
+          if (projectHubEl) projectHubEl.classList.add("is-hidden");
+        }
+        if (currentMode !== "edit") {
+          applyPresentingUiState(false, "edit");
+        }
+      },
+    })
+  : null;
 
 window.__cfMaybeStartFirstLaunchTour = () => {
-  setTimeout(() => startOnboardingTour(false), 380);
+  if (tourCtrl) tourCtrl.maybeAutoStart();
 };
-
-if (tourSkipBtnEl) tourSkipBtnEl.addEventListener("click", finishOnboardingTour);
-if (tourPrevBtnEl) {
-  tourPrevBtnEl.addEventListener("click", () => {
-    if (tourStepIdx > 0) {
-      tourStepIdx -= 1;
-      positionTourStep(true);
-    }
-  });
-}
-if (tourNextBtnEl) {
-  tourNextBtnEl.addEventListener("click", () => {
-    if (tourStepIdx < TOUR_STEPS.length - 1) {
-      tourStepIdx += 1;
-      positionTourStep(true);
-    } else {
-      finishOnboardingTour();
-    }
-  });
-}
-if (menuTourBtnEl) {
-  menuTourBtnEl.addEventListener("click", () => startOnboardingTour(true));
-}
-if (guideTourBtnEl) {
-  guideTourBtnEl.addEventListener("click", () => startOnboardingTour(true));
-}
-window.addEventListener("resize", () => {
-  if (tourActive) positionTourStep(false);
-});
-window.addEventListener(
-  "keydown",
-  (ev) => {
-    if (!tourActive) return;
-    if (ev.key === "Escape") {
-      ev.preventDefault();
-      ev.stopImmediatePropagation();
-      finishOnboardingTour();
-    } else if (ev.key === "ArrowRight" || ev.key === "Enter") {
-      ev.preventDefault();
-      ev.stopImmediatePropagation();
-      if (tourStepIdx < TOUR_STEPS.length - 1) {
-        tourStepIdx += 1;
-        positionTourStep(true);
-      } else {
-        finishOnboardingTour();
-      }
-    } else if (ev.key === "ArrowLeft") {
-      ev.preventDefault();
-      ev.stopImmediatePropagation();
-      if (tourStepIdx > 0) {
-        tourStepIdx -= 1;
-        positionTourStep(true);
-      }
-    }
-  },
-  true
-);
 
 rebuildSlideDom();
 initLiveBridge();

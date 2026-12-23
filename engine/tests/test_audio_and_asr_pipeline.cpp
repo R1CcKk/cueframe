@@ -1,6 +1,8 @@
 #include "cueframe/asr/transcript_buffer.hpp"
+#include "cueframe/audio/speaker_verifier.hpp"
 #include "cueframe/audio/vad_gate.hpp"
 #include "cueframe/audio/wav_reader.hpp"
+#include "cueframe/nlp/voice_profile.hpp"
 #include "test_harness.hpp"
 
 #include <array>
@@ -137,4 +139,102 @@ CUEFRAME_TEST(whisper_streaming_asr_lifecycle_and_offline_decode) {
     wasr.stop();
     CF_REQUIRE(!wasr.is_running());
   }
+}
+
+CUEFRAME_TEST(speaker_verifier_enrolls_and_separates_distinct_vocal_tracts) {
+  auto synth_voice = [](float f0_hz, float f1_hz, float f2_hz, float f3_hz,
+                        std::size_t num_samples, float amp) {
+    std::vector<float> pcm(num_samples, 0.0F);
+    constexpr float kTwoPi = 6.283185307F;
+    for (std::size_t i = 0U; i < num_samples; ++i) {
+      const float t = static_cast<float>(i) / 16000.0F;
+      // Glottal pulse harmonics shaped by 3 vocal-tract formant resonances
+      float s = 0.0F;
+      for (int h = 1; h <= 24; ++h) {
+        const float freq = f0_hz * static_cast<float>(h);
+        if (freq > 7200.0F) {
+          break;
+        }
+        auto formant_gain = [&](float fc, float bw) {
+          const float d = (freq - fc) / bw;
+          return 1.0F / (1.0F + d * d);
+        };
+        const float w = 0.50F * formant_gain(f1_hz, 180.0F) +
+                        0.32F * formant_gain(f2_hz, 240.0F) +
+                        0.18F * formant_gain(f3_hz, 320.0F);
+        s += w * std::sin(kTwoPi * freq * t);
+      }
+      pcm[i] = std::clamp(s * amp, -0.95F, 0.95F);
+    }
+    return pcm;
+  };
+
+  // Speaker A (lower pitch + deeper vocal tract) vs Speaker B (higher pitch + brighter formants)
+  const auto spk_a_enroll = synth_voice(115.0F, 520.0F, 1480.0F, 2450.0F, 16000U * 3U, 0.20F);
+  const auto spk_a_test = synth_voice(118.0F, 540.0F, 1510.0F, 2480.0F, 16000U * 1U, 0.11F);
+  const auto spk_b_other = synth_voice(245.0F, 880.0F, 2350.0F, 3350.0F, 16000U * 1U, 0.20F);
+
+  cueframe::audio::SpeakerVerifier sv;
+  sv.begin_enrollment();
+  float prog = 0.0F;
+  for (std::size_t off = 0U; off < spk_a_enroll.size(); off += 640U) {
+    const std::size_t n = std::min<std::size_t>(640U, spk_a_enroll.size() - off);
+    prog = sv.feed_enrollment_audio(std::span<const float>(spk_a_enroll.data() + off, n));
+  }
+  CF_REQUIRE(prog >= 0.99F);
+  CF_REQUIRE(sv.finalize_enrollment());
+  CF_REQUIRE(sv.has_enrolled_voiceprint());
+  sv.set_lock_enabled(true);
+
+  // Speaker A at a quieter volume (gain invariance test!) must verify cleanly
+  sv.reset_live_window();
+  sv.push_live_audio(spk_a_test);
+  const auto res_a = sv.verify_recent_speech();
+  CF_REQUIRE(res_a.evaluated);
+  CF_REQUIRE(res_a.is_enrolled_speaker);
+  CF_REQUIRE(res_a.similarity > 0.88F);
+
+  // Speaker B (different voice) must score significantly lower and be rejected
+  sv.reset_live_window();
+  sv.push_live_audio(spk_b_other);
+  const auto res_b = sv.verify_recent_speech();
+  CF_REQUIRE(res_b.evaluated);
+  CF_REQUIRE(!res_b.is_enrolled_speaker);
+  CF_REQUIRE(res_b.similarity < res_a.similarity - 0.15F);
+}
+
+CUEFRAME_TEST(voice_profile_persists_pronunciations_and_voiceprint_atomically) {
+  const std::filesystem::path tmp_path =
+      std::filesystem::temp_directory_path() / "cueframe_test_voice_profile.json";
+  std::error_code ec;
+  std::filesystem::remove(tmp_path, ec);
+
+  cueframe::nlp::VoiceProfile vp;
+  vp.add_pronunciation("NCCL AllReduce", "nickel all reduce");
+  vp.add_pronunciation("C++", "c star star");
+  vp.set_speaker_lock_enabled(true);
+  vp.set_speaker_threshold(0.82F);
+  std::vector<float> dummy_vp(cueframe::audio::SpeakerVerifier::kVoiceprintDim, 0.15F);
+  vp.set_voiceprint(dummy_vp);
+  CF_REQUIRE(vp.save(tmp_path));
+
+  cueframe::nlp::VoiceProfile reloaded;
+  CF_REQUIRE(reloaded.load(tmp_path));
+  CF_REQUIRE(reloaded.has_voiceprint());
+  CF_REQUIRE_EQ(reloaded.voiceprint().size(), cueframe::audio::SpeakerVerifier::kVoiceprintDim);
+  CF_REQUIRE(reloaded.speaker_lock_enabled());
+  CF_REQUIRE_NEAR(reloaded.speaker_threshold(), 0.82F, 1e-3);
+
+  const auto nccl_aliases = reloaded.aliases_for("nccl allreduce");
+  CF_REQUIRE_EQ(nccl_aliases.size(), 1U);
+  CF_REQUIRE_EQ(nccl_aliases[0], std::string("nickel all reduce"));
+
+  const auto cpp_aliases = reloaded.aliases_for("C++");
+  CF_REQUIRE_EQ(cpp_aliases.size(), 1U);
+  CF_REQUIRE_EQ(cpp_aliases[0], std::string("c star star"));
+
+  CF_REQUIRE(reloaded.remove_pronunciation("C++", "c star star"));
+  CF_REQUIRE(reloaded.aliases_for("C++").empty());
+
+  std::filesystem::remove(tmp_path, ec);
 }

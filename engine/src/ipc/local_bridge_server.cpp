@@ -350,6 +350,7 @@ struct LocalBridgeServer::Impl {
     }
 
     // Parse relevant headers.
+    std::string host_hdr;
     std::string upgrade_hdr;
     std::string ws_key_hdr;
     std::string origin_hdr;
@@ -371,7 +372,9 @@ struct LocalBridgeServer::Impl {
       if (colon != std::string_view::npos) {
         const std::string name = ascii_lower(line.substr(0U, colon));
         const std::string val = trim_ascii(line.substr(colon + 1U));
-        if (name == "upgrade") {
+        if (name == "host") {
+          host_hdr = ascii_lower(val);
+        } else if (name == "upgrade") {
           upgrade_hdr = ascii_lower(val);
         } else if (name == "sec-websocket-key") {
           ws_key_hdr = val;
@@ -395,6 +398,18 @@ struct LocalBridgeServer::Impl {
         break;
       }
       pos = next_end + 2U;
+    }
+
+    // DNS-rebinding defense: reject non-loopback Host headers.
+    if (!host_hdr.empty()) {
+      const std::string port_s = std::to_string(actual_port);
+      const bool valid_host = (host_hdr == "127.0.0.1" || host_hdr == "localhost" ||
+                               host_hdr == ("127.0.0.1:" + port_s) ||
+                               host_hdr == ("localhost:" + port_s));
+      if (!valid_host) {
+        queue_http_response(c, "403 Forbidden", "text/plain", "Forbidden Host");
+        return;
+      }
     }
 
     // Branch 0: Authenticated POST /api/* endpoints (Origin + constant-time 256-bit token guard)
@@ -649,6 +664,12 @@ struct LocalBridgeServer::Impl {
     if (obj["language"].get(sv) == simdjson::SUCCESS) {
       cmd.language = std::string(sv);
     }
+    if (obj["canonical"].get(sv) == simdjson::SUCCESS) {
+      cmd.canonical = std::string(sv);
+    }
+    if (obj["alias"].get(sv) == simdjson::SUCCESS) {
+      cmd.alias = std::string(sv);
+    }
     bool frozen_val = false;
     if (obj["frozen"].get(frozen_val) == simdjson::SUCCESS) {
       cmd.frozen = frozen_val;
@@ -656,6 +677,10 @@ struct LocalBridgeServer::Impl {
     bool enabled_val = true;
     if (obj["enabled"].get(enabled_val) == simdjson::SUCCESS) {
       cmd.enabled = enabled_val;
+    }
+    double thr_val = 0.78;
+    if (obj["threshold"].get(thr_val) == simdjson::SUCCESS) {
+      cmd.threshold = static_cast<float>(thr_val);
     }
 
     if (on_command) {

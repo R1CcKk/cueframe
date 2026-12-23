@@ -355,6 +355,12 @@ std::string write_portable_cfm_archive(const std::filesystem::path& out_path,
     }
   }
   std::error_code ec;
+  if (std::filesystem::exists(out_path, ec)) {
+    // Keep a rolling previous-revision backup (`.cfm.bak`) so accidental overwrites are recoverable.
+    std::error_code bak_ec;
+    std::filesystem::copy_file(out_path, out_path.string() + ".bak",
+                               std::filesystem::copy_options::overwrite_existing, bak_ec);
+  }
   std::filesystem::rename(tmp_path, out_path, ec);
   if (ec) {
     return "Atomic rename failed for .cfm archive";

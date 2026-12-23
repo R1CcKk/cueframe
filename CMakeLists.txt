@@ -130,6 +130,7 @@ set(
   CUEFRAME_CORE_SOURCES
   engine/src/asr/transcript_buffer.cpp
   engine/src/asr/whisper_asr.cpp
+  engine/src/audio/speaker_verifier.cpp
   engine/src/audio/vad_gate.cpp
   engine/src/audio/wav_reader.cpp
   engine/src/common/zip_reader.cpp
@@ -142,6 +143,7 @@ set(
   engine/src/security/security.cpp
   engine/src/nlp/matcher.cpp
   engine/src/nlp/pre_analyzer.cpp
+  engine/src/nlp/voice_profile.cpp
   engine/src/state/slide_navigator.cpp
   engine/src/state/state_machine.cpp
 )

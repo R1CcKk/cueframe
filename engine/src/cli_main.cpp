@@ -2,6 +2,7 @@
 #include "cueframe/asr/transcript_buffer.hpp"
 #include "cueframe/asr/whisper_asr.hpp"
 #include "cueframe/audio/audio_capture.hpp"
+#include "cueframe/audio/speaker_verifier.hpp"
 #include "cueframe/audio/vad_gate.hpp"
 #include "cueframe/audio/wav_reader.hpp"
 #include "cueframe/deck/cfm_archive.hpp"
@@ -10,6 +11,7 @@
 #include "cueframe/ipc/studio_api.hpp"
 #include "cueframe/nlp/matcher.hpp"
 #include "cueframe/nlp/pre_analyzer.hpp"
+#include "cueframe/nlp/voice_profile.hpp"
 #include "cueframe/security/security.hpp"
 #include "cueframe/state/slide_navigator.hpp"
 #include "cueframe/state/state_machine.hpp"
@@ -730,7 +732,23 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
     }
   };
 
-  // Voice calibration state: phrases learned from the speaker's real accent survive slide changes.
+  // Persistent cross-deck personal pronunciation profile + acoustic Voiceprint Speaker Lock.
+  const std::filesystem::path voice_profile_path = cueframe::nlp::VoiceProfile::default_profile_path();
+  cueframe::nlp::VoiceProfile voice_profile;
+  (void)voice_profile.load(voice_profile_path);
+
+  cueframe::audio::SpeakerVerifier speaker_verifier;
+  if (voice_profile.has_voiceprint()) {
+    speaker_verifier.set_enrolled_voiceprint(voice_profile.voiceprint());
+    speaker_verifier.set_lock_enabled(voice_profile.speaker_lock_enabled());
+  }
+  speaker_verifier.set_similarity_threshold(voice_profile.speaker_threshold());
+  float enroll_progress = 0.0F;
+  float last_speaker_sim = 1.0F;
+  std::int64_t last_enroll_bcast_ms = 0;
+
+  // Voice calibration state: phrases learned from the speaker's real accent survive slide changes
+  // AND persist across all decks via VoiceProfile!
   std::unordered_map<std::string, std::vector<std::string>> learned_phrases;
   std::string calib_target_id;
   std::string calib_latest_partial;
@@ -746,10 +764,27 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
   cueframe::state::SlideNavigator navigator;
   navigator.index_deck(build_slide_nav_summaries(deck));
 
+  auto apply_profile_pronunciations_to_slide = [&]() {
+    const auto& s = deck.slides[slide_idx];
+    for (const auto& spec : s.collect_target_specs()) {
+      for (const std::string& trig : spec.triggers) {
+        for (const std::string& alias : voice_profile.aliases_for(trig)) {
+          matcher.record_rehearsal_positive(spec.id, alias);
+        }
+      }
+      if (!spec.label.empty()) {
+        for (const std::string& alias : voice_profile.aliases_for(spec.label)) {
+          matcher.record_rehearsal_positive(spec.id, alias);
+        }
+      }
+    }
+  };
+
   auto activate_slide = [&](std::size_t idx) {
     slide_idx = idx;
     const auto& s = deck.slides[slide_idx];
     matcher.index_slide(s.collect_target_specs());
+    apply_profile_pronunciations_to_slide();
     for (const auto& [tid, phrases] : learned_phrases) {
       for (const std::string& p : phrases) {
         matcher.record_rehearsal_positive(tid, p);
@@ -760,6 +795,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
     if (asr != nullptr) {
       asr->set_slide_hotwords(build_slide_contextual_hotwords(s));
     }
+    speaker_verifier.reset_live_window();
     transcript_buf.clear();
     calib_target_id.clear();
     calib_latest_partial.clear();
@@ -781,6 +817,17 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
   auto finish_calibration = [&](const std::string& phrase, std::int64_t now_ms) {
     matcher.record_rehearsal_positive(calib_target_id, phrase);
     learned_phrases[calib_target_id].push_back(phrase);
+    // Persist canonical trigger -> spoken pronunciation in the user's cross-deck VoiceProfile!
+    if (const auto* dt = deck.slides[slide_idx].find_target(calib_target_id); dt != nullptr) {
+      if (!dt->spec.triggers.empty()) {
+        voice_profile.add_pronunciation(dt->spec.triggers.front(), phrase);
+      } else if (!dt->spec.label.empty()) {
+        voice_profile.add_pronunciation(dt->spec.label, phrase);
+      }
+      (void)voice_profile.save(voice_profile_path);
+      bridge.broadcast_json(voice_profile.to_json(true, speaker_verifier.is_enrolling(),
+                                                  enroll_progress, last_speaker_sim));
+    }
     (void)fsm.manual_focus(calib_target_id, now_ms);
     bridge.broadcast_json(
         build_calibration_json("calibration_learned", calib_target_id, phrase, now_ms));
@@ -871,6 +918,9 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
   bridge.set_on_client_authenticated([&](int client_id) {
     send_full_sync(client_id, false);
     bridge.send_to_client(client_id, build_audio_devices_payload(true));
+    bridge.send_to_client(
+        client_id, voice_profile.to_json(true, speaker_verifier.is_enrolling(), enroll_progress,
+                                         last_speaker_sim));
     std::cout << "\r                                                                              \r"
               << "[UI CONNECTED] Browser surface authenticated (active tabs: "
               << bridge.authenticated_client_count() << ")\n"
@@ -881,6 +931,12 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
     if (req.path == "/api/audio-devices") {
       return cueframe::ipc::HttpPostResponse{.status = "200 OK",
                                              .body = build_audio_devices_payload(false)};
+    }
+    if (req.path == "/api/voice-profile") {
+      return cueframe::ipc::HttpPostResponse{
+          .status = "200 OK",
+          .body = voice_profile.to_json(false, speaker_verifier.is_enrolling(), enroll_progress,
+                                        last_speaker_sim)};
     }
     cueframe::ipc::StudioApiContext api_ctx{
         .deck = deck,
@@ -980,6 +1036,47 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
                   << "[CALIBRATING] Cancelled.\n"
                   << std::flush;
       }
+    } else if (cmd.type == "enroll_speaker_start") {
+      speaker_verifier.begin_enrollment();
+      enroll_progress = 0.0F;
+      last_enroll_bcast_ms = now_ms;
+      bridge.broadcast_json(voice_profile.to_json(true, true, 0.0F, last_speaker_sim));
+    } else if (cmd.type == "enroll_speaker_cancel") {
+      speaker_verifier.cancel_enrollment();
+      enroll_progress = 0.0F;
+      bridge.broadcast_json(voice_profile.to_json(true, false, 0.0F, last_speaker_sim));
+    } else if (cmd.type == "set_speaker_lock") {
+      const bool enable = cmd.enabled && speaker_verifier.has_enrolled_voiceprint();
+      speaker_verifier.set_lock_enabled(enable);
+      speaker_verifier.reset_live_window();
+      voice_profile.set_speaker_lock_enabled(enable);
+      (void)voice_profile.save(voice_profile_path);
+      bridge.broadcast_json(voice_profile.to_json(true, speaker_verifier.is_enrolling(),
+                                                  enroll_progress, last_speaker_sim));
+    } else if (cmd.type == "set_speaker_threshold") {
+      speaker_verifier.set_similarity_threshold(cmd.threshold);
+      voice_profile.set_speaker_threshold(speaker_verifier.similarity_threshold());
+      (void)voice_profile.save(voice_profile_path);
+      bridge.broadcast_json(voice_profile.to_json(true, speaker_verifier.is_enrolling(),
+                                                  enroll_progress, last_speaker_sim));
+    } else if (cmd.type == "clear_speaker_voiceprint") {
+      speaker_verifier.clear_enrolled_voiceprint();
+      voice_profile.clear_voiceprint();
+      (void)voice_profile.save(voice_profile_path);
+      bridge.broadcast_json(voice_profile.to_json(true, false, 0.0F, 1.0F));
+    } else if (cmd.type == "remove_pronunciation") {
+      if (voice_profile.remove_pronunciation(cmd.canonical, cmd.alias)) {
+        (void)voice_profile.save(voice_profile_path);
+        activate_slide(slide_idx);
+      }
+      bridge.broadcast_json(voice_profile.to_json(true, speaker_verifier.is_enrolling(),
+                                                  enroll_progress, last_speaker_sim));
+    } else if (cmd.type == "clear_pronunciations") {
+      voice_profile.clear_pronunciations();
+      (void)voice_profile.save(voice_profile_path);
+      activate_slide(slide_idx);
+      bridge.broadcast_json(voice_profile.to_json(true, speaker_verifier.is_enrolling(),
+                                                  enroll_progress, last_speaker_sim));
     }
   });
 
@@ -1072,8 +1169,28 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
           bridge.broadcast_json(cal_oss.str());
           bridge.broadcast_json(build_audio_devices_payload(true));
         }
-      } else if (asr != nullptr) {
-        asr->push_audio(slice, now_ms);
+      } else if (speaker_verifier.is_enrolling()) {
+        enroll_progress = speaker_verifier.feed_enrollment_audio(slice);
+        if (enroll_progress >= 1.0F) {
+          if (speaker_verifier.finalize_enrollment()) {
+            voice_profile.set_voiceprint(speaker_verifier.enrolled_voiceprint());
+            voice_profile.set_speaker_lock_enabled(true);
+            speaker_verifier.set_lock_enabled(true);
+            (void)voice_profile.save(voice_profile_path);
+          }
+          enroll_progress = 1.0F;
+          bridge.broadcast_json(voice_profile.to_json(true, false, 1.0F, 1.0F));
+        } else if ((now_ms - last_enroll_bcast_ms) >= 160) {
+          last_enroll_bcast_ms = now_ms;
+          bridge.broadcast_json(voice_profile.to_json(true, true, enroll_progress, last_speaker_sim));
+        }
+      } else {
+        if (speaker_verifier.lock_enabled()) {
+          speaker_verifier.push_live_audio(slice);
+        }
+        if (asr != nullptr) {
+          asr->push_audio(slice, now_ms);
+        }
       }
     }
 
@@ -1095,6 +1212,25 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
           finish_calibration(short_win, now_ms);
         }
         continue;
+      }
+
+      // Acoustic Speaker Lock gate: when enrolled & enabled, reject external voices (audience / Q&A).
+      if (speaker_verifier.lock_enabled()) {
+        const auto ver = speaker_verifier.verify_recent_speech();
+        if (ver.evaluated) {
+          last_speaker_sim = ver.similarity;
+          if (!ver.is_enrolled_speaker) {
+            if (tok.is_stable) {
+              speaker_verifier.reset_live_window();
+            }
+            bridge.broadcast_json(build_transcript_json(
+                "[Speaker Lock: ignored external voice]", "", 0.0F, 0, tok.is_stable, now_ms));
+            continue;
+          }
+        }
+        if (tok.is_stable) {
+          speaker_verifier.reset_live_window();
+        }
       }
 
       const auto m0 = std::chrono::steady_clock::now();
