@@ -43,6 +43,9 @@ public:
   void set_speaker_threshold(float threshold) noexcept { speaker_threshold_ = threshold; }
   [[nodiscard]] float speaker_threshold() const noexcept { return speaker_threshold_; }
 
+  void set_onboarding_completed(bool done) noexcept { onboarding_completed_ = done; }
+  [[nodiscard]] bool onboarding_completed() const noexcept { return onboarding_completed_; }
+
   [[nodiscard]] std::string to_json(bool as_ws_event = false, bool is_enrolling = false,
                                     float enroll_progress = 0.0F, float last_similarity = 1.0F) const;
 
@@ -53,6 +56,7 @@ private:
   std::vector<float> voiceprint_;
   bool speaker_lock_enabled_{false};
   float speaker_threshold_{0.78F};
+  bool onboarding_completed_{false};
 };
 
 } // namespace cueframe::nlp

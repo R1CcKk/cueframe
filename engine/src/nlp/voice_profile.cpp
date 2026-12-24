@@ -67,10 +67,15 @@ bool VoiceProfile::load(const std::filesystem::path& path) {
   voiceprint_.clear();
   speaker_lock_enabled_ = false;
   speaker_threshold_ = 0.78F;
+  onboarding_completed_ = false;
 
   bool lock_b = false;
   if (root["speaker_lock_enabled"].get(lock_b) == simdjson::SUCCESS) {
     speaker_lock_enabled_ = lock_b;
+  }
+  bool onb_b = false;
+  if (root["onboarding_completed"].get(onb_b) == simdjson::SUCCESS) {
+    onboarding_completed_ = onb_b;
   }
   double thr_d = 0.78;
   if (root["speaker_threshold"].get(thr_d) == simdjson::SUCCESS) {
@@ -117,6 +122,7 @@ bool VoiceProfile::save(const std::filesystem::path& path) const {
 
   std::ostringstream oss;
   oss << "{\n  \"schema_version\": \"1.0\",\n"
+      << "  \"onboarding_completed\": " << (onboarding_completed_ ? "true" : "false") << ",\n"
       << "  \"speaker_lock_enabled\": " << (speaker_lock_enabled_ ? "true" : "false") << ",\n"
       << "  \"speaker_threshold\": " << std::fixed << std::setprecision(3) << speaker_threshold_
       << ",\n  \"voiceprint\": [";
@@ -217,7 +223,8 @@ std::string VoiceProfile::to_json(bool as_ws_event, bool is_enrolling, float enr
   if (as_ws_event) {
     oss << ",\"type\":\"voice_profile\"";
   }
-  oss << ",\"has_voiceprint\":" << (has_voiceprint() ? "true" : "false")
+  oss << ",\"onboarding_completed\":" << (onboarding_completed_ ? "true" : "false")
+      << ",\"has_voiceprint\":" << (has_voiceprint() ? "true" : "false")
       << ",\"speaker_lock_enabled\":" << (speaker_lock_enabled_ ? "true" : "false")
       << ",\"speaker_threshold\":" << std::fixed << std::setprecision(3) << speaker_threshold_
       << ",\"is_enrolling\":" << (is_enrolling ? "true" : "false")

@@ -138,12 +138,16 @@
       try {
         localStorage.setItem(TOUR_STORAGE_KEY, "1");
       } catch (_) {}
+      if (ctx.onCompleted) {
+        ctx.onCompleted();
+      }
     }
 
     function start(force) {
       if (!overlayEl) return;
       if (!force) {
         if (ctx.getMode() !== "edit" || ctx.isHubOpen()) return;
+        if (ctx.isPersistedCompleted && ctx.isPersistedCompleted()) return;
         try {
           if (localStorage.getItem(TOUR_STORAGE_KEY) === "1") return;
         } catch (_) {}

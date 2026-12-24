@@ -1077,6 +1077,11 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
       activate_slide(slide_idx);
       bridge.broadcast_json(voice_profile.to_json(true, speaker_verifier.is_enrolling(),
                                                   enroll_progress, last_speaker_sim));
+    } else if (cmd.type == "complete_onboarding") {
+      voice_profile.set_onboarding_completed(true);
+      (void)voice_profile.save(voice_profile_path);
+      bridge.broadcast_json(voice_profile.to_json(true, speaker_verifier.is_enrolling(),
+                                                  enroll_progress, last_speaker_sim));
     }
   });
 

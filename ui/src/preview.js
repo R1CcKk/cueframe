@@ -1318,6 +1318,7 @@ const settingsAsrEngineValEl = document.getElementById("settings-asr-engine-val"
 const audioMicWarnEl = document.getElementById("audio-mic-warn");
 const stageBlackoutCurtainEl = document.getElementById("stage-blackout-curtain");
 const speakerLockBtnEl = document.getElementById("speaker-lock-toggle");
+const speakerLockLabelEl = document.getElementById("speaker-lock-label");
 const speakerLockStateEl = document.getElementById("speaker-lock-state");
 const settingsSpeakerLockBtnEl = document.getElementById("settings-speaker-lock-toggle");
 const settingsVoiceprintStatusEl = document.getElementById("settings-voiceprint-status");
@@ -1327,6 +1328,8 @@ const settingsSpeakerThresholdEl = document.getElementById("settings-speaker-thr
 const settingsPronunciationsListEl = document.getElementById("settings-pronunciations-list");
 const settingsClearPronsBtnEl = document.getElementById("settings-clear-prons-btn");
 let latestVoiceProfile = {
+  loaded: false,
+  onboarding_completed: false,
   has_voiceprint: false,
   speaker_lock_enabled: false,
   speaker_threshold: 0.78,
@@ -1452,18 +1455,33 @@ function renderAudioDevicesList(payload) {
 // ---------------------------------------------------------------------------
 function renderVoiceProfile(payload) {
   if (!payload) return;
-  latestVoiceProfile = { ...latestVoiceProfile, ...payload };
+  const wasLoaded = latestVoiceProfile.loaded;
+  latestVoiceProfile = { ...latestVoiceProfile, ...payload, loaded: true };
+  if (!wasLoaded && !latestVoiceProfile.onboarding_completed && window.__cfMaybeStartFirstLaunchTour) {
+    window.__cfMaybeStartFirstLaunchTour();
+  }
   const hasVp = Boolean(latestVoiceProfile.has_voiceprint);
   const locked = Boolean(latestVoiceProfile.speaker_lock_enabled) && hasVp;
   const enrolling = Boolean(latestVoiceProfile.is_enrolling);
   const pct = Math.round(Math.max(0, Math.min(1, Number(latestVoiceProfile.enroll_progress) || 0)) * 100);
 
   if (speakerLockBtnEl) {
-    speakerLockBtnEl.disabled = !hasVp;
-    speakerLockBtnEl.classList.toggle("is-active", locked);
+    speakerLockBtnEl.disabled = false;
+    speakerLockBtnEl.classList.toggle("is-active", locked || enrolling);
+  }
+  if (speakerLockLabelEl) {
+    speakerLockLabelEl.textContent = enrolling
+      ? "Speak naturally (cancel)"
+      : "Speaker Voice Lock";
   }
   if (speakerLockStateEl) {
-    speakerLockStateEl.textContent = !hasVp ? "UNSET" : locked ? "ON" : "OFF";
+    speakerLockStateEl.textContent = enrolling
+      ? `${pct}%`
+      : !hasVp
+        ? "SETUP"
+        : locked
+          ? "ON"
+          : "OFF";
   }
   if (settingsSpeakerLockBtnEl) {
     settingsSpeakerLockBtnEl.disabled = !hasVp;
@@ -1540,7 +1558,14 @@ function renderVoiceProfile(payload) {
 
 if (speakerLockBtnEl) {
   speakerLockBtnEl.addEventListener("click", () => {
-    if (!latestVoiceProfile.has_voiceprint) return;
+    if (latestVoiceProfile.is_enrolling) {
+      sendCommand({ type: "enroll_speaker_cancel" });
+      return;
+    }
+    if (!latestVoiceProfile.has_voiceprint) {
+      sendCommand({ type: "enroll_speaker_start" });
+      return;
+    }
     sendCommand({ type: "set_speaker_lock", enabled: !latestVoiceProfile.speaker_lock_enabled });
   });
 }
@@ -2544,6 +2569,12 @@ const tourCtrl = window.CueframeTour
   ? window.CueframeTour.create({
       getMode: () => currentMode,
       isHubOpen: () => document.body.classList.contains("is-hub-open"),
+      isPersistedCompleted: () =>
+        !latestVoiceProfile.loaded || Boolean(latestVoiceProfile.onboarding_completed),
+      onCompleted: () => {
+        latestVoiceProfile.onboarding_completed = true;
+        sendCommand({ type: "complete_onboarding" });
+      },
       closePopovers: () => closeTopbarPopovers(),
       prepareStudioForTour: () => {
         if (document.body.classList.contains("is-hub-open")) {
