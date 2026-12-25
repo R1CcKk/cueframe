@@ -119,18 +119,6 @@
                   <option value="">macOS Default Input</option>
                 </select>
               </div>
-              <div class="audio-device-box">
-                <div class="audio-lang-hdr">
-                  <label class="audio-field-lbl" for="audio-lang-select">Speech Language</label>
-                  <span class="metric mono" id="audio-lang-effective">Active: auto</span>
-                </div>
-                <select class="audio-device-select" id="audio-lang-select">
-                  <option value="auto">Auto-detect (EN / IT)</option>
-                  <option value="en">English</option>
-                  <option value="it">Italiano</option>
-                </select>
-                <span class="audio-lang-note is-hidden" id="audio-lang-note"></span>
-              </div>
               <div class="popover-sep"></div>
               <div class="audio-pop-controls">
                 <button class="audio-ctrl-btn" id="btn-voice-rehearsal" type="button">
@@ -155,7 +143,7 @@
                 </button>
               </div>
               <div class="audio-pop-hint">
-                Voice: <strong>"go to page N"</strong> · <strong>"next slide"</strong> · <strong>"torna indietro"</strong> · Keys: <strong>G + N + Enter</strong>
+                Voice (EN): <strong>"go to page N"</strong> · <strong>"next slide"</strong> · <strong>"moving on"</strong> · <strong>"go back"</strong> · Keys: <strong>G + N + Enter</strong>
               </div>
             </div>
           </div>
@@ -847,17 +835,6 @@
                   </div>
                   <div class="settings-row">
                     <div class="settings-label-stack">
-                      <label class="settings-label" for="settings-audio-lang-select">Speech Language</label>
-                      <span class="settings-hint mono" id="settings-audio-lang-effective">Active: auto</span>
-                    </div>
-                    <select class="audio-device-select settings-select" id="settings-audio-lang-select">
-                      <option value="auto">Auto-detect (EN / IT)</option>
-                      <option value="en">English</option>
-                      <option value="it">Italiano</option>
-                    </select>
-                  </div>
-                  <div class="settings-row">
-                    <div class="settings-label-stack">
                       <span class="settings-label">Room Noise Gate</span>
                       <span class="settings-val mono" id="settings-noise-gate-label">0.010 RMS</span>
                     </div>
@@ -948,7 +925,7 @@
               <div class="hub-header">
                 <div class="hub-title-block">
                   <h1 class="hub-title">Voice &amp; Shortcuts</h1>
-                  <span class="hub-subtitle">Hands-free presentation commands (English &amp; Italian) and presenter keys</span>
+                  <span class="hub-subtitle">Hands-free presentation commands (English) and presenter keys</span>
                 </div>
                 <div class="hub-actions">
                   <button class="hub-btn is-primary" id="btn-guide-tour" type="button">
@@ -962,23 +939,23 @@
                   <h2 class="settings-card-title">Hands-Free Voice Commands</h2>
                   <div class="guide-list">
                     <div class="guide-row">
-                      <span class="guide-cmd mono">"go to page 4" / "vai a pagina 4"</span>
+                      <span class="guide-cmd mono">"go to page 4" / "slide 4"</span>
                       <span class="guide-desc">Jump directly to any slide number</span>
                     </div>
                     <div class="guide-row">
-                      <span class="guide-cmd mono">"back to Gini" / "torniamo a …"</span>
+                      <span class="guide-cmd mono">"back to roofline" / "jump to …"</span>
                       <span class="guide-desc">Q&amp;A topic jump across all slides</span>
                     </div>
                     <div class="guide-row">
-                      <span class="guide-cmd mono">"moving on" / "andiamo avanti"</span>
+                      <span class="guide-cmd mono">"moving on" / "let's move on"</span>
                       <span class="guide-desc">Advance naturally once slide is READY</span>
                     </div>
                     <div class="guide-row">
-                      <span class="guide-cmd mono">"next slide" / "saltiamo questa"</span>
+                      <span class="guide-cmd mono">"next slide" / "skip this"</span>
                       <span class="guide-desc">Time-crunch skip even before finishing cues</span>
                     </div>
                     <div class="guide-row">
-                      <span class="guide-cmd mono">"go back" / "torna indietro"</span>
+                      <span class="guide-cmd mono">"go back" / "previous slide"</span>
                       <span class="guide-desc">Undo and return to previous slide</span>
                     </div>
                   </div>
@@ -1080,7 +1057,7 @@
           </div>
           <div class="rehearsal-live-strip">
             <span class="metric mono" id="rehearsal-mic-label">MIC [........]</span>
-            <span class="metric mono" id="rehearsal-lang-label">LANG: auto</span>
+            <span class="metric mono" id="rehearsal-lang-label">LANG: en</span>
             <span class="rehearsal-transcript" id="rehearsal-transcript">Click Start 60s Check and speak any cue trigger…</span>
           </div>
           <div class="cf-modal-stats" id="rehearsal-stats"></div>

@@ -38,7 +38,7 @@ let hasReceivedInitialSync = false;
 let pendingSlideResync = false;
 let reconnectTimer = null;
 let reconnectDelayMs = 600;
-let activeEngineLanguage = "auto";
+let activeEngineLanguage = "en";
 let currentMode = "edit";
 let openHubOnConnect = false;
 let slideJumpActive = false;
@@ -1503,10 +1503,6 @@ const menuImportBtnEl = document.getElementById("btn-menu-import");
 const menuHubBtnEl = document.getElementById("btn-menu-hub");
 const brandHubBtnEl = document.getElementById("btn-brand-hub");
 const audioDeviceSelectEl = document.getElementById("audio-device-select");
-const audioLangSelectEl = document.getElementById("audio-lang-select");
-const audioLangEffectiveEl = document.getElementById("audio-lang-effective");
-const audioLangNoteEl = document.getElementById("audio-lang-note");
-const settingsAudioLangEffectiveEl = document.getElementById("settings-audio-lang-effective");
 const settingsAsrEngineValEl = document.getElementById("settings-asr-engine-val");
 const audioMicWarnEl = document.getElementById("audio-mic-warn");
 const stageBlackoutCurtainEl = document.getElementById("stage-blackout-curtain");
@@ -1541,7 +1537,6 @@ const hubStatusBarEl = document.getElementById("hub-status-bar");
 const hubImportBtnEl = document.getElementById("btn-hub-import");
 const hubSearchInputEl = document.getElementById("hub-search-input");
 const settingsAudioSelectEl = document.getElementById("settings-audio-device-select");
-const settingsAudioLangSelectEl = document.getElementById("settings-audio-lang-select");
 let isStageBlackedOut = false;
 
 function applyStageBlackout(enabled) {
@@ -1583,39 +1578,13 @@ function renderAudioDevicesList(payload) {
   populateAudioSelect(audioDeviceSelectEl, payload);
   populateAudioSelect(settingsAudioSelectEl, payload);
   if (typeof payload.active_language === "string") {
-    activeEngineLanguage = payload.active_language || "auto";
-    const norm = activeEngineLanguage.toLowerCase();
-    const langVal = norm.startsWith("it")
-      ? "it"
-      : norm.startsWith("en")
-        ? "en"
-        : "auto";
-    if (audioLangSelectEl) audioLangSelectEl.value = langVal;
-    if (settingsAudioLangSelectEl) settingsAudioLangSelectEl.value = langVal;
-    const effLabel = `Active: ${activeEngineLanguage}`;
-    if (audioLangEffectiveEl) audioLangEffectiveEl.textContent = effLabel;
-    if (settingsAudioLangEffectiveEl) settingsAudioLangEffectiveEl.textContent = effLabel;
+    activeEngineLanguage = payload.active_language || "en";
     if (rehearsalCtrl) rehearsalCtrl.setLanguageLabel(activeEngineLanguage);
-  }
-  const canSwitchLang = payload.language_switch_supported !== false;
-  if (audioLangSelectEl) audioLangSelectEl.disabled = !canSwitchLang;
-  if (settingsAudioLangSelectEl) settingsAudioLangSelectEl.disabled = !canSwitchLang;
-  if (audioLangNoteEl) {
-    const note =
-      typeof payload.language_error === "string" && payload.language_error.length > 0
-        ? payload.language_error
-        : !canSwitchLang
-          ? "Language switching unavailable while voice engine is offline."
-          : payload.asr_backend === "apple"
-            ? "Apple Speech backend: switches recognizer locale on-device."
-            : "";
-    audioLangNoteEl.textContent = note;
-    audioLangNoteEl.classList.toggle("is-hidden", !note);
   }
   if (settingsAsrEngineValEl && payload.asr_label) {
     settingsAsrEngineValEl.textContent =
       payload.asr_backend === "whisper"
-        ? `Whisper.cpp · Apple Metal GPU (${activeEngineLanguage})`
+        ? `Whisper.cpp · Apple Metal GPU (${activeEngineLanguage.toUpperCase()})`
         : payload.asr_backend === "apple"
           ? `Apple Neural Engine (${activeEngineLanguage})`
           : "Manual Mode (Voice Engine Offline)";
@@ -1835,20 +1804,6 @@ if (audioDeviceSelectEl) {
 if (settingsAudioSelectEl) {
   settingsAudioSelectEl.addEventListener("change", () => {
     sendCommand({ type: "select_audio_device", device_uid: settingsAudioSelectEl.value || "" });
-  });
-}
-if (audioLangSelectEl) {
-  audioLangSelectEl.addEventListener("change", () => {
-    const lang = audioLangSelectEl.value || "auto";
-    if (settingsAudioLangSelectEl) settingsAudioLangSelectEl.value = lang;
-    sendCommand({ type: "set_language", language: lang });
-  });
-}
-if (settingsAudioLangSelectEl) {
-  settingsAudioLangSelectEl.addEventListener("change", () => {
-    const lang = settingsAudioLangSelectEl.value || "auto";
-    if (audioLangSelectEl) audioLangSelectEl.value = lang;
-    sendCommand({ type: "set_language", language: lang });
   });
 }
 

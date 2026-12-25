@@ -138,10 +138,7 @@ std::vector<std::string> build_slide_contextual_hotwords(const cueframe::deck::S
   return hw;
 }
 
-std::string default_locale_for_deck(const cueframe::deck::Deck& deck) {
-  if (deck.language == cueframe::deck::DeckLanguage::kItalian) {
-    return "it-IT";
-  }
+std::string default_locale_for_deck(const cueframe::deck::Deck& /*deck*/) {
   return "en-US";
 }
 

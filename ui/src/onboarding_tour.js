@@ -20,8 +20,8 @@
     },
     {
       selector: "#btn-audio-menu",
-      title: "Microphone, Language & Speaker Lock",
-      body: "Pick your input microphone, calibrate room noise, switch speech language (Auto / EN / IT), enable Speaker Lock to ignore audience voices, or toggle Auto-Slide Navigation.",
+      title: "Microphone & Speaker Lock",
+      body: "Pick your input microphone, calibrate room noise, enable Speaker Lock to ignore audience voices, or toggle Auto-Slide Navigation.",
     },
     {
       selector: "#preflight-box",

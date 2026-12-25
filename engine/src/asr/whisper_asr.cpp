@@ -229,11 +229,17 @@ struct WhisperStreamingAsr::Impl {
     wparams.suppress_nst = true;
     wparams.temperature = 0.0F;
     wparams.logprob_thold = -1.0F;
-    wparams.no_speech_thold = 0.50F;
+    wparams.no_speech_thold = 0.60F;
     wparams.language = lang.c_str();
     wparams.detect_language = false;
+    std::string effective_prompt;
     if (!prompt.empty()) {
-      wparams.initial_prompt = prompt.c_str();
+      if (lang == "en") {
+        effective_prompt = "Engineering presentation terms: " + prompt;
+      } else {
+        effective_prompt = prompt;
+      }
+      wparams.initial_prompt = effective_prompt.c_str();
       wparams.carry_initial_prompt = true;
     }
 
@@ -244,7 +250,7 @@ struct WhisperStreamingAsr::Impl {
     const int n_seg = whisper_full_n_segments(ctx);
     std::string combined;
     for (int s = 0; s < n_seg; ++s) {
-      if (whisper_full_get_segment_no_speech_prob(ctx, s) > 0.45F) {
+      if (whisper_full_get_segment_no_speech_prob(ctx, s) > 0.72F) {
         continue;
       }
       const char* seg_txt = whisper_full_get_segment_text(ctx, s);
@@ -452,10 +458,10 @@ void WhisperStreamingAsr::stop() noexcept {
 }
 
 void WhisperStreamingAsr::set_slide_hotwords(std::span<const std::string> hotwords) {
-  std::string prompt = "Engineering presentation terms: ";
+  std::string prompt;
   std::size_t added = 0U;
   for (const std::string& hw : hotwords) {
-    if (hw.empty() || prompt.size() > 360U) {
+    if (hw.empty() || prompt.size() > 320U) {
       continue;
     }
     if (added > 0U) {
@@ -464,9 +470,11 @@ void WhisperStreamingAsr::set_slide_hotwords(std::span<const std::string> hotwor
     prompt += hw;
     ++added;
   }
-  prompt.push_back('.');
+  if (added > 0U) {
+    prompt.push_back('.');
+  }
   std::lock_guard<std::mutex> lock(impl_->mtx);
-  impl_->prompt_text = (added > 0U) ? std::move(prompt) : std::string();
+  impl_->prompt_text = std::move(prompt);
 }
 
 void WhisperStreamingAsr::push_audio(std::span<const float> pcm_16khz, std::int64_t now_ms) {
