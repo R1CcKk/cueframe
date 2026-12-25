@@ -1,8 +1,30 @@
-# Cueframe
+<div align="center">
+  <img src="assets/cueframe-icon.png" alt="Cueframe App Icon" width="96" height="96" />
+  <h1>Cueframe</h1>
+  <p><strong>Local-first, 100% offline voice-directed presentation engine for technical talks, research papers, and engineering demos.</strong></p>
 
-**Local-first voice-directed presentation engine for technical talks, research papers, and engineering demos.**
+  <p>
+    <a href="https://github.com/R1CcKk/cueframe/actions/workflows/ci.yml"><img src="https://github.com/R1CcKk/cueframe/actions/workflows/ci.yml/badge.svg" alt="CI (macOS Apple Silicon)" /></a>
+    <a href="https://github.com/R1CcKk/cueframe/releases"><img src="https://img.shields.io/github/v/release/R1CcKk/cueframe?include_prereleases&label=release&color=3b82f6" alt="Latest Release" /></a>
+    <img src="https://img.shields.io/badge/macOS-13%2B%20Apple%20Silicon-18181b?logo=apple&logoColor=white" alt="macOS 13+ Apple Silicon" />
+    <img src="https://img.shields.io/badge/C%2B%2B20-Whisper%20Metal%20GPU-1e293b" alt="C++20 Whisper Metal GPU" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-059669" alt="Apache-2.0 License" /></a>
+  </p>
 
-Cueframe adapts your existing PowerPoint (`.pptx`) and PDF decks non-destructively so your voice directs zooms, chart builds, diagram callouts, code spotlights, and optional hands-free slide navigation — **100% offline on Apple Silicon** with zero cloud APIs, zero telemetry, and zero accounts.
+  <p>
+    <a href="https://github.com/R1CcKk/cueframe/releases"><strong>Download Cueframe (macOS Apple Silicon)</strong></a>
+    &nbsp;·&nbsp;
+    <a href="#what-cueframe-does">Features</a>
+    &nbsp;·&nbsp;
+    <a href="#build-from-source-macos-apple-silicon">Build from Source</a>
+    &nbsp;·&nbsp;
+    <a href="SECURITY.md">Security</a>
+  </p>
+</div>
+
+---
+
+Cueframe adapts your existing PowerPoint (`.pptx`) and PDF decks non-destructively so your voice directs 4K spotlight zooms, chart builds, diagram callouts, code spotlights, and optional hands-free slide navigation — **100% offline on Apple Silicon** with zero cloud APIs, zero telemetry, and zero accounts.
 
 > **Measured Local Latency (Apple Silicon, `whisper.cpp` Metal GPU `ggml-base.bin`):**
 > - **End-of-phrase -> first visible Stage frame (60 Hz):** **`~560 ms` median (`p50`)**, **`~700 ms` `p95`** (dominated by Whisper's local streaming/pause window; mid-sentence cues can fire earlier while speaking).
@@ -11,7 +33,7 @@ Cueframe adapts your existing PowerPoint (`.pptx`) and PDF decks non-destructive
 
 ## Download (macOS Apple Silicon)
 
-Download the latest universal Apple Silicon disk image (`M1–M5+`, `macOS 13.0+`) from **[GitHub Releases](https://github.com/R1CcKk/cueframe/releases/latest)**:
+Download the latest universal Apple Silicon disk image (`M1–M5+`, `macOS 13.0+`) from **[GitHub Releases](https://github.com/R1CcKk/cueframe/releases)**:
 
 1. Open `Cueframe-arm64.dmg` and drag **Cueframe.app** into **Applications**.
 2. Because this open-source build is currently unsigned/unnotarized by Apple, macOS Gatekeeper may show an unverified developer warning on first launch. To open it:
