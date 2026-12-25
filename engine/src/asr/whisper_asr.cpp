@@ -27,11 +27,11 @@ namespace {
 constexpr std::size_t kSampleRateHz = 16000U;
 constexpr std::size_t kMaxWindowSamples = kSampleRateHz * 4U; // 4.0 s rolling speech buffer
 constexpr std::size_t kPreRollSamples = kSampleRateHz / 8U;   // 125 ms pre-roll to preserve first syllable
-constexpr std::size_t kMinDecodeSamples = kSampleRateHz / 2U; // 0.5 s minimum speech to decode
-constexpr float kVoiceRmsThreshold = 0.010F;
+constexpr std::size_t kMinDecodeSamples = 4800U;              // 0.30 s minimum speech (catches short 1-word cues)
+constexpr float kVoiceRmsThreshold = 0.008F;
 constexpr int kMinConsecutiveVoiceChunks = 2;
-constexpr std::int64_t kDecodeStepMs = 260;
-constexpr std::int64_t kUtterancePauseMs = 560;
+constexpr std::int64_t kDecodeStepMs = 240;
+constexpr std::int64_t kUtterancePauseMs = 460;
 
 float compute_rms(std::span<const float> pcm) noexcept {
   if (pcm.empty()) {

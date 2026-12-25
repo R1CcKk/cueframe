@@ -110,16 +110,16 @@ CUEFRAME_TEST(state_machine_hysteresis_cooldown_freeze_and_manual_override) {
   CF_REQUIRE(!u_blocked.changed);
   CF_REQUIRE_EQ(fsm.active_target_id(), std::string("code-sync-barrier"));
 
-  // Medium confidence requires 2 consecutive frames (Schmitt trigger hysteresis).
+  // Medium confidence unstable partial requires 2 consecutive frames (Schmitt trigger hysteresis).
   const cueframe::nlp::MatchDecision m_med{
       .target_id = "person-marco",
       .confidence = 0.70F,
       .margin_over_runner_up = 0.15F,
       .source = cueframe::nlp::MatchSource::kSemantic,
   };
-  const auto u_p1 = fsm.on_voice_match(m_med, 1600);
+  const auto u_p1 = fsm.on_voice_match(m_med, 1600, /*is_stable_utterance=*/false);
   CF_REQUIRE(!u_p1.changed);
-  const auto u_p2 = fsm.on_voice_match(m_med, 1720);
+  const auto u_p2 = fsm.on_voice_match(m_med, 1720, /*is_stable_utterance=*/false);
   CF_REQUIRE(u_p2.changed);
   CF_REQUIRE_EQ(u_p2.active_target_id, std::string("person-marco"));
 
@@ -132,6 +132,18 @@ CUEFRAME_TEST(state_machine_hysteresis_cooldown_freeze_and_manual_override) {
   const auto u_manual = fsm.manual_focus("chart-a100-spike", 3050);
   CF_REQUIRE(u_manual.changed);
   CF_REQUIRE_EQ(fsm.active_target_id(), std::string("chart-a100-spike"));
+
+  // A finalized (stable) utterance above confirm_switch_threshold fires immediately on the 1st say.
+  fsm.set_frozen(false);
+  const cueframe::nlp::MatchDecision m_final{
+      .target_id = "code-sync-barrier",
+      .confidence = 0.74F,
+      .margin_over_runner_up = 0.18F,
+      .source = cueframe::nlp::MatchSource::kLexical,
+  };
+  const auto u_final = fsm.on_voice_match(m_final, 3600, /*is_stable_utterance=*/true);
+  CF_REQUIRE(u_final.changed);
+  CF_REQUIRE_EQ(u_final.active_target_id, std::string("code-sync-barrier"));
 }
 
 

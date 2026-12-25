@@ -1257,7 +1257,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
           }
         }
       }
-      const auto update = fsm.on_voice_match(decision, now_ms);
+      const auto update = fsm.on_voice_match(decision, now_ms, tok.is_stable);
       const auto m1 = std::chrono::steady_clock::now();
       const auto match_us =
           std::chrono::duration_cast<std::chrono::microseconds>(m1 - m0).count();

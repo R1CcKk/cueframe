@@ -30,7 +30,8 @@ bool PresentationStateMachine::is_next_in_order(std::string_view candidate) cons
 }
 
 StateUpdate PresentationStateMachine::on_voice_match(const nlp::MatchDecision& match,
-                                                     std::int64_t now_ms) {
+                                                     std::int64_t now_ms,
+                                                     bool is_stable_utterance) {
   if (frozen_ || match.target_id.empty()) {
     pending_candidate_.clear();
     pending_streak_ = 0;
@@ -65,7 +66,8 @@ StateUpdate PresentationStateMachine::on_voice_match(const nlp::MatchDecision& m
   const float bonus = is_next_in_order(match.target_id) ? config_.sequential_prior_bonus : 0.0F;
   const float effective_conf = std::min(1.0F, match.confidence + bonus);
 
-  if (effective_conf >= config_.instant_switch_threshold) {
+  if (effective_conf >= config_.instant_switch_threshold ||
+      (is_stable_utterance && effective_conf >= config_.confirm_switch_threshold)) {
     active_target_ = match.target_id;
     pending_candidate_.clear();
     pending_streak_ = 0;

@@ -192,10 +192,11 @@ bool VoiceProfile::remove_pronunciation(std::string_view canonical_phrase,
   auto& list = it->second;
   const auto old_sz = list.size();
   list.erase(std::remove(list.begin(), list.end(), val), list.end());
+  const bool removed = (list.size() != old_sz);
   if (list.empty()) {
     pronunciations_.erase(it);
   }
-  return list.size() != old_sz;
+  return removed;
 }
 
 void VoiceProfile::clear_pronunciations() { pronunciations_.clear(); }
