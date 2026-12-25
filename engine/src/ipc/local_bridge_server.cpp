@@ -287,9 +287,9 @@ struct LocalBridgeServer::Impl {
   ClientAuthenticatedCallback on_client_authed;
   HttpPostCallback on_http_post;
 
-  // O(1) LRU cache for rendered 4K PDF page PNGs (bounded by both entry count and memory budget).
-  static constexpr std::size_t kMaxPngCacheEntries = 220U;
-  static constexpr std::size_t kMaxPngCacheBytes = 160U * 1024U * 1024U;
+  // O(1) LRU cache for rendered 4K PDF page PNGs (bounded to stay lightweight on 8 GB Macs).
+  static constexpr std::size_t kMaxPngCacheEntries = 128U;
+  static constexpr std::size_t kMaxPngCacheBytes = 64U * 1024U * 1024U;
   using PngLruList = std::list<std::pair<std::string, std::string>>;
   PngLruList pdf_png_lru;
   std::unordered_map<std::string, PngLruList::iterator> pdf_png_index;

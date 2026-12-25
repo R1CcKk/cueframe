@@ -961,6 +961,12 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
             cmd, deck, slide_idx, fsm, analyzer, bridge, activate_slide,
             [&](std::string_view tid) { navigator.on_target_visited(tid); },
             navigator.auto_advance_enabled(), navigator.is_armed_for_next(now_ms), now_ms)) {
+      if (cmd.type == "set_freeze" && cmd.frozen) {
+        if (asr != nullptr) {
+          asr->reset();
+        }
+        transcript_buf.clear();
+      }
       return;
     }
     if (cmd.type == "set_auto_advance") {
@@ -1190,7 +1196,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
           last_enroll_bcast_ms = now_ms;
           bridge.broadcast_json(voice_profile.to_json(true, true, enroll_progress, last_speaker_sim));
         }
-      } else {
+      } else if (!fsm.is_frozen() || !calib_target_id.empty()) {
         if (speaker_verifier.lock_enabled()) {
           speaker_verifier.push_live_audio(slice);
         }

@@ -109,9 +109,9 @@ const calibrateBtnEl = document.getElementById("calibrate-btn");
 let calibState = "idle"; // "idle" | "armed" | "learned"
 let calibResetTimer = null;
 
-// Zero-ms slide transition cache: preloads & pre-decodes PDF slide PNGs in GPU memory
+// Zero-ms adjacent slide cache: keeps ONLY N-1/N+1 decoded in GPU RAM (~66 MB max on 8 GB Macs)
 const preloadedSlideCache = new Map();
-const MAX_PRELOADED_SLIDES = 24;
+const MAX_PRELOADED_SLIDES = 3;
 let deckAssetRev = 1;
 let guidesAllVisible = true;
 const visibleGuideIds = new Set(); // used when guidesAllVisible === false
@@ -180,6 +180,11 @@ if (guidesToggleBtnEl) {
 
 function bumpDeckAssetRev() {
   deckAssetRev += 1;
+  preloadedSlideCache.forEach((img) => {
+    try {
+      img.src = "";
+    } catch (_) {}
+  });
   preloadedSlideCache.clear();
   lastSlidesListSig = "";
 }
@@ -204,6 +209,12 @@ function preloadSlideAtIndex(idx) {
   if (preloadedSlideCache.has(url)) return;
   if (preloadedSlideCache.size >= MAX_PRELOADED_SLIDES) {
     const oldestKey = preloadedSlideCache.keys().next().value;
+    const oldImg = preloadedSlideCache.get(oldestKey);
+    if (oldImg) {
+      try {
+        oldImg.src = "";
+      } catch (_) {}
+    }
     preloadedSlideCache.delete(oldestKey);
   }
   const img = new Image();
@@ -757,15 +768,9 @@ function rebuildSlideDom() {
     }
   }
 
-  // Preload adjacent slides (or entire short deck) so stepping forward/backward renders instantaneously
+  // Pre-decode ONLY immediate neighbors (N+1, N-1) to keep WebKit GPU RAM tiny while staying instant
   preloadSlideAtIndex(sIdx + 1);
   preloadSlideAtIndex(sIdx - 1);
-  preloadSlideAtIndex(sIdx + 2);
-  if (deck.slides.length <= 12) {
-    for (let i = 0; i < deck.slides.length; i += 1) {
-      if (i !== sIdx) preloadSlideAtIndex(i);
-    }
-  }
 
   // Tear down previous slide controllers cleanly so zero rAF loops or animations leak
   elementControllers.forEach((ctrl) => {
