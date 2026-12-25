@@ -116,6 +116,7 @@ let deckAssetRev = 1;
 let guidesAllVisible = true;
 const visibleGuideIds = new Set(); // used when guidesAllVisible === false
 const hiddenGuideIds = new Set(); // used when guidesAllVisible === true
+const visitedTargetsOnSlide = new Set(); // tracks cues already triggered on the current slide
 let pendingManualSlideId = null;
 let lastManualSlideAtMs = 0;
 let lastRenderedVuStr = "";
@@ -816,6 +817,7 @@ function rebuildSlideDom() {
   });
 
   // Rebuild right voice-cue pills (or helpful empty-state prompt on freshly imported slides)
+  visitedTargetsOnSlide.clear();
   targetPillsEl.textContent = "";
   const flat = getSlideTargetsFlat(slide);
   if (flat.length === 0) {
@@ -835,14 +837,42 @@ function rebuildSlideDom() {
       btn.className = "target-pill";
       btn.setAttribute("data-pill", entry.target.id);
 
+      const topRow = document.createElement("span");
+      topRow.className = "pill-main-row";
+
       const left = document.createElement("span");
       left.className = "pill-name";
       left.textContent = `${idx + 1}. ${entry.target.label}`;
       const right = document.createElement("span");
       right.className = "pill-badge mono";
       right.textContent = friendlyActionLabel(entry.target.transition.action);
-      btn.appendChild(left);
-      btn.appendChild(right);
+      topRow.appendChild(left);
+      topRow.appendChild(right);
+      btn.appendChild(topRow);
+
+      // Presenter teleprompter row: shows spoken trigger keywords BEFORE you need to say them
+      const trigs = Array.isArray(entry.target.triggers)
+        ? entry.target.triggers.filter((s) => typeof s === "string" && s.trim().length > 0)
+        : [];
+      if (trigs.length > 0) {
+        const trigRow = document.createElement("span");
+        trigRow.className = "pill-triggers";
+        const shown = trigs.slice(0, 3);
+        shown.forEach((phrase) => {
+          const chip = document.createElement("span");
+          chip.className = "pill-trigger-chip";
+          chip.textContent = `"${phrase}"`;
+          trigRow.appendChild(chip);
+        });
+        if (trigs.length > shown.length) {
+          const more = document.createElement("span");
+          more.className = "pill-trigger-more mono";
+          more.textContent = `+${trigs.length - shown.length}`;
+          trigRow.appendChild(more);
+        }
+        btn.appendChild(trigRow);
+      }
+
       btn.addEventListener("click", () => triggerManualFocus(entry.target.id));
       row.appendChild(btn);
 
@@ -1002,10 +1032,23 @@ function updateFocusClasses() {
     }
   });
 
+  if (activeTargetId) {
+    visitedTargetsOnSlide.add(activeTargetId);
+  }
+  const nextUpEntry = flat.find(
+    (entry) => entry.target.id !== activeTargetId && !visitedTargetsOnSlide.has(entry.target.id)
+  );
+  const nextUpId = nextUpEntry ? nextUpEntry.target.id : null;
+
   document.querySelectorAll("[data-pill]").forEach((pill) => {
     const tid = pill.getAttribute("data-pill");
-    pill.classList.toggle("is-active", tid === activeTargetId);
+    const isAct = tid === activeTargetId;
+    const isVis = !isAct && visitedTargetsOnSlide.has(tid);
+    const isNext = !isAct && tid === nextUpId;
+    pill.classList.toggle("is-active", isAct);
     pill.classList.toggle("is-linked", linkedSet.has(tid));
+    pill.classList.toggle("is-visited", isVis);
+    pill.classList.toggle("is-next-up", isNext);
   });
 
   // Dispatch active target to SVG Chart Engine & GPU Camera Engine

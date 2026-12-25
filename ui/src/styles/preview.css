@@ -518,7 +518,7 @@ body.is-presenting-stage .slide-frame {
 }
 
 .workspace[data-mode="presenter"] {
-  grid-template-columns: 1fr 330px;
+  grid-template-columns: 1fr 360px;
 }
 
 .workspace[data-mode="stage"] {
@@ -1290,10 +1290,72 @@ body.is-presenting-stage .blackout-pill {
   color: var(--cf-text-primary);
   cursor: pointer;
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  transition: border-color 140ms var(--cf-ease), background 140ms var(--cf-ease), opacity 140ms ease;
+}
+
+.pill-main-row {
+  display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  transition: border-color 140ms var(--cf-ease), background 140ms var(--cf-ease);
+  min-width: 0;
+}
+
+.pill-triggers {
+  display: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.workspace[data-mode="presenter"] .pill-triggers {
+  display: flex;
+}
+
+.pill-trigger-chip {
+  font-family: var(--cf-font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--cf-text-secondary);
+}
+
+.pill-trigger-more {
+  font-size: 10px;
+  color: var(--cf-text-dim);
+  padding: 0 3px;
+}
+
+.workspace[data-mode="presenter"] .target-pill {
+  padding: 10px 11px;
+}
+
+.workspace[data-mode="presenter"] .target-pill.is-next-up {
+  border-color: rgba(255, 255, 255, 0.22);
+  background: var(--cf-bg-elevated);
+}
+
+.workspace[data-mode="presenter"] .target-pill.is-next-up .pill-trigger-chip {
+  background: rgba(59, 130, 246, 0.14);
+  border-color: rgba(59, 130, 246, 0.32);
+  color: #dbeafe;
+}
+
+.workspace[data-mode="presenter"] .target-pill.is-visited {
+  opacity: 0.58;
+}
+
+.workspace[data-mode="presenter"] .target-pill.is-visited .pill-name::after {
+  content: " ✓";
+  color: var(--cf-signal-ok);
+  font-weight: 700;
 }
 
 .target-pill:hover {
@@ -1320,6 +1382,12 @@ body.is-presenting-stage .blackout-pill {
   border-color: rgba(59, 130, 246, 0.55);
   color: #ffffff;
   background: var(--cf-accent-soft);
+}
+
+.target-pill.is-active .pill-trigger-chip {
+  background: rgba(59, 130, 246, 0.24);
+  border-color: rgba(147, 197, 253, 0.35);
+  color: #ffffff;
 }
 
 .target-pill.is-active .pill-badge {
@@ -2077,6 +2145,42 @@ body.is-presenting-stage .blackout-pill {
   display: flex;
   flex-direction: column;
   gap: 9px;
+}
+
+/* Stage-focused Presenter console: Timer on top -> Teleprompter Cues with Triggers -> Live Voice -> Next Slide */
+.workspace[data-mode="presenter"] .presenter-debug-fields,
+.workspace[data-mode="presenter"] .calibrate-btn {
+  display: none !important;
+}
+
+.workspace[data-mode="presenter"] .field-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.workspace[data-mode="presenter"] .presenter-inspector {
+  display: contents;
+}
+
+.workspace[data-mode="presenter"] .presenter-timer-bar {
+  order: 1;
+}
+
+.workspace[data-mode="presenter"] .cues-header-row {
+  order: 2;
+}
+
+.workspace[data-mode="presenter"] .target-pills {
+  order: 3;
+}
+
+.workspace[data-mode="presenter"] .live-voice-field {
+  order: 4;
+}
+
+.workspace[data-mode="presenter"] .presenter-next-card {
+  order: 5;
 }
 
 .ed-row-2 {
