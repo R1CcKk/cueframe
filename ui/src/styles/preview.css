@@ -607,7 +607,8 @@ body.is-presenting-stage .slide-frame {
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
-.slide-thumb-img {
+.slide-thumb-img,
+.slide-thumb-svg {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -646,7 +647,8 @@ body.is-presenting-stage .slide-frame {
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  padding: 20px 26px;
+  gap: 18px;
+  padding: 12px 26px 24px;
   background: var(--cf-bg-canvas);
   min-height: 0;
   position: relative;
@@ -691,6 +693,8 @@ body.is-presenting-stage .blackout-pill {
 .slide-frame {
   width: 100%;
   max-width: 1220px;
+  max-height: 100%;
+  min-height: 0;
   aspect-ratio: 16 / 9;
   background: var(--cf-stage-bg);
   color: var(--cf-stage-text);
@@ -701,8 +705,7 @@ body.is-presenting-stage .blackout-pill {
   flex-direction: column;
   justify-content: space-between;
   overflow: hidden;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.06);
-  transition: background 220ms var(--cf-ease), color 220ms var(--cf-ease);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.06);
 }
 
 /* Full-bleed faithful original slide canvas for imported PPTX / PDF decks */
@@ -795,25 +798,22 @@ body.is-presenting-stage .blackout-pill {
   justify-content: center;
   min-height: 0;
   overflow: hidden;
-  transition: transform 540ms cubic-bezier(0.16, 1, 0.3, 1),
-    opacity 540ms cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 540ms cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 540ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease;
 }
 
 .code-card.is-card-focused,
 .chart-card.is-card-focused,
 .pdf-card.is-card-focused {
-  transform: scale(1.018);
+  transform: scale(1.012);
   border-color: rgba(56, 189, 248, 0.55);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(56, 189, 248, 0.16);
 }
 
 .code-card.is-card-linked,
 .chart-card.is-card-linked {
-  transform: scale(1.006);
+  transform: scale(1.005);
   border-color: rgba(245, 158, 11, 0.45);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.26);
 }
 
 .code-card.is-card-receded,
@@ -837,25 +837,32 @@ body.is-presenting-stage .blackout-pill {
   text-transform: uppercase;
 }
 
+.code-card {
+  padding: 16px 20px;
+  overflow: auto;
+}
+
 .code-group {
   font-family: var(--cf-font-mono);
-  font-size: 12px;
-  line-height: 1.64;
-  padding: 6px 12px;
-  margin: 2px -10px;
+  font-size: clamp(10.5px, 0.9vw, 12px);
+  line-height: 1.5;
+  padding: 5px 12px;
+  margin: 2px -8px;
   border-radius: 6px;
   border-left: 3px solid transparent;
   cursor: pointer;
   white-space: pre;
   transform-origin: left center;
-  transition: opacity 480ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 480ms cubic-bezier(0.16, 1, 0.3, 1),
-    background 480ms cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 480ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 200ms ease,
+    border-color 200ms ease;
 }
 
 .code-group.is-plain {
   cursor: default;
+  padding: 1px 12px;
+  margin: 0 -8px;
 }
 
 .slide-frame.has-focus .code-group:not(.is-focused):not(.is-linked-focus) {
@@ -946,6 +953,7 @@ body.is-presenting-stage .blackout-pill {
   display: flex;
   align-items: center;
   justify-content: center;
+  container-type: size;
   border-radius: 4px;
   overflow: hidden;
   background: #0b0d10;
@@ -960,14 +968,15 @@ body.is-presenting-stage .blackout-pill {
   pointer-events: none;
 }
 
-.pdf-embed.is-raster {
+.pdf-embed.is-raster,
+.pdf-embed-canvas {
   position: static;
   display: block;
+  width: 100%;
   height: 100%;
-  width: auto;
-  max-width: 100%;
-  max-height: 100%;
   object-fit: contain;
+  transform: translateZ(0);
+  backface-visibility: hidden;
   user-select: none;
   -webkit-user-drag: none;
 }
@@ -979,32 +988,182 @@ body.is-presenting-stage .blackout-pill {
   height: 100%;
 }
 
+.hotspot-rect-halo {
+  fill: none;
+  stroke: rgba(15, 23, 42, 0.34);
+  stroke-width: 3.2;
+  stroke-dasharray: 6 4;
+  pointer-events: none;
+  transition: opacity 180ms var(--cf-ease);
+}
+
 .hotspot-rect {
-  fill: rgba(56, 189, 248, 0.04);
-  stroke: rgba(56, 189, 248, 0.45);
-  stroke-width: 1.8;
+  fill: rgba(37, 99, 235, 0.04);
+  stroke: rgba(37, 99, 235, 0.85);
+  stroke-width: 1.6;
   stroke-dasharray: 6 4;
   cursor: pointer;
-  transition: fill 220ms var(--cf-ease), stroke 220ms var(--cf-ease), opacity 220ms var(--cf-ease);
+  transition: fill 180ms var(--cf-ease), stroke 180ms var(--cf-ease), opacity 180ms var(--cf-ease);
+}
+
+.hotspot-rect:hover {
+  fill: rgba(37, 99, 235, 0.1);
+  stroke: #3b82f6;
 }
 
 .hotspot-rect.is-focused {
-  fill: rgba(56, 189, 248, 0.08);
-  stroke: #38bdf8;
+  fill: rgba(37, 99, 235, 0.09);
+  stroke: #3b82f6;
   stroke-width: 2.2;
   stroke-dasharray: none;
 }
 
-.slide-frame.has-focus .hotspot-rect:not(.is-focused) {
-  opacity: 0.18;
+.hotspot-flow-halo {
+  fill: none;
+  stroke: rgba(15, 23, 42, 0.45);
+  stroke-width: 4.5;
+  stroke-dasharray: 6 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.hotspot-flow-guide {
+  fill: none;
+  stroke: #3b82f6;
+  stroke-width: 2.2;
+  stroke-dasharray: 6 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  cursor: pointer;
+}
+
+.hotspot-group {
+  transition: opacity 180ms var(--cf-ease);
+}
+
+.hotspot-group.is-guide-hidden,
+.reveal-curtain-edit-frame.is-guide-hidden {
+  display: none !important;
+}
+
+.slide-frame.has-focus .hotspot-group:not(.is-focused) {
+  opacity: 0.22;
+}
+
+.hotspot-label-bg {
+  fill: rgba(15, 23, 42, 0.86);
+  stroke: rgba(255, 255, 255, 0.22);
+  stroke-width: 0.9;
+  pointer-events: none;
+  transition: fill 160ms var(--cf-ease), opacity 160ms var(--cf-ease);
+}
+
+.hotspot-label-bg.is-focused {
+  fill: #2563eb;
+  stroke: rgba(255, 255, 255, 0.45);
 }
 
 .hotspot-label {
-  fill: #7dd3fc;
+  fill: #f8fafc;
   font-family: var(--cf-font-mono);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 10.5px;
+  font-weight: 700;
   pointer-events: none;
+}
+
+/* Cues header & per-cue guide visibility controls (Edit mode) */
+.cues-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.guides-toggle-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--cf-border);
+  background: transparent;
+  color: var(--cf-text-muted);
+  font-family: var(--cf-font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.guides-toggle-btn:hover {
+  background: var(--cf-bg-hover);
+  color: var(--cf-text-primary);
+}
+
+.guides-toggle-btn.is-active {
+  border-color: rgba(59, 130, 246, 0.45);
+  background: rgba(59, 130, 246, 0.12);
+  color: var(--cf-text-primary);
+}
+
+.guides-eye-svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  display: block;
+}
+
+.target-pill-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.target-pill-row .target-pill {
+  flex: 1;
+  min-width: 0;
+}
+
+.pill-eye-btn {
+  appearance: none;
+  width: 30px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid var(--cf-border);
+  background: transparent;
+  color: var(--cf-text-dim);
+  opacity: 0.55;
+  cursor: pointer;
+  transition: opacity 140ms ease, background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.pill-eye-btn:hover {
+  opacity: 1;
+  background: var(--cf-bg-hover);
+  color: var(--cf-text-primary);
+}
+
+.pill-eye-btn.is-on {
+  opacity: 1;
+  color: #60a5fa;
+  border-color: rgba(59, 130, 246, 0.35);
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.workspace[data-mode="presenter"] .guides-toggle-btn,
+.workspace[data-mode="presenter"] .pill-eye-btn,
+.workspace[data-mode="stage"] .guides-toggle-btn,
+.workspace[data-mode="stage"] .pill-eye-btn {
+  display: none !important;
 }
 
 /* In Presenter & Stage (presentazione live): ZERO bordini, ZERO etichette, ZERO guide/bozze */
@@ -1013,13 +1172,19 @@ body.is-presenting-stage .blackout-pill {
   pointer-events: none;
 }
 
+.workspace[data-mode="presenter"] .hotspot-group,
+.workspace[data-mode="presenter"] .hotspot-rect-halo,
 .workspace[data-mode="presenter"] .hotspot-rect,
 .workspace[data-mode="presenter"] .hotspot-rect.is-focused,
+.workspace[data-mode="presenter"] .hotspot-label-bg,
 .workspace[data-mode="presenter"] .hotspot-label,
 .workspace[data-mode="presenter"] .studio-draft-layer,
 .workspace[data-mode="presenter"] .reveal-curtain-edit-frame,
+.workspace[data-mode="stage"] .hotspot-group,
+.workspace[data-mode="stage"] .hotspot-rect-halo,
 .workspace[data-mode="stage"] .hotspot-rect,
 .workspace[data-mode="stage"] .hotspot-rect.is-focused,
+.workspace[data-mode="stage"] .hotspot-label-bg,
 .workspace[data-mode="stage"] .hotspot-label,
 .workspace[data-mode="stage"] .studio-draft-layer,
 .workspace[data-mode="stage"] .reveal-curtain-edit-frame {
@@ -1027,10 +1192,10 @@ body.is-presenting-stage .blackout-pill {
 }
 
 .reveal-curtain-edit-frame {
-  fill: none;
-  stroke: rgba(245, 158, 11, 0.72);
-  stroke-width: 1.8;
-  stroke-dasharray: 6 4;
+  fill: rgba(217, 119, 6, 0.05);
+  stroke: #d97706;
+  stroke-width: 2.2;
+  stroke-dasharray: 7 4;
   pointer-events: none;
 }
 
@@ -1529,14 +1694,28 @@ body.is-presenting-stage .blackout-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 100%;
-  max-width: 100%;
+  width: min(100cqw, calc(100cqh * 16 / 9));
+  height: min(100cqh, calc(100cqw * 9 / 16));
   transform-origin: 0 0;
-  will-change: transform;
+}
+
+.pdf-camera-rig.is-ratio-4x3 {
+  width: min(100cqw, calc(100cqh * 4 / 3));
+  height: min(100cqh, calc(100cqw * 3 / 4));
 }
 
 .pdf-camera-rig.is-fallback-obj {
   width: 100%;
+  height: 100%;
+}
+
+@keyframes cfNodePulseGlow {
+  0%, 100% { opacity: 0.16; }
+  50% { opacity: 0.34; }
+}
+
+.node-pulse-glow.is-pulsing {
+  animation: cfNodePulseGlow 1.9s ease-in-out infinite;
 }
 
 .flow-guide-track {
@@ -1840,18 +2019,36 @@ body.is-presenting-stage .blackout-pill {
 .tool-guide-bar {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 3px 9px;
-  border-radius: 6px;
+  justify-content: center;
+  gap: 12px;
+  max-width: min(92%, 900px);
+  margin-bottom: 4px;
+  padding: 7px 14px;
+  border-radius: 9px;
   border: 1px solid var(--cf-border-strong);
   background: var(--cf-bg-surface);
-  box-shadow: var(--cf-highlight-top);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35), var(--cf-highlight-top);
+  flex-shrink: 0;
+  z-index: 20;
+}
+
+.tool-guide-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .tool-guide-text {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--cf-text-primary);
+  text-align: center;
+}
+
+.workspace[data-mode="presenter"] .tool-guide-bar,
+.workspace[data-mode="stage"] .tool-guide-bar {
+  display: none !important;
 }
 
 .studio-status {
@@ -2059,17 +2256,24 @@ body.is-presenting-stage .blackout-pill {
 }
 
 .proposed-detect-rect {
-  fill: rgba(245, 158, 11, 0.14);
-  stroke: #f59e0b;
+  fill: rgba(217, 119, 6, 0.14);
+  stroke: #d97706;
   stroke-width: 2.4;
   stroke-dasharray: 7 5;
   pointer-events: none;
 }
 
+.proposed-detect-label-bg {
+  fill: rgba(15, 23, 42, 0.92);
+  stroke: rgba(245, 158, 11, 0.55);
+  stroke-width: 1;
+  pointer-events: none;
+}
+
 .proposed-detect-label {
-  fill: #fbbf24;
+  fill: #fde68a;
   font-family: var(--cf-font-mono);
-  font-size: 13px;
+  font-size: 11px;
   font-weight: 700;
   pointer-events: none;
 }

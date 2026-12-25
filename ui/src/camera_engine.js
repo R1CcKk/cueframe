@@ -25,19 +25,54 @@
     return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
   }
 
-  function computeClampedCameraTransform(region, requestedZoom) {
+  const OVERVIEW_CAM = { tx: 0, ty: 0, z: 1 };
+
+  function computeClampedCameraState(region, requestedZoom) {
     if (!region) {
-      return "translate3d(0%, 0%, 0) scale(1)";
+      return OVERVIEW_CAM;
     }
     const z = clamp(Number(requestedZoom) || 1.6, 1.0, 2.8);
     if (z <= 1.01) {
-      return "translate3d(0%, 0%, 0) scale(1)";
+      return OVERVIEW_CAM;
     }
     const cx = region.x + region.w / 2;
     const cy = region.y + region.h / 2;
     const tx = clamp(0.5 - cx * z, 1 - z, 0) * 100;
     const ty = clamp(0.5 - cy * z, 1 - z, 0) * 100;
-    return `translate3d(${tx.toFixed(2)}%, ${ty.toFixed(2)}%, 0) scale(${z.toFixed(3)})`;
+    return { tx, ty, z };
+  }
+
+  function formatCameraState(st) {
+    return `translate3d(${st.tx.toFixed(2)}%, ${st.ty.toFixed(2)}%, 0) scale(${st.z.toFixed(3)})`;
+  }
+
+  function buildEvenOddSpotlightD(regions, padPx = 14) {
+    const outer = `M 0 0 H ${STAGE_W} V ${STAGE_H} H 0 Z`;
+    if (!Array.isArray(regions) || regions.length === 0) {
+      return outer;
+    }
+    const parts = [outer];
+    for (let i = 0; i < regions.length; i += 1) {
+      const r = regions[i];
+      if (!r) continue;
+      const x = clamp(r.x * STAGE_W - padPx, 0, STAGE_W - 2);
+      const y = clamp(r.y * STAGE_H - padPx, 0, STAGE_H - 2);
+      const w = clamp(r.w * STAGE_W + padPx * 2, 2, STAGE_W - x);
+      const h = clamp(r.h * STAGE_H + padPx * 2, 2, STAGE_H - y);
+      const rad = Math.min(14, w / 2, h / 2);
+      parts.push(
+        `M ${(x + rad).toFixed(1)} ${y.toFixed(1)}` +
+          ` H ${(x + w - rad).toFixed(1)}` +
+          ` A ${rad.toFixed(1)} ${rad.toFixed(1)} 0 0 1 ${(x + w).toFixed(1)} ${(y + rad).toFixed(1)}` +
+          ` V ${(y + h - rad).toFixed(1)}` +
+          ` A ${rad.toFixed(1)} ${rad.toFixed(1)} 0 0 1 ${(x + w - rad).toFixed(1)} ${(y + h).toFixed(1)}` +
+          ` H ${(x + rad).toFixed(1)}` +
+          ` A ${rad.toFixed(1)} ${rad.toFixed(1)} 0 0 1 ${x.toFixed(1)} ${(y + h - rad).toFixed(1)}` +
+          ` V ${(y + rad).toFixed(1)}` +
+          ` A ${rad.toFixed(1)} ${rad.toFixed(1)} 0 0 1 ${(x + rad).toFixed(1)} ${y.toFixed(1)} Z`
+      );
+    }
+    return parts.join(" ");
   }
 
   function buildPathD(pts) {
@@ -126,22 +161,44 @@
       cameraRig.className = "pdf-camera-rig";
 
       let rasterImgEl = null;
+      let hiResCanvas = null;
       let sampleCanvas = null;
       let sampleCtx = null;
 
       if (el.asset_path) {
         if (options.isConnected) {
-          // Crisp single-page PNG rendered by macOS PDFKit + CoreGraphics:
-          // guarantees zero multi-page bleed, exact 1:1 coordinate lock, and 120fps GPU zoom.
+          // Unsampled 4K Metal-backed <canvas> eliminates WebKit's <img> subsampling blur on 2x+ zooms!
+          const canvas = document.createElement("canvas");
+          canvas.className = "pdf-embed-canvas is-hidden";
+          hiResCanvas = canvas;
+
           const img = document.createElement("img");
           img.className = "pdf-embed is-raster";
           img.setAttribute("alt", el.asset_path);
-          img.setAttribute(
-            "src",
-            `/deck-pdf-page?asset=${encodeURIComponent(el.asset_path)}&page=${pageNum}`
-          );
+          const revQ = options.assetRev ? `&rev=${encodeURIComponent(String(options.assetRev))}` : "";
+          const srcUrl = `/deck-pdf-page?asset=${encodeURIComponent(el.asset_path)}&page=${pageNum}${revQ}`;
+          const paintTo4kCanvas = () => {
+            if (!hiResCanvas || img.naturalWidth <= 0 || img.naturalHeight <= 0) return;
+            cameraRig.classList.toggle("is-ratio-4x3", img.naturalWidth / img.naturalHeight < 1.5);
+            hiResCanvas.width = img.naturalWidth;
+            hiResCanvas.height = img.naturalHeight;
+            const c2d = hiResCanvas.getContext("2d", { alpha: false });
+            if (c2d) {
+              c2d.imageSmoothingEnabled = true;
+              c2d.imageSmoothingQuality = "high";
+              c2d.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight);
+              hiResCanvas.classList.remove("is-hidden");
+              img.classList.add("is-hidden");
+            }
+          };
+          img.addEventListener("load", paintTo4kCanvas);
+          img.setAttribute("src", srcUrl);
           rasterImgEl = img;
           cameraRig.appendChild(img);
+          cameraRig.appendChild(canvas);
+          if (img.complete && img.naturalWidth > 0) {
+            paintTo4kCanvas();
+          }
         } else {
           cameraRig.classList.add("is-fallback-obj");
           const obj = document.createElement("object");
@@ -161,8 +218,6 @@
         class: "hotspot-overlay-svg",
       });
 
-      const maskId = `cf-spot-mask-${el.id}-${pageNum}`;
-      const blurId = `cf-spot-blur-${el.id}-${pageNum}`;
       const defs = svgEl("defs");
 
       const marker = svgEl("marker", {
@@ -176,37 +231,6 @@
       });
       marker.appendChild(svgEl("path", { d: "M 0 1 L 10 5 L 0 9 z", class: "flow-arrow-head" }));
       defs.appendChild(marker);
-
-      // Soft cinema feathering filter so spotlight melts smoothly with ZERO harsh color cut
-      const spotFilter = svgEl("filter", {
-        id: blurId,
-        x: "-25%",
-        y: "-25%",
-        width: "150%",
-        height: "150%",
-      });
-      const spotBlurNode = svgEl("feGaussianBlur", { stdDeviation: "22" });
-      spotFilter.appendChild(spotBlurNode);
-      defs.appendChild(spotFilter);
-
-      // Spotlight SVG mask: supports 1 primary cutout + extra cutouts for Multi-Focus Compare
-      const spotMask = svgEl("mask", { id: maskId });
-      spotMask.appendChild(
-        svgEl("rect", { x: 0, y: 0, width: STAGE_W, height: STAGE_H, fill: "#ffffff" })
-      );
-      const spotCutout = svgEl("rect", {
-        x: 0,
-        y: 0,
-        width: STAGE_W,
-        height: STAGE_H,
-        rx: 28,
-        fill: "#000000",
-        filter: `url(#${blurId})`,
-      });
-      spotMask.appendChild(spotCutout);
-      const extraCutoutsGroup = svgEl("g");
-      spotMask.appendChild(extraCutoutsGroup);
-      defs.appendChild(spotMask);
       svg.appendChild(defs);
 
       function easeOutCubic(t) {
@@ -393,6 +417,12 @@
         inlineChartCtrls.push({
           chartId,
           region: reg,
+          destroy() {
+            if (chartRaf !== null) {
+              cancelAnimationFrame(chartRaf);
+              chartRaf = null;
+            }
+          },
           animateForTarget(activeTarget) {
             if (chartRaf !== null) {
               cancelAnimationFrame(chartRaf);
@@ -700,6 +730,7 @@
           height: (r.h * STAGE_H).toFixed(1),
           rx: "4",
           class: "reveal-curtain-edit-frame",
+          "data-guide-id": t.id,
         });
         g.appendChild(ebadge);
         curtainLayer.appendChild(g);
@@ -707,22 +738,26 @@
       });
       svg.appendChild(curtainLayer);
 
-      const dimBackdrop = svgEl("rect", {
-        x: 0,
-        y: 0,
-        width: STAGE_W,
-        height: STAGE_H,
-        mask: `url(#${maskId})`,
-        fill: "#080b12",
-        opacity: "0",
-        class: "spotlight-dim-backdrop",
+      // Dual-layer even-odd vector spotlight dimmers: 100% GPU opacity cross-fade, ZERO <mask>, ZERO rAF!
+      const dimSlots = [0, 1].map(() => {
+        const pathNode = svgEl("path", {
+          d: "",
+          "fill-rule": "evenodd",
+          fill: "#080b12",
+          opacity: "0",
+          class: "spotlight-dim-backdrop",
+        });
+        svg.appendChild(pathNode);
+        return { node: pathNode, anim: null, opacity: 0 };
       });
-      svg.appendChild(dimBackdrop);
+      let activeDimSlot = 0;
 
-      (el.targets || []).forEach((t) => {
+      (el.targets || []).forEach((t, tIdx) => {
         if (!t.transition) {
           return;
         }
+        const cueNum =
+          typeof options.getTargetIndex === "function" ? options.getTargetIndex(t.id) : tIdx + 1;
         const regs =
           Array.isArray(t.transition.regions) && t.transition.regions.length > 0
             ? t.transition.regions
@@ -730,12 +765,28 @@
               ? [t.transition.region]
               : [];
         regs.forEach((r, rIdx) => {
-          const g = svgEl("g");
+          const rx = Math.round(r.x * STAGE_W);
+          const ry = Math.round(r.y * STAGE_H);
+          const rw = Math.round(r.w * STAGE_W);
+          const rh = Math.round(r.h * STAGE_H);
+          const g = svgEl("g", {
+            class: "hotspot-group",
+            "data-target-el": t.id,
+            "data-guide-id": t.id,
+          });
+          const halo = svgEl("rect", {
+            x: rx,
+            y: ry,
+            width: rw,
+            height: rh,
+            rx: 8,
+            class: "hotspot-rect-halo",
+          });
           const rect = svgEl("rect", {
-            x: Math.round(r.x * STAGE_W),
-            y: Math.round(r.y * STAGE_H),
-            width: Math.round(r.w * STAGE_W),
-            height: Math.round(r.h * STAGE_H),
+            x: rx,
+            y: ry,
+            width: rw,
+            height: rh,
             rx: 8,
             class: "hotspot-rect",
             "data-target-el": t.id,
@@ -747,17 +798,89 @@
             options.onTargetClick(t.id);
           });
 
+          // Minimal numbered corner badge (never covers slide copy with long titles!)
+          const badgeTxt = regs.length > 1 ? `${cueNum}.${rIdx + 1}` : String(cueNum);
+          const pillW = badgeTxt.length > 2 ? 28 : 20;
+          const pillH = 20;
+          const pillX = clamp(rx - 2, 4, STAGE_W - pillW - 4);
+          const pillY = ry >= pillH + 4 ? ry - pillH - 3 : ry + 4;
+
+          const lblBg = svgEl("rect", {
+            x: pillX.toFixed(1),
+            y: pillY.toFixed(1),
+            width: pillW,
+            height: pillH,
+            rx: 5,
+            class: "hotspot-label-bg",
+            "data-target-el": t.id,
+          });
           const lbl = svgEl("text", {
-            x: Math.round(r.x * STAGE_W) + 10,
-            y: Math.round(r.y * STAGE_H) + 20,
+            x: (pillX + pillW / 2).toFixed(1),
+            y: (pillY + 13.5).toFixed(1),
+            "text-anchor": "middle",
             class: "hotspot-label",
           });
-          lbl.textContent = regs.length > 1 ? `${t.label} (${rIdx + 1})` : t.label;
+          lbl.textContent = badgeTxt;
 
+          const titleNode = svgEl("title");
+          titleNode.textContent = `${cueNum}. ${t.label}`;
+          g.appendChild(titleNode);
+          g.appendChild(halo);
           g.appendChild(rect);
+          g.appendChild(lblBg);
           g.appendChild(lbl);
           svg.appendChild(g);
         });
+
+        // Also provide a clean toggleable Edit guide for flow_path cues (which have waypoints, not boxes)
+        if (
+          t.transition.action === "flow_path" &&
+          Array.isArray(t.transition.waypoints) &&
+          t.transition.waypoints.length >= 2
+        ) {
+          const pts = t.transition.waypoints.map((pair) => ({
+            px: pair[0] * STAGE_W,
+            py: pair[1] * STAGE_H,
+          }));
+          const g = svgEl("g", {
+            class: "hotspot-group",
+            "data-target-el": t.id,
+            "data-guide-id": t.id,
+          });
+          const dStr = buildPathD(pts);
+          g.appendChild(svgEl("path", { d: dStr, class: "hotspot-flow-halo" }));
+          const fp = svgEl("path", { d: dStr, class: "hotspot-flow-guide", "data-target-el": t.id });
+          fp.addEventListener("click", () => {
+            if (options.getEditTool && options.getEditTool() !== "select") {
+              return;
+            }
+            options.onTargetClick(t.id);
+          });
+          g.appendChild(fp);
+          const p0 = pts[0];
+          const pillX = clamp(p0.px - 10, 4, STAGE_W - 24);
+          const pillY = clamp(p0.py - 10, 4, STAGE_H - 24);
+          g.appendChild(
+            svgEl("rect", {
+              x: pillX.toFixed(1),
+              y: pillY.toFixed(1),
+              width: 20,
+              height: 20,
+              rx: 5,
+              class: "hotspot-label-bg",
+              "data-target-el": t.id,
+            })
+          );
+          const lbl = svgEl("text", {
+            x: (pillX + 10).toFixed(1),
+            y: (pillY + 13.5).toFixed(1),
+            "text-anchor": "middle",
+            class: "hotspot-label",
+          });
+          lbl.textContent = String(cueNum);
+          g.appendChild(lbl);
+          svg.appendChild(g);
+        }
       });
 
       const flowLayer = svgEl("g", { class: "hotspot-flow-layer" });
@@ -1045,92 +1168,99 @@
       stageWrap.appendChild(cameraRig);
       card.appendChild(stageWrap);
 
-      let currentTransform = "translate3d(0%, 0%, 0) scale(1)";
+      let camFrom = { ...OVERVIEW_CAM };
+      let camTo = { ...OVERVIEW_CAM };
+      let camStartMs = 0;
+      let camDurMs = 0;
       let currentSig = "overview";
       let flowRafId = null;
-      let spotRafId = null;
-      let dimRafId = null;
-      let curDimOpacity = 0;
-      let currentSpotRect = { x: 0, y: 0, w: STAGE_W, h: STAGE_H, initialized: false };
+      let cameraAnim = null;
 
-      function animateDimOpacityTo(targetOp, durationMs) {
-        if (dimRafId !== null) {
-          cancelAnimationFrame(dimRafId);
-          dimRafId = null;
+      function animateDimSlot(slot, targetOp, durationMs) {
+        const startOp = slot.opacity;
+        slot.opacity = targetOp;
+        if (slot.anim) {
+          try {
+            slot.anim.cancel();
+          } catch (_) {}
+          slot.anim = null;
         }
-        const startOp = curDimOpacity;
-        const t0 = performance.now();
-        const dur = Math.max(180, durationMs);
-        const step = (now) => {
-          const rawT = Math.min(1, (now - t0) / dur);
-          curDimOpacity = startOp + (targetOp - startOp) * easeInOutCubic(rawT);
-          dimBackdrop.setAttribute("opacity", curDimOpacity.toFixed(3));
-          if (rawT < 1) {
-            dimRafId = requestAnimationFrame(step);
-          } else {
-            dimRafId = null;
-          }
-        };
-        dimRafId = requestAnimationFrame(step);
-      }
-
-      function applySpotRect(r) {
-        spotCutout.setAttribute("x", r.x.toFixed(1));
-        spotCutout.setAttribute("y", r.y.toFixed(1));
-        spotCutout.setAttribute("width", Math.max(1, r.w).toFixed(1));
-        spotCutout.setAttribute("height", Math.max(1, r.h).toFixed(1));
-      }
-
-      function animateSpotTo(targetRect, durationMs, padPx = 18) {
-        if (spotRafId !== null) {
-          cancelAnimationFrame(spotRafId);
-          spotRafId = null;
-        }
-        const dst = {
-          x: Math.max(-24, targetRect.x * STAGE_W - padPx),
-          y: Math.max(-24, targetRect.y * STAGE_H - padPx),
-          w: Math.min(STAGE_W + 48, targetRect.w * STAGE_W + padPx * 2),
-          h: Math.min(STAGE_H + 48, targetRect.h * STAGE_H + padPx * 2),
-        };
-        if (!currentSpotRect.initialized) {
-          currentSpotRect = { ...dst, initialized: true };
-          applySpotRect(currentSpotRect);
+        if (Math.abs(targetOp - startOp) < 0.005) {
+          slot.node.setAttribute("opacity", targetOp.toFixed(3));
           return;
         }
-        const src = { ...currentSpotRect };
-        const t0 = performance.now();
-        const step = (now) => {
-          const rawT = Math.min(1, (now - t0) / durationMs);
-          const ez = easeInOutCubic(rawT);
-          currentSpotRect = {
-            x: src.x + (dst.x - src.x) * ez,
-            y: src.y + (dst.y - src.y) * ez,
-            w: src.w + (dst.w - src.w) * ez,
-            h: src.h + (dst.h - src.h) * ez,
-            initialized: true,
-          };
-          applySpotRect(currentSpotRect);
-          if (rawT < 1) {
-            spotRafId = requestAnimationFrame(step);
-          } else {
-            spotRafId = null;
-          }
-        };
-        spotRafId = requestAnimationFrame(step);
-      }
-
-      function animateCameraTo(nextTransform, durationMs) {
-        if (nextTransform === currentTransform) {
-          return;
-        }
-        const prev = currentTransform;
-        currentTransform = nextTransform;
-        if (typeof cameraRig.animate === "function") {
-          cameraRig.animate([{ transform: prev }, { transform: nextTransform }], {
-            duration: durationMs,
-            easing: "cubic-bezier(0.32, 0.0, 0.18, 1.0)",
+        if (typeof slot.node.animate === "function") {
+          slot.anim = slot.node.animate([{ opacity: startOp }, { opacity: targetOp }], {
+            duration: Math.max(120, Math.min(300, durationMs)),
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
             fill: "forwards",
           });
+        }
+        slot.node.setAttribute("opacity", targetOp.toFixed(3));
+      }
+
+      function setSpotlight(regions, targetOp, durationMs, padPx = 14) {
+        if (!Array.isArray(regions) || regions.length === 0 || targetOp <= 0.005) {
+          dimSlots.forEach((slot) => animateDimSlot(slot, 0, durationMs));
+          return;
+        }
+        const prevSlot = dimSlots[activeDimSlot];
+        const nextIdx = 1 - activeDimSlot;
+        const nextSlot = dimSlots[nextIdx];
+        activeDimSlot = nextIdx;
+
+        // Cross-fade purely on the Metal GPU compositor — ZERO SVG mask re-rasterization!
+        animateDimSlot(prevSlot, 0, Math.min(220, durationMs));
+        nextSlot.node.setAttribute("d", buildEvenOddSpotlightD(regions, padPx));
+        nextSlot.opacity = 0;
+        animateDimSlot(nextSlot, targetOp, durationMs);
+      }
+
+      function currentInterpolatedCamState(nowMs) {
+        if (camDurMs <= 0 || nowMs - camStartMs >= camDurMs) {
+          return { ...camTo };
+        }
+        const rawT = clamp((nowMs - camStartMs) / camDurMs, 0, 1);
+        const ez = easeOutCubic(rawT);
+        return {
+          tx: camFrom.tx + (camTo.tx - camFrom.tx) * ez,
+          ty: camFrom.ty + (camTo.ty - camFrom.ty) * ez,
+          z: camFrom.z + (camTo.z - camFrom.z) * ez,
+        };
+      }
+
+      function animateCameraTo(targetState, durationMs) {
+        const dst = targetState || OVERVIEW_CAM;
+        if (
+          Math.abs(dst.tx - camTo.tx) < 0.01 &&
+          Math.abs(dst.ty - camTo.ty) < 0.01 &&
+          Math.abs(dst.z - camTo.z) < 0.002
+        ) {
+          return;
+        }
+        const nowMs = performance.now();
+        const cur = currentInterpolatedCamState(nowMs);
+        if (cameraAnim) {
+          try {
+            cameraAnim.cancel();
+          } catch (_) {}
+          cameraAnim = null;
+        }
+        const dur = Math.max(180, Math.min(380, durationMs));
+        camFrom = cur;
+        camTo = { ...dst };
+        camStartMs = nowMs;
+        camDurMs = dur;
+
+        if (typeof cameraRig.animate === "function") {
+          cameraAnim = cameraRig.animate(
+            [{ transform: formatCameraState(cur) }, { transform: formatCameraState(dst) }],
+            {
+              duration: dur,
+              easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+              fill: "forwards",
+            }
+          );
         }
       }
 
@@ -1138,15 +1268,47 @@
         const entry = curtainNodes.get(targetId);
         if (!entry) return;
         const targetOp = revealed ? "0" : "1";
+        const startOp = entry.group.getAttribute("opacity") || "1";
+        if (entry.anim) {
+          try {
+            entry.anim.cancel();
+          } catch (_) {}
+          entry.anim = null;
+        }
+        if (startOp === targetOp) {
+          return;
+        }
         if (typeof entry.group.animate === "function") {
-          const startOp = entry.group.getAttribute("opacity") || "1";
-          entry.group.animate([{ opacity: Number(startOp) }, { opacity: Number(targetOp) }], {
-            duration: durMs,
-            easing: "cubic-bezier(0.25, 0.1, 0.25, 1)",
+          entry.anim = entry.group.animate([{ opacity: Number(startOp) }, { opacity: Number(targetOp) }], {
+            duration: Math.max(140, Math.min(300, durMs)),
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
             fill: "forwards",
           });
         }
         entry.group.setAttribute("opacity", targetOp);
+      }
+
+      function revealCurtainsOverlapping(regions, durMs) {
+        if (!Array.isArray(regions) || regions.length === 0 || curtainNodes.size === 0) return;
+        (el.targets || []).forEach((t) => {
+          if (!t.transition || t.transition.action !== "reveal_curtain" || !t.transition.region) {
+            return;
+          }
+          if (revealedCurtains.has(t.id)) return;
+          const cr = t.transition.region;
+          const overlaps = regions.some(
+            (r) =>
+              r &&
+              cr.x < r.x + r.w &&
+              cr.x + cr.w > r.x &&
+              cr.y < r.y + r.h &&
+              cr.y + cr.h > r.y
+          );
+          if (overlaps) {
+            revealedCurtains.add(t.id);
+            setCurtainState(t.id, true, durMs);
+          }
+        });
       }
 
       function applyTransition(activeTarget) {
@@ -1164,32 +1326,24 @@
           flowRafId = null;
         }
         flowLayer.textContent = "";
-        extraCutoutsGroup.textContent = "";
 
         if (!belongs) {
-          animateDimOpacityTo(0, 620);
-          currentSpotRect.initialized = false;
+          setSpotlight([], 0, 220);
           // Re-cover any reveal curtains when user resets to Overview (0)
           revealedCurtains.clear();
-          curtainNodes.forEach((_, cid) => setCurtainState(cid, false, 420));
+          curtainNodes.forEach((_, cid) => setCurtainState(cid, false, 220));
           inlineChartCtrls.forEach((ctrl) => ctrl.animateForTarget(null));
-          animateCameraTo("translate3d(0%, 0%, 0) scale(1)", 740);
+          animateCameraTo(OVERVIEW_CAM, 280);
           return;
         }
 
         const tr = activeTarget.transition || {};
-        const durMs = clamp(Number(tr.duration_ms) || 760, 220, 2000);
+        const durMs = clamp(Number(tr.duration_ms) || 340, 160, 560);
         const dimStrength = clamp(
           tr.dim_opacity !== undefined && tr.dim_opacity !== "" ? Number(tr.dim_opacity) : 0.36,
           0,
           0.78
         );
-        const featherVal = clamp(
-          tr.feather !== undefined && tr.feather !== "" ? Number(tr.feather) : 22,
-          0,
-          36
-        );
-        spotBlurNode.setAttribute("stdDeviation", String(featherVal));
         const accentCol = tr.accent_color || "#38BDF8";
 
         // 1. In-Place Animated Chart filters (routes by chart_id when multiple charts exist on slide)
@@ -1213,16 +1367,14 @@
         if (isInlineChartCue) {
           const requestedZoom = Number(tr.zoom) || 1.0;
           if (requestedZoom > 1.05) {
-            animateSpotTo(matchedChartCtrl.region, durMs);
-            animateDimOpacityTo(dimStrength, durMs);
+            setSpotlight([matchedChartCtrl.region], dimStrength, durMs, 14);
             animateCameraTo(
-              computeClampedCameraTransform(matchedChartCtrl.region, requestedZoom),
+              computeClampedCameraState(matchedChartCtrl.region, requestedZoom),
               durMs
             );
           } else {
-            animateDimOpacityTo(0, 520);
-            currentSpotRect.initialized = false;
-            animateCameraTo("translate3d(0%, 0%, 0) scale(1)", 680);
+            setSpotlight([], 0, 240);
+            animateCameraTo(OVERVIEW_CAM, 280);
           }
           return;
         }
@@ -1231,13 +1383,12 @@
         if (tr.action === "reveal_curtain") {
           revealedCurtains.add(activeTarget.id);
           setCurtainState(activeTarget.id, true, durMs);
-          animateDimOpacityTo(0, 420);
-          currentSpotRect.initialized = false;
+          setSpotlight([], 0, 240);
           const z = Number(tr.zoom) || 1.0;
           if (tr.region && z > 1.05) {
-            animateCameraTo(computeClampedCameraTransform(tr.region, z), durMs);
+            animateCameraTo(computeClampedCameraState(tr.region, z), durMs);
           } else {
-            animateCameraTo("translate3d(0%, 0%, 0) scale(1)", 620);
+            animateCameraTo(OVERVIEW_CAM, 280);
           }
           return;
         }
@@ -1251,24 +1402,10 @@
                 ? [tr.region]
                 : [];
           if (regs.length > 0) {
-            animateSpotTo(regs[0], durMs, 14);
-            for (let i = 1; i < regs.length; i += 1) {
-              const r = regs[i];
-              extraCutoutsGroup.appendChild(
-                svgEl("rect", {
-                  x: Math.max(-24, r.x * STAGE_W - 14).toFixed(1),
-                  y: Math.max(-24, r.y * STAGE_H - 14).toFixed(1),
-                  width: Math.min(STAGE_W + 48, r.w * STAGE_W + 28).toFixed(1),
-                  height: Math.min(STAGE_H + 48, r.h * STAGE_H + 28).toFixed(1),
-                  rx: "22",
-                  fill: "#000000",
-                  filter: `url(#${blurId})`,
-                })
-              );
-            }
-            animateDimOpacityTo(dimStrength, durMs);
+            revealCurtainsOverlapping(regs, durMs);
+            setSpotlight(regs, dimStrength, durMs, 12);
           }
-          animateCameraTo("translate3d(0%, 0%, 0) scale(1)", durMs);
+          animateCameraTo(OVERVIEW_CAM, durMs);
           return;
         }
 
@@ -1281,14 +1418,13 @@
           const rh = r.h * STAGE_H;
           const col = tr.accent_color || "#EAB308";
 
-          animateSpotTo(r, durMs, 10);
-          animateDimOpacityTo(clamp(dimStrength * 0.72, 0, 0.55), durMs);
+          setSpotlight([r], clamp(dimStrength * 0.72, 0, 0.55), durMs, 10);
 
           const z = Number(tr.zoom) || 1.0;
           if (z > 1.05) {
-            animateCameraTo(computeClampedCameraTransform(r, z), durMs);
+            animateCameraTo(computeClampedCameraState(r, z), durMs);
           } else {
-            animateCameraTo("translate3d(0%, 0%, 0) scale(1)", durMs);
+            animateCameraTo(OVERVIEW_CAM, durMs);
           }
 
           // Subtle translucent highlight wash + animated precision underline bar
@@ -1369,13 +1505,12 @@
           const rh = r.h * STAGE_H;
           const perim = 2 * (rw + rh);
 
-          animateDimOpacityTo(0, 480);
-          currentSpotRect.initialized = false;
+          setSpotlight([], 0, 220);
           const z = Number(tr.zoom) || 1.0;
           if (z > 1.05) {
-            animateCameraTo(computeClampedCameraTransform(r, z), durMs);
+            animateCameraTo(computeClampedCameraState(r, z), durMs);
           } else {
-            animateCameraTo("translate3d(0%, 0%, 0) scale(1)", 680);
+            animateCameraTo(OVERVIEW_CAM, 280);
           }
 
           const glowBox = svgEl("rect", {
@@ -1387,7 +1522,8 @@
             fill: "none",
             stroke: accentCol,
             "stroke-width": "8",
-            opacity: "0.22",
+            opacity: "0.24",
+            class: "node-pulse-glow",
             "stroke-dasharray": perim.toFixed(1),
             "stroke-dashoffset": perim.toFixed(1),
           });
@@ -1407,34 +1543,34 @@
           flowLayer.appendChild(crispBox);
 
           const t0 = performance.now();
+          const drawMs = Math.min(340, durMs);
           const tick = (now) => {
-            const elapsed = now - t0;
-            const rawT = Math.min(1, elapsed / durMs);
-            const off = perim * (1 - easeInOutCubic(rawT));
+            const rawT = Math.min(1, (now - t0) / drawMs);
+            const off = perim * (1 - easeOutCubic(rawT));
             glowBox.setAttribute("stroke-dashoffset", off.toFixed(1));
             crispBox.setAttribute("stroke-dashoffset", off.toFixed(1));
-            if (rawT >= 1) {
-              const pulse = 0.16 + 0.14 * (0.5 + 0.5 * Math.sin((elapsed - durMs) / 420));
-              glowBox.setAttribute("opacity", pulse.toFixed(3));
+            if (rawT < 1) {
+              flowRafId = requestAnimationFrame(tick);
+            } else {
+              glowBox.classList.add("is-pulsing");
+              flowRafId = null;
             }
-            flowRafId = requestAnimationFrame(tick);
           };
           flowRafId = requestAnimationFrame(tick);
           return;
         }
 
-        // 6. Standard Cinema Camera Zoom + Soft Feathered Spotlight Vignette (`zoom`)
+        // 6. Standard Cinema Camera Zoom + Pure-GPU Even-Odd Spotlight (`zoom`)
         if (tr.region && tr.action !== "flow_path") {
           const r = tr.region;
-          animateSpotTo(r, durMs);
-          animateDimOpacityTo(dimStrength, durMs);
+          revealCurtainsOverlapping([r], durMs);
+          setSpotlight([r], dimStrength, durMs, 14);
 
           const requestedZoom = Number(tr.zoom) || 1.65;
-          animateCameraTo(computeClampedCameraTransform(r, requestedZoom), durMs);
+          animateCameraTo(computeClampedCameraState(r, requestedZoom), durMs);
         } else {
-          animateDimOpacityTo(0, 560);
-          currentSpotRect.initialized = false;
-          animateCameraTo("translate3d(0%, 0%, 0) scale(1)", 720);
+          setSpotlight([], 0, 240);
+          animateCameraTo(OVERVIEW_CAM, 280);
         }
 
         // 7. Precision Signal / Dataflow Bus Trace (`flow_path`)
@@ -1528,32 +1664,23 @@
 
           const fullPathD = buildPathD(pts);
           const t0 = performance.now();
-          const drawDur = Math.max(600, durMs * 1.8);
-          const pulseLoopDur = 2600;
+          const drawDur = Math.min(480, Math.max(280, durMs));
 
           const tick = (now) => {
-            const elapsed = now - t0;
-            if (elapsed <= drawDur) {
-              const rawT = Math.min(1, elapsed / drawDur);
-              const ez = easeInOutCubic(rawT);
-              const { partial, tip } = sliceWaypointsAtProgress(pts, ez);
-              const dStr = buildPathD(partial);
-              glowTrack.setAttribute("d", dStr);
-              mainPath.setAttribute("d", dStr);
-              pulseDot.setAttribute("cx", tip.px.toFixed(1));
-              pulseDot.setAttribute("cy", tip.py.toFixed(1));
-              pulseDot.setAttribute("opacity", "1");
+            const rawT = Math.min(1, (now - t0) / drawDur);
+            const ez = easeOutCubic(rawT);
+            const { partial, tip } = sliceWaypointsAtProgress(pts, ez);
+            const dStr = rawT >= 1 ? fullPathD : buildPathD(partial);
+            glowTrack.setAttribute("d", dStr);
+            mainPath.setAttribute("d", dStr);
+            pulseDot.setAttribute("cx", tip.px.toFixed(1));
+            pulseDot.setAttribute("cy", tip.py.toFixed(1));
+            if (rawT < 1) {
+              flowRafId = requestAnimationFrame(tick);
             } else {
-              glowTrack.setAttribute("d", fullPathD);
-              mainPath.setAttribute("d", fullPathD);
-              const loopT = ((elapsed - drawDur) % pulseLoopDur) / pulseLoopDur;
-              const { tip } = sliceWaypointsAtProgress(pts, easeInOutCubic(loopT));
-              pulseDot.setAttribute("cx", tip.px.toFixed(1));
-              pulseDot.setAttribute("cy", tip.py.toFixed(1));
-              const edgeFade = Math.min(1, loopT * 6, (1 - loopT) * 6);
-              pulseDot.setAttribute("opacity", (edgeFade * 0.85).toFixed(2));
+              pulseDot.setAttribute("opacity", "0.9");
+              flowRafId = null;
             }
-            flowRafId = requestAnimationFrame(tick);
           };
           flowRafId = requestAnimationFrame(tick);
         }
@@ -1579,12 +1706,26 @@
               class: "proposed-detect-rect",
             })
           );
+          const detText = `${idx + 1}. ${r.label || "Region"}`;
+          const detW = Math.min(Math.max(82, detText.length * 7.2 + 18), STAGE_W - 16);
+          const detX = clamp(rx + 6, 6, STAGE_W - detW - 6);
+          const detY = ry >= 28 ? ry - 26 : ry + 6;
+          draftLayer.appendChild(
+            svgEl("rect", {
+              x: detX.toFixed(1),
+              y: detY.toFixed(1),
+              width: detW.toFixed(1),
+              height: 22,
+              rx: 5,
+              class: "proposed-detect-label-bg",
+            })
+          );
           const lbl = svgEl("text", {
-            x: rx + 10,
-            y: ry + 20,
+            x: (detX + 9).toFixed(1),
+            y: (detY + 14.5).toFixed(1),
             class: "proposed-detect-label",
           });
-          lbl.textContent = `${idx + 1}. ${r.label || "Region"}`;
+          lbl.textContent = detText;
           draftLayer.appendChild(lbl);
         });
       }
@@ -1614,6 +1755,45 @@
         return false;
       }
 
+      function destroy() {
+        if (flowRafId !== null) {
+          cancelAnimationFrame(flowRafId);
+          flowRafId = null;
+        }
+        if (cameraAnim) {
+          try {
+            cameraAnim.cancel();
+          } catch (_) {}
+          cameraAnim = null;
+        }
+        dimSlots.forEach((slot) => {
+          if (slot.anim) {
+            try {
+              slot.anim.cancel();
+            } catch (_) {}
+            slot.anim = null;
+          }
+        });
+        curtainNodes.forEach((entry) => {
+          if (entry.anim) {
+            try {
+              entry.anim.cancel();
+            } catch (_) {}
+            entry.anim = null;
+          }
+        });
+        inlineChartCtrls.forEach((ctrl) => {
+          if (typeof ctrl.destroy === "function") {
+            ctrl.destroy();
+          }
+        });
+        if (hiResCanvas) {
+          hiResCanvas.width = 0;
+          hiResCanvas.height = 0;
+          hiResCanvas = null;
+        }
+      }
+
       return {
         card,
         controller: {
@@ -1624,6 +1804,7 @@
           setProposedRegions,
           clearDrafts,
           finishDraftFlowPath: finishDraftTool,
+          destroy,
         },
       };
     },

@@ -59,7 +59,7 @@ echo "==> Bundling cueframe_cli, app icon, UI assets, and example decks..."
 cp "${BUILD_DIR}/cueframe_cli" "${MACOS_DIR}/cueframe_cli"
 cp "${ROOT_DIR}/app/macos/Cueframe.icns" "${RES_DIR}/Cueframe.icns"
 ditto --norsrc "${ROOT_DIR}/ui" "${RES_DIR}/ui"
-cp "${ROOT_DIR}/examples/hpc_strong_scaling.deck.json" "${RES_DIR}/examples/"
+cp "${ROOT_DIR}/examples/cueframe_showcase_demo.deck.json" "${RES_DIR}/examples/"
 ditto --norsrc "${ROOT_DIR}/examples/benchmarks" "${RES_DIR}/examples/benchmarks"
 ditto --norsrc "${ROOT_DIR}/examples/slides" "${RES_DIR}/examples/slides"
 

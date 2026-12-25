@@ -65,7 +65,7 @@ bash scripts/package_macos_app.sh
 cmake --preset release-m2
 cmake --build --preset release-m2
 ./build/release-m2/cueframe_cli --preflight examples/gpu_bottleneck.deck.json
-./build/release-m2/cueframe_cli --live examples/hpc_strong_scaling.deck.json --asr whisper --lang en
+./build/release-m2/cueframe_cli --live examples/cueframe_showcase_demo.deck.json --asr whisper --lang en
 ```
 
 ## Security & Licensing

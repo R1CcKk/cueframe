@@ -36,6 +36,7 @@
 
 #ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
+#include <unistd.h>
 #endif
 
 #ifndef CUEFRAME_DEFAULT_UI_DIR
@@ -1343,24 +1344,26 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
       }
     }
 
-    if ((now_ms - last_meter_print_ms) >= 120) {
+    if ((now_ms - last_meter_print_ms) >= 200) {
       last_meter_print_ms = now_ms;
       bridge.broadcast_json(build_status_json(fsm.is_frozen(), deck.slides[slide_idx].id,
                                               fsm.active_target_id(), vad.last_rms(), now_ms,
                                               navigator.auto_advance_enabled(),
                                               navigator.is_armed_for_next(now_ms)));
-      const std::string scr = fsm.active_target_id().empty() ? "overview" : fsm.active_target_id();
-      std::cout << "\r  mic " << render_vu_bar(vad.last_rms()) << " | tabs="
-                << bridge.authenticated_client_count() << " | screen=" << scr
-                << " | match=" << latest_match_label << "(" << std::fixed << std::setprecision(2)
-                << latest_match_conf << ") | voice: \"" << latest_short_win << "\"     "
-                << std::flush;
+      if (isatty(STDOUT_FILENO) != 0) {
+        const std::string scr = fsm.active_target_id().empty() ? "overview" : fsm.active_target_id();
+        std::cout << "\r  mic " << render_vu_bar(vad.last_rms()) << " | tabs="
+                  << bridge.authenticated_client_count() << " | screen=" << scr
+                  << " | match=" << latest_match_label << "(" << std::fixed << std::setprecision(2)
+                  << latest_match_conf << ") | voice: \"" << latest_short_win << "\"     "
+                  << std::flush;
+      }
     }
 
     bridge.poll_once(0);
 
     if (!did_work) {
-      CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+      CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.004, false);
     }
   }
 

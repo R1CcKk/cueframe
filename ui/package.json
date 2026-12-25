@@ -1,15 +1,9 @@
 {
   "name": "@cueframe/ui",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1 --port 5173",
-    "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit"
-  },
-  "devDependencies": {
-    "typescript": "^5.7.2",
-    "vite": "^6.0.5"
+    "test": "node tests/test_ui_logic.mjs"
   }
 }

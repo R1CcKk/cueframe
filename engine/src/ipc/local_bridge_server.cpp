@@ -287,9 +287,9 @@ struct LocalBridgeServer::Impl {
   ClientAuthenticatedCallback on_client_authed;
   HttpPostCallback on_http_post;
 
-  // O(1) LRU cache for rendered PDF page PNGs (bounded by both entry count and memory budget).
-  static constexpr std::size_t kMaxPngCacheEntries = 192U;
-  static constexpr std::size_t kMaxPngCacheBytes = 96U * 1024U * 1024U;
+  // O(1) LRU cache for rendered 4K PDF page PNGs (bounded by both entry count and memory budget).
+  static constexpr std::size_t kMaxPngCacheEntries = 220U;
+  static constexpr std::size_t kMaxPngCacheBytes = 160U * 1024U * 1024U;
   using PngLruList = std::list<std::pair<std::string, std::string>>;
   PngLruList pdf_png_lru;
   std::unordered_map<std::string, PngLruList::iterator> pdf_png_index;
@@ -303,13 +303,14 @@ struct LocalBridgeServer::Impl {
   }
 
   void queue_http_response(ClientConn& c, std::string_view status, std::string_view content_type,
-                           std::string_view body, std::string_view extra_headers = {}) {
+                           std::string_view body, std::string_view extra_headers = {},
+                           std::string_view cache_control = "no-store") {
     std::ostringstream hdr;
     hdr << "HTTP/1.1 " << status << "\r\n"
         << "Content-Type: " << content_type << "\r\n"
         << "Content-Length: " << body.size() << "\r\n"
         << "X-Content-Type-Options: nosniff\r\n"
-        << "Cache-Control: no-store\r\n"
+        << "Cache-Control: " << cache_control << "\r\n"
         << "Connection: close\r\n"
         << extra_headers << "\r\n";
     const std::string h = hdr.str();
@@ -523,11 +524,11 @@ struct LocalBridgeServer::Impl {
         } catch (...) {
         }
       }
-      int req_w = 1920;
+      int req_w = 3840;
       const std::string w_str = read_q("w");
       if (!w_str.empty()) {
         try {
-          req_w = std::clamp(std::stoi(w_str), 320, 2560);
+          req_w = std::clamp(std::stoi(w_str), 320, 3840);
         } catch (...) {
         }
       }
@@ -545,12 +546,17 @@ struct LocalBridgeServer::Impl {
         queue_http_response(c, "404 Not Found", "text/plain", "PDF not found");
         return;
       }
-      const std::string cache_key =
-          confined->string() + "#" + std::to_string(page_num) + "@" + std::to_string(req_w);
+      std::error_code mtime_ec;
+      const auto ftime = std::filesystem::last_write_time(*confined, mtime_ec);
+      const long long mtime_ticks =
+          mtime_ec ? 0LL : static_cast<long long>(ftime.time_since_epoch().count());
+      const std::string cache_key = confined->string() + "#" + std::to_string(page_num) + "@" +
+                                    std::to_string(req_w) + ":" + std::to_string(mtime_ticks);
       auto it = pdf_png_index.find(cache_key);
       if (it != pdf_png_index.end()) {
         pdf_png_lru.splice(pdf_png_lru.begin(), pdf_png_lru, it->second);
-        queue_http_response(c, "200 OK", "image/png", it->second->second);
+        queue_http_response(c, "200 OK", "image/png", it->second->second, {},
+                            "private, max-age=3600");
         return;
       }
       const auto png_bytes = import::render_pdf_page_to_png(*confined, page_num, req_w);
@@ -572,7 +578,8 @@ struct LocalBridgeServer::Impl {
       pdf_png_lru.emplace_front(cache_key, std::move(png_str));
       pdf_png_index[cache_key] = pdf_png_lru.begin();
       pdf_png_cache_bytes += entry_bytes;
-      queue_http_response(c, "200 OK", "image/png", pdf_png_lru.front().second);
+      queue_http_response(c, "200 OK", "image/png", pdf_png_lru.front().second, {},
+                          "private, max-age=3600");
       return;
     }
 #endif
@@ -945,6 +952,24 @@ void LocalBridgeServer::poll_once(int timeout_ms) {
       c.mode = Impl::ConnMode::kClosing;
     }
 
+    while (c.mode != Impl::ConnMode::kClosing && !c.tx_buf.empty()) {
+      const ssize_t sent = ::send(c.fd, c.tx_buf.data(), c.tx_buf.size(), 0);
+      if (sent > 0) {
+        c.tx_buf.erase(c.tx_buf.begin(), c.tx_buf.begin() + sent);
+        if (c.tx_buf.empty() && c.close_after_tx) {
+          c.mode = Impl::ConnMode::kClosing;
+        }
+      } else {
+        if (sent < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+          c.mode = Impl::ConnMode::kClosing;
+        }
+        break;
+      }
+    }
+  }
+
+  // 2b. Flush any newly broadcast frames across ALL clients immediately (e.g. Presenter -> Stage)
+  for (auto& c : impl_->clients) {
     while (c.mode != Impl::ConnMode::kClosing && !c.tx_buf.empty()) {
       const ssize_t sent = ::send(c.fd, c.tx_buf.data(), c.tx_buf.size(), 0);
       if (sent > 0) {

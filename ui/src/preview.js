@@ -5,104 +5,22 @@
 
 const FALLBACK_DECK = {
   schema_version: "1.0",
-  id: "hpc-allreduce-scaling",
-  title: "Multi-Node GPU Strong Scaling & AllReduce Overlap",
+  id: "cueframe-loading",
+  title: "Cueframe Studio",
   theme: "studio-dark",
   language: "en",
   slides: [
     {
-      id: "slide-01-scaling",
-      title: "Strong Scaling Efficiency (1 to 128 A100 GPUs)",
-      layout: "split-2",
+      id: "slide-loading",
+      title: "Connecting to local Cueframe engine…",
+      layout: "single",
       elements: [
         {
-          id: "code-nccl-step",
+          id: "el-loading",
           type: "code",
-          lang: "cpp",
-          source:
-            "void train_step_distributed(Tensor& grad, ncclComm_t comm) {\n" +
-            "  // 1. Local FP16 Tensor Core GEMM inside NVLink node\n" +
-            "  launch_fp16_gemm_buckets(grad, compute_stream);\n\n" +
-            "  // 2. Blocking global ring barrier stalls across InfiniBand\n" +
-            "  ncclAllReduce(grad.ptr, grad.ptr, grad.n, ncclHalf, ncclSum, comm, compute_stream);\n" +
-            "  cudaStreamSynchronize(compute_stream);\n\n" +
-            "  // 3. Async bucketed overlap hides IB latency behind backward pass\n" +
-            "  for (auto& b : grad.buckets()) {\n" +
-            "    ncclAllReduce(b.ptr, b.ptr, b.n, ncclHalf, ncclSum, comm, comm_stream);\n" +
-            "  }\n" +
-            "}",
-          targets: [
-            {
-              id: "code-nvlink-gemm",
-              label: "Local NVLink GEMM",
-              triggers: ["tensor core gemm", "nvlink node", "local compute"],
-              transition: { action: "spotlight", lines: [2, 3], zoom: 1.08 },
-            },
-            {
-              id: "code-blocking-barrier",
-              label: "Blocking Ring Barrier",
-              triggers: ["blocking ring", "cudaStreamSynchronize", "stalls across infiniband"],
-              transition: { action: "spotlight", lines: [5, 7], zoom: 1.12 },
-            },
-            {
-              id: "code-async-overlap",
-              label: "Async Stream Overlap",
-              triggers: ["async bucketed", "comm_stream", "overlap hides"],
-              transition: { action: "spotlight", lines: [9, 12], zoom: 1.12 },
-            },
-          ],
-        },
-        {
-          id: "chart-strong-scaling",
-          type: "chart",
-          chart_kind: "line_scaling",
-          x_column: "gpus",
-          x_label: "A100 GPUs (8x per NVLink Node)",
-          y_label: "Throughput (TFLOP/s)",
-          ideal_column: "ideal_tflops",
-          series_columns: [
-            { id: "blocking_allreduce", label: "Blocking Ring", tone: "accent" },
-            { id: "overlap_pipelined", label: "Async Pipelined", tone: "ok" },
-          ],
-          targets: [
-            {
-              id: "chart-linear-flow",
-              label: "1->16 Linear Flow",
-              triggers: ["up to sixteen gpus", "linear scaling regime"],
-              transition: {
-                action: "trace_segment",
-                series: "blocking_allreduce",
-                x_range: ["1", "16"],
-                linked_targets: ["code-nvlink-gemm"],
-                duration_ms: 480,
-              },
-            },
-            {
-              id: "chart-ib-knee",
-              label: "32->128 IB Saturation Knee",
-              triggers: ["infiniband knee", "sixty four gpus bottleneck", "scaling drops"],
-              transition: {
-                action: "callout_delta",
-                series: "blocking_allreduce",
-                x_range: ["16", "128"],
-                callout_x: "64",
-                linked_targets: ["code-blocking-barrier"],
-                duration_ms: 520,
-              },
-            },
-            {
-              id: "chart-overlap-recovery",
-              label: "128-GPU Async Gain",
-              triggers: ["pipelined overlap recovery", "one hundred twenty eight gpus"],
-              transition: {
-                action: "isolate_series",
-                series: "overlap_pipelined",
-                callout_x: "128",
-                linked_targets: ["code-async-overlap"],
-                duration_ms: 420,
-              },
-            },
-          ],
+          lang: "text",
+          source: "Waiting for local engine sync…",
+          targets: [],
         },
       ],
     },
@@ -169,6 +87,8 @@ const presenterNextNumEl = document.getElementById("presenter-next-num");
 const presenterNextThumbEl = document.getElementById("presenter-next-thumb");
 const presenterNextTitleEl = document.getElementById("presenter-next-title");
 const targetPillsEl = document.getElementById("target-pills");
+const guidesToggleBtnEl = document.getElementById("btn-toggle-guides");
+const guidesToggleLabelEl = document.getElementById("guides-toggle-label");
 const deckFooterEl = document.getElementById("deck-footer-title");
 const connBadgeEl = document.getElementById("conn-badge");
 const vuMeterEl = document.getElementById("vu-meter");
@@ -189,9 +109,88 @@ const calibrateBtnEl = document.getElementById("calibrate-btn");
 let calibState = "idle"; // "idle" | "armed" | "learned"
 let calibResetTimer = null;
 
-// Zero-ms slide transition cache: preloads Slide N+1 and N-1 PNGs in background
+// Zero-ms slide transition cache: preloads & pre-decodes PDF slide PNGs in GPU memory
 const preloadedSlideCache = new Map();
 const MAX_PRELOADED_SLIDES = 24;
+let deckAssetRev = 1;
+let guidesAllVisible = true;
+const visibleGuideIds = new Set(); // used when guidesAllVisible === false
+const hiddenGuideIds = new Set(); // used when guidesAllVisible === true
+let pendingManualSlideId = null;
+let lastManualSlideAtMs = 0;
+let lastRenderedVuStr = "";
+let lastRenderedAutoAdvance = null;
+let lastRenderedReadyNext = null;
+
+function isGuideVisibleForTarget(targetId) {
+  if (!targetId) return false;
+  return guidesAllVisible ? !hiddenGuideIds.has(targetId) : visibleGuideIds.has(targetId);
+}
+
+function applyGuideVisibilityDom() {
+  const slide = getActiveSlide();
+  const flat = getSlideTargetsFlat(slide);
+  const visMap = new Map();
+  let visibleCount = 0;
+  flat.forEach((entry) => {
+    const tid = entry.target.id;
+    const vis = isGuideVisibleForTarget(tid);
+    visMap.set(tid, vis);
+    if (vis) visibleCount += 1;
+  });
+  document.querySelectorAll("[data-guide-id]").forEach((node) => {
+    const tid = node.getAttribute("data-guide-id");
+    const vis = visMap.has(tid) ? visMap.get(tid) : isGuideVisibleForTarget(tid);
+    node.classList.toggle("is-guide-hidden", !vis);
+  });
+  if (targetPillsEl) {
+    targetPillsEl.querySelectorAll("[data-guide-eye]").forEach((eyeBtn) => {
+      const tid = eyeBtn.getAttribute("data-guide-eye");
+      const vis = visMap.has(tid) ? visMap.get(tid) : isGuideVisibleForTarget(tid);
+      eyeBtn.classList.toggle("is-on", vis);
+      eyeBtn.setAttribute("aria-pressed", vis ? "true" : "false");
+    });
+  }
+  if (guidesToggleBtnEl) {
+    const anyOn = visibleCount > 0;
+    guidesToggleBtnEl.classList.toggle("is-active", anyOn);
+    guidesToggleBtnEl.setAttribute("aria-pressed", anyOn ? "true" : "false");
+  }
+  if (guidesToggleLabelEl) {
+    guidesToggleLabelEl.textContent = visibleCount > 0 ? "Guides" : "Guides Off";
+  }
+}
+
+if (guidesToggleBtnEl) {
+  guidesToggleBtnEl.addEventListener("click", () => {
+    const flat = getSlideTargetsFlat(getActiveSlide());
+    const anyVisible = flat.some((entry) => isGuideVisibleForTarget(entry.target.id));
+    if (anyVisible) {
+      guidesAllVisible = false;
+      visibleGuideIds.clear();
+      hiddenGuideIds.clear();
+    } else {
+      guidesAllVisible = true;
+      visibleGuideIds.clear();
+      hiddenGuideIds.clear();
+    }
+    applyGuideVisibilityDom();
+  });
+}
+
+function bumpDeckAssetRev() {
+  deckAssetRev += 1;
+  preloadedSlideCache.clear();
+  lastSlidesListSig = "";
+}
+
+function pdfPageUrl(assetPath, pageNum, widthPx) {
+  const wPart = widthPx ? `&w=${widthPx}` : "";
+  return `/deck-pdf-page?asset=${encodeURIComponent(assetPath)}&page=${Math.max(
+    1,
+    Number(pageNum) || 1
+  )}${wPart}&rev=${deckAssetRev}`;
+}
 
 function preloadSlideAtIndex(idx) {
   if (!isConnected || !deck || !Array.isArray(deck.slides)) return;
@@ -201,8 +200,7 @@ function preloadSlideAtIndex(idx) {
     (e) => (e.type === "pdf_hotspot" || e.type === "diagram_hotspot") && e.asset_path
   );
   if (!pdfEl) return;
-  const pageNum = Math.max(1, Number(pdfEl.page) || 1);
-  const url = `/deck-pdf-page?asset=${encodeURIComponent(pdfEl.asset_path)}&page=${pageNum}`;
+  const url = pdfPageUrl(pdfEl.asset_path, pdfEl.page);
   if (preloadedSlideCache.has(url)) return;
   if (preloadedSlideCache.size >= MAX_PRELOADED_SLIDES) {
     const oldestKey = preloadedSlideCache.keys().next().value;
@@ -211,6 +209,9 @@ function preloadSlideAtIndex(idx) {
   const img = new Image();
   img.decoding = "async";
   img.src = url;
+  if (typeof img.decode === "function") {
+    img.decode().catch(() => {});
+  }
   preloadedSlideCache.set(url, img);
 }
 
@@ -481,12 +482,18 @@ function switchSlideByOffset(delta) {
     0,
     deck.slides.findIndex((s) => s.id === activeSlideId)
   );
-  const nextIdx = (curIdx + delta + deck.slides.length) % deck.slides.length;
+  const nextIdx = Math.max(0, Math.min(deck.slides.length - 1, curIdx + delta));
+  if (nextIdx === curIdx) {
+    return;
+  }
   const nextSlide = deck.slides[nextIdx];
   activeSlideId = nextSlide.id;
   activeTargetId = null;
   activeConfidence = null;
+  pendingManualSlideId = nextSlide.id;
+  lastManualSlideAtMs = Date.now();
   rebuildSlideDom();
+  if (window.__cfNotifyHostState) window.__cfNotifyHostState();
   if (!isConnected) {
     pendingSlideResync = true;
     return;
@@ -531,6 +538,61 @@ function friendlyActionLabel(action) {
     default:
       return action || "Cue";
   }
+}
+
+function buildSyntheticSlideThumb(s) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "slide-thumb-svg");
+  svg.setAttribute("viewBox", "0 0 160 90");
+  svg.setAttribute("aria-hidden", "true");
+
+  const mk = (tag, attrs) => {
+    const el = document.createElementNS(ns, tag);
+    Object.keys(attrs).forEach((k) => el.setAttribute(k, String(attrs[k])));
+    return el;
+  };
+
+  // Dark stage backdrop + title bar
+  svg.appendChild(mk("rect", { x: 0, y: 0, width: 160, height: 90, fill: "#0f1117" }));
+  svg.appendChild(mk("rect", { x: 8, y: 7, width: 76, height: 4, rx: 2, fill: "#64748b" }));
+  svg.appendChild(mk("line", { x1: 8, y1: 16, x2: 152, y2: 16, stroke: "#232836", "stroke-width": 1 }));
+
+  const elems = Array.isArray(s.elements) ? s.elements : [];
+  const hasCode = elems.some((e) => e.type === "code");
+  const hasChart = elems.some((e) => e.type === "chart");
+
+  if (hasCode && hasChart) {
+    // Left mini code panel
+    svg.appendChild(mk("rect", { x: 8, y: 22, width: 72, height: 60, rx: 4, fill: "#161a23", stroke: "#262c3a", "stroke-width": 0.8 }));
+    const codeLines = [
+      { y: 31, w: 46, c: "#64748b" },
+      { y: 38, w: 54, c: "#38bdf8" },
+      { y: 44, w: 40, c: "#38bdf8" },
+      { y: 52, w: 48, c: "#64748b" },
+      { y: 59, w: 58, c: "#f59e0b" },
+      { y: 65, w: 50, c: "#f59e0b" },
+      { y: 72, w: 34, c: "#64748b" },
+    ];
+    codeLines.forEach((l) => {
+      svg.appendChild(mk("rect", { x: 14, y: l.y, width: l.w, height: 2.5, rx: 1.2, fill: l.c, opacity: 0.85 }));
+    });
+    // Right mini chart panel
+    svg.appendChild(mk("rect", { x: 86, y: 22, width: 66, height: 60, rx: 4, fill: "#161a23", stroke: "#262c3a", "stroke-width": 0.8 }));
+    svg.appendChild(mk("line", { x1: 94, y1: 72, x2: 144, y2: 72, stroke: "#334155", "stroke-width": 1 }));
+    svg.appendChild(mk("line", { x1: 94, y1: 30, x2: 94, y2: 72, stroke: "#334155", "stroke-width": 1 }));
+    svg.appendChild(mk("polyline", { points: "96,68 110,60 124,48 142,34", fill: "none", stroke: "#10b981", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+    svg.appendChild(mk("polyline", { points: "96,69 110,66 124,62 142,58", fill: "none", stroke: "#64748b", "stroke-width": 1.5, "stroke-dasharray": "3 2" }));
+  } else if (hasCode) {
+    svg.appendChild(mk("rect", { x: 8, y: 22, width: 144, height: 60, rx: 4, fill: "#161a23", stroke: "#262c3a", "stroke-width": 0.8 }));
+    [32, 41, 50, 59, 68].forEach((y, i) => {
+      svg.appendChild(mk("rect", { x: 16, y, width: 70 + ((i * 23) % 50), height: 3, rx: 1.5, fill: i === 2 ? "#38bdf8" : "#64748b", opacity: 0.85 }));
+    });
+  } else {
+    svg.appendChild(mk("rect", { x: 8, y: 22, width: 144, height: 60, rx: 4, fill: "#161a23", stroke: "#262c3a", "stroke-width": 0.8 }));
+    svg.appendChild(mk("polyline", { points: "20,70 55,58 95,42 138,30", fill: "none", stroke: "#38bdf8", "stroke-width": 2.2, "stroke-linecap": "round" }));
+  }
+  return svg;
 }
 
 function rebuildSlideDom() {
@@ -587,23 +649,19 @@ function rebuildSlideDom() {
       const pdfEl = (s.elements || []).find(
         (e) => (e.type === "pdf_hotspot" || e.type === "diagram_hotspot") && e.asset_path
       );
+      const thumbWrap = document.createElement("div");
+      thumbWrap.className = "slide-thumb-preview";
       if (pdfEl && isConnected) {
-        const thumbWrap = document.createElement("div");
-        thumbWrap.className = "slide-thumb-preview";
         const thumbImg = document.createElement("img");
         thumbImg.className = "slide-thumb-img";
         thumbImg.setAttribute("loading", "lazy");
         thumbImg.setAttribute("alt", s.title || `Slide ${idx + 1}`);
-        thumbImg.setAttribute(
-          "src",
-          `/deck-pdf-page?asset=${encodeURIComponent(pdfEl.asset_path)}&page=${Math.max(
-            1,
-            Number(pdfEl.page) || 1
-          )}&w=420`
-        );
+        thumbImg.setAttribute("src", pdfPageUrl(pdfEl.asset_path, pdfEl.page, 420));
         thumbWrap.appendChild(thumbImg);
-        btn.appendChild(thumbWrap);
+      } else {
+        thumbWrap.appendChild(buildSyntheticSlideThumb(s));
       }
+      btn.appendChild(thumbWrap);
 
       const meta = document.createElement("div");
       meta.className = "slide-thumb-meta";
@@ -621,7 +679,10 @@ function rebuildSlideDom() {
         activeSlideId = s.id;
         activeTargetId = null;
         activeConfidence = null;
+        pendingManualSlideId = s.id;
+        lastManualSlideAtMs = Date.now();
         rebuildSlideDom();
+        if (window.__cfNotifyHostState) window.__cfNotifyHostState();
         if (!isConnected) {
           pendingSlideResync = true;
           return;
@@ -647,9 +708,8 @@ function rebuildSlideDom() {
     });
   }
 
-  if (activeSlideBtn && typeof activeSlideBtn.scrollIntoView === "function") {
-    const scrollBeh = prefersReducedMotion && prefersReducedMotion.matches ? "auto" : "smooth";
-    activeSlideBtn.scrollIntoView({ block: "nearest", behavior: scrollBeh });
+  if (currentMode === "edit" && activeSlideBtn && typeof activeSlideBtn.scrollIntoView === "function") {
+    activeSlideBtn.scrollIntoView({ block: "nearest", behavior: "auto" });
   }
 
   // Update Presenter-only Next Slide Preview card (never visible in Edit or Stage)
@@ -673,13 +733,7 @@ function rebuildSlideDom() {
       );
       if (nextPdfEl && isConnected) {
         const img = document.createElement("img");
-        img.setAttribute(
-          "src",
-          `/deck-pdf-page?asset=${encodeURIComponent(nextPdfEl.asset_path)}&page=${Math.max(
-            1,
-            Number(nextPdfEl.page) || 1
-          )}&w=420`
-        );
+        img.setAttribute("src", pdfPageUrl(nextPdfEl.asset_path, nextPdfEl.page, 420));
         img.setAttribute("alt", nextSlide.title || `Slide ${nextIdx + 1}`);
         img.addEventListener("error", () => {
           if (!presenterNextThumbEl) return;
@@ -691,10 +745,7 @@ function rebuildSlideDom() {
         });
         presenterNextThumbEl.appendChild(img);
       } else {
-        const label = document.createElement("span");
-        label.className = "presenter-next-end mono";
-        label.textContent = nextSlide.title || `SLIDE ${nextIdx + 1}`;
-        presenterNextThumbEl.appendChild(label);
+        presenterNextThumbEl.appendChild(buildSyntheticSlideThumb(nextSlide));
       }
     } else {
       if (presenterNextNumEl) presenterNextNumEl.textContent = "LAST";
@@ -706,13 +757,27 @@ function rebuildSlideDom() {
     }
   }
 
-  // Preload adjacent slides (N+1, N-1) so stepping forward/backward renders instantaneously
+  // Preload adjacent slides (or entire short deck) so stepping forward/backward renders instantaneously
   preloadSlideAtIndex(sIdx + 1);
   preloadSlideAtIndex(sIdx - 1);
+  preloadSlideAtIndex(sIdx + 2);
+  if (deck.slides.length <= 12) {
+    for (let i = 0; i < deck.slides.length; i += 1) {
+      if (i !== sIdx) preloadSlideAtIndex(i);
+    }
+  }
 
-  // Rebuild center elements & bind dynamic visual engines
+  // Tear down previous slide controllers cleanly so zero rAF loops or animations leak
+  elementControllers.forEach((ctrl) => {
+    if (ctrl && typeof ctrl.destroy === "function") {
+      ctrl.destroy();
+    }
+  });
   slideGridEl.textContent = "";
   elementControllers = [];
+  const flatForIdx = getSlideTargetsFlat(slide);
+  const targetIndexMap = new Map(flatForIdx.map((entry, idx) => [entry.target.id, idx + 1]));
+
   slide.elements.forEach((el) => {
     if (el.type === "code") {
       slideGridEl.appendChild(buildCodeCard(el));
@@ -726,6 +791,8 @@ function rebuildSlideDom() {
     } else if (el.type === "pdf_hotspot" || el.type === "diagram_hotspot") {
       const built = window.CueframeCameraEngine.buildPdfStageElement(el, {
         isConnected,
+        assetRev: deckAssetRev,
+        getTargetIndex: (tid) => targetIndexMap.get(tid) || 1,
         onTargetClick: triggerManualFocus,
         getEditTool: () => (studioEditor ? studioEditor.getEditTool() : "select"),
         onCreateBoxRegion: (elId, reg, tool) =>
@@ -755,6 +822,9 @@ function rebuildSlideDom() {
     targetPillsEl.appendChild(empty);
   } else {
     flat.forEach((entry, idx) => {
+      const row = document.createElement("div");
+      row.className = "target-pill-row";
+
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "target-pill";
@@ -768,14 +838,64 @@ function rebuildSlideDom() {
       right.textContent = friendlyActionLabel(entry.target.transition.action);
       btn.appendChild(left);
       btn.appendChild(right);
-
       btn.addEventListener("click", () => triggerManualFocus(entry.target.id));
-      targetPillsEl.appendChild(btn);
+      row.appendChild(btn);
+
+      // Per-cue Edit guide visibility toggle (inspect a single filter box/path cleanly alone)
+      const tr = entry.target.transition || {};
+      const hasGuide =
+        Boolean(tr.region) ||
+        (Array.isArray(tr.regions) && tr.regions.length > 0) ||
+        (tr.action === "flow_path" && Array.isArray(tr.waypoints) && tr.waypoints.length >= 2);
+      if (hasGuide) {
+        const eyeBtn = document.createElement("button");
+        eyeBtn.type = "button";
+        eyeBtn.className = "pill-eye-btn";
+        eyeBtn.setAttribute("data-guide-eye", entry.target.id);
+        eyeBtn.setAttribute("title", "Show or hide this filter guide on the slide");
+        eyeBtn.setAttribute("aria-label", `Toggle guide for ${entry.target.label}`);
+        const svgNs = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(svgNs, "svg");
+        svg.setAttribute("viewBox", "0 0 16 16");
+        svg.setAttribute("class", "guides-eye-svg");
+        svg.setAttribute("aria-hidden", "true");
+        const p = document.createElementNS(svgNs, "path");
+        p.setAttribute("d", "M1.5 8C3.2 4.8 5.4 3.5 8 3.5C10.6 3.5 12.8 4.8 14.5 8C12.8 11.2 10.6 12.5 8 12.5C5.4 12.5 3.2 11.2 1.5 8Z");
+        const c = document.createElementNS(svgNs, "circle");
+        c.setAttribute("cx", "8");
+        c.setAttribute("cy", "8");
+        c.setAttribute("r", "2.1");
+        svg.appendChild(p);
+        svg.appendChild(c);
+        eyeBtn.appendChild(svg);
+        eyeBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          const tid = entry.target.id;
+          if (guidesAllVisible) {
+            if (hiddenGuideIds.has(tid)) {
+              hiddenGuideIds.delete(tid);
+            } else {
+              hiddenGuideIds.add(tid);
+            }
+          } else {
+            if (visibleGuideIds.has(tid)) {
+              visibleGuideIds.delete(tid);
+            } else {
+              visibleGuideIds.add(tid);
+            }
+          }
+          applyGuideVisibilityDom();
+        });
+        row.appendChild(eyeBtn);
+      }
+
+      targetPillsEl.appendChild(row);
     });
   }
 
   syncPresenterTimerAndBlackout();
   updateFocusClasses();
+  applyGuideVisibilityDom();
   if (window.__cfNotifyHostState) window.__cfNotifyHostState();
 }
 
@@ -853,25 +973,24 @@ function updateFocusClasses() {
     node.classList.toggle("is-focused", isFocused);
     node.classList.toggle("is-linked-focus", isLinked);
 
-    // Apply genuine WAAPI zoom to focused code blocks directly honoring target.transition.zoom!
+    // Apply clean non-stacking WAAPI zoom to focused code blocks honoring target.transition.zoom
     if (node.classList.contains("code-group") && typeof node.animate === "function") {
-      if (isFocused && activeTargetObj) {
-        const z = Math.max(1.0, Math.min(1.45, Number(activeTargetObj.transition.zoom) || 1.1));
-        node.animate([{ transform: `translateX(8px) scale(${z.toFixed(3)})` }], {
-          duration: 420,
-          easing: "cubic-bezier(0.16, 1, 0.3, 1)",
-          fill: "forwards",
-        });
-      } else if (isLinked) {
-        node.animate([{ transform: "translateX(5px) scale(1.03)" }], {
-          duration: 420,
-          easing: "cubic-bezier(0.16, 1, 0.3, 1)",
-          fill: "forwards",
-        });
-      } else {
-        node.animate([{ transform: "translateX(0px) scale(1)" }], {
-          duration: 380,
-          easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+      const nextTf =
+        isFocused && activeTargetObj
+          ? `translateX(6px) scale(${Math.max(1.0, Math.min(1.25, Number(activeTargetObj.transition.zoom) || 1.08)).toFixed(3)})`
+          : isLinked
+            ? "translateX(4px) scale(1.02)"
+            : "translateX(0px) scale(1)";
+      if (node.__cfLastTf !== nextTf) {
+        if (node.__cfAnim) {
+          try {
+            node.__cfAnim.cancel();
+          } catch (_) {}
+        }
+        node.__cfLastTf = nextTf;
+        node.__cfAnim = node.animate([{ transform: nextTf }], {
+          duration: 220,
+          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
           fill: "forwards",
         });
       }
@@ -1047,6 +1166,9 @@ function initLiveBridge() {
 
         const preservedSlideId = activeSlideId;
         if (!restoredDraft) {
+          if (!msg.live_sync && hasReceivedInitialSync) {
+            bumpDeckAssetRev();
+          }
           deck = msg.deck;
           if (
             wasDisconnected &&
@@ -1135,6 +1257,18 @@ function initLiveBridge() {
 
       if (msg.type === "slide_changed" && msg.slide_id) {
         if (deck && Array.isArray(deck.slides) && deck.slides.some((s) => s.id === msg.slide_id)) {
+          // Ignore stale echo from an earlier manual arrow keypress so rapid navigation never snaps back
+          if (
+            msg.reason === "manual_load_slide" &&
+            pendingManualSlideId &&
+            msg.slide_id !== pendingManualSlideId &&
+            Date.now() - lastManualSlideAtMs < 750
+          ) {
+            return;
+          }
+          if (msg.slide_id === pendingManualSlideId) {
+            pendingManualSlideId = null;
+          }
           const changed = activeSlideId !== msg.slide_id;
           activeSlideId = msg.slide_id;
           activeTargetId = null;
@@ -1153,9 +1287,12 @@ function initLiveBridge() {
       }
 
       if (msg.type === "engine_status") {
-        if (typeof msg.rms === "number") {
+        if (typeof msg.rms === "number" && currentMode !== "stage") {
           const vuStr = formatVu(msg.rms);
-          vuMeterEl.textContent = vuStr;
+          if (vuStr !== lastRenderedVuStr) {
+            lastRenderedVuStr = vuStr;
+            vuMeterEl.textContent = vuStr;
+          }
           if (window.__cfOnRehearsalVu) window.__cfOnRehearsalVu(vuStr);
         }
         const nextFrozen = Boolean(msg.frozen);
@@ -1168,7 +1305,8 @@ function initLiveBridge() {
             freezeBtn.classList.toggle("is-active", !isFrozen);
           }
         }
-        if (typeof msg.auto_advance === "boolean") {
+        if (typeof msg.auto_advance === "boolean" && msg.auto_advance !== lastRenderedAutoAdvance) {
+          lastRenderedAutoAdvance = msg.auto_advance;
           isAutoAdvanceEnabled = msg.auto_advance;
           if (autoAdvanceBtnEl) {
             autoAdvanceBtnEl.classList.toggle("is-active", isAutoAdvanceEnabled);
@@ -1184,7 +1322,10 @@ function initLiveBridge() {
         }
         if (readyNextBadgeEl) {
           const showReady = Boolean(msg.ready_for_next) && isAutoAdvanceEnabled && !isFrozen;
-          readyNextBadgeEl.classList.toggle("is-hidden", !showReady);
+          if (showReady !== lastRenderedReadyNext) {
+            lastRenderedReadyNext = showReady;
+            readyNextBadgeEl.classList.toggle("is-hidden", !showReady);
+          }
         }
         return;
       }
@@ -1283,11 +1424,15 @@ function initLiveBridge() {
 document.querySelectorAll("[data-mode-btn]").forEach((btn) => {
   btn.addEventListener("click", () => {
     currentMode = btn.getAttribute("data-mode-btn");
+    closeTopbarPopovers();
+    if (document.activeElement && typeof document.activeElement.blur === "function") {
+      document.activeElement.blur();
+    }
     if (currentMode !== "edit" && studioEditor) {
       if (typeof studioEditor.exitEditTools === "function") {
         studioEditor.exitEditTools();
       }
-      if (typeof studioEditor.syncLiveDeck === "function") {
+      if (studioEditor.isDirty() && typeof studioEditor.syncLiveDeck === "function") {
         studioEditor.syncLiveDeck(true);
       }
     }
@@ -2163,6 +2308,8 @@ function jumpToSlideNumber(oneBasedNum) {
   activeSlideId = targetSlide.id;
   activeTargetId = null;
   activeConfidence = null;
+  pendingManualSlideId = targetSlide.id;
+  lastManualSlideAtMs = Date.now();
   rebuildSlideDom();
   if (window.__cfNotifyHostState) window.__cfNotifyHostState();
   if (!isConnected) {
@@ -2197,6 +2344,10 @@ function applyPresentingUiState(active, mode) {
   if (mode === "edit" || mode === "presenter" || mode === "stage") {
     currentMode = mode;
   }
+  closeTopbarPopovers();
+  if (currentMode !== "edit" && document.activeElement && typeof document.activeElement.blur === "function") {
+    document.activeElement.blur();
+  }
   document.body.classList.toggle("is-presenting-stage", isPresenting && currentMode === "stage");
   if (presentBtnEl) {
     presentBtnEl.classList.toggle("is-presenting", isPresenting);
@@ -2206,7 +2357,7 @@ function applyPresentingUiState(active, mode) {
     if (typeof studioEditor.exitEditTools === "function") {
       studioEditor.exitEditTools();
     }
-    if (typeof studioEditor.syncLiveDeck === "function") {
+    if (studioEditor.isDirty() && typeof studioEditor.syncLiveDeck === "function") {
       studioEditor.syncLiveDeck(true);
     }
   }
@@ -2220,7 +2371,7 @@ function startPresenting() {
     if (typeof studioEditor.exitEditTools === "function") {
       studioEditor.exitEditTools();
     }
-    if (typeof studioEditor.syncLiveDeck === "function") {
+    if (studioEditor.isDirty() && typeof studioEditor.syncLiveDeck === "function") {
       studioEditor.syncLiveDeck(true);
     }
   }
@@ -2369,7 +2520,10 @@ window.addEventListener("keydown", (ev) => {
   }
 
   const tag = ev.target && ev.target.tagName ? ev.target.tagName.toUpperCase() : "";
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+  const isVisibleField =
+    (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") &&
+    ev.target.offsetParent !== null;
+  if (isVisibleField) {
     return;
   }
   if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "z") {
@@ -2445,14 +2599,14 @@ window.addEventListener("keydown", (ev) => {
     startCalibration();
     return;
   }
-  if (ev.key === "ArrowRight" || ev.key === "ArrowDown") {
+  if (ev.key === "ArrowRight" || ev.key === "ArrowDown" || ev.key === "PageDown") {
     ev.preventDefault();
-    switchSlideByOffset(1);
+    if (!ev.repeat) switchSlideByOffset(1);
     return;
   }
-  if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") {
+  if (ev.key === "ArrowLeft" || ev.key === "ArrowUp" || ev.key === "PageUp") {
     ev.preventDefault();
-    switchSlideByOffset(-1);
+    if (!ev.repeat) switchSlideByOffset(-1);
     return;
   }
   if (ev.key === "Escape") {
@@ -2523,6 +2677,7 @@ if (window.CueframeStudioEditor) {
       }
     },
     rebuildAndKeepFocus: () => rebuildSlideDom(),
+    bumpAssetRev: bumpDeckAssetRev,
     replayTargetAnimation: (tid) => {
       activeTargetId = null;
       updateFocusClasses();

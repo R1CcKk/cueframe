@@ -291,9 +291,9 @@ std::vector<std::uint8_t> render_pdf_page_to_png(const std::filesystem::path& pd
     const CGRect bounds = [page boundsForBox:kPDFDisplayBoxMediaBox];
     const double page_w = std::max(1.0, static_cast<double>(bounds.size.width));
     const double page_h = std::max(1.0, static_cast<double>(bounds.size.height));
-    const std::size_t img_w = static_cast<std::size_t>(std::clamp(max_width, 320, 2560));
+    const std::size_t img_w = static_cast<std::size_t>(std::clamp(max_width, 320, 3840));
     const std::size_t img_h = static_cast<std::size_t>(
-        std::clamp(static_cast<double>(img_w) * (page_h / page_w), 180.0, 2560.0));
+        std::clamp(static_cast<double>(img_w) * (page_h / page_w), 180.0, 3840.0));
 
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
     CGContextRef ctx = CGBitmapContextCreate(nullptr, img_w, img_h, 8U, img_w * 4U, cs,
@@ -302,6 +302,12 @@ std::vector<std::uint8_t> render_pdf_page_to_png(const std::filesystem::path& pd
     if (ctx == nullptr) {
       return png_out;
     }
+
+    // Maximum vector & typography fidelity for razor-sharp 2.5x Retina zooms.
+    CGContextSetShouldAntialias(ctx, true);
+    CGContextSetAllowsAntialiasing(ctx, true);
+    CGContextSetShouldSmoothFonts(ctx, true);
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
 
     // Fill crisp neutral background in case PDF page has transparent canvas.
     CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0);

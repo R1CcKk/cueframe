@@ -185,19 +185,6 @@
           </div>
 
           <div class="ribbon-right">
-            <div class="tool-guide-bar is-hidden" id="tool-guide-bar">
-              <span class="tool-guide-text" id="tool-guide-text"></span>
-              <button
-                class="studio-btn is-primary is-compact is-hidden"
-                id="btn-finish-flow"
-                type="button"
-              >
-                Finish
-              </button>
-              <button class="studio-btn is-subtle is-compact" id="btn-cancel-tool" type="button">
-                Cancel
-              </button>
-            </div>
             <span class="studio-status" id="studio-status">Drop a .pptx or .pdf presentation</span>
           </div>
         </div>
@@ -382,6 +369,21 @@
         </aside>
 
         <section class="stage-viewport" id="stage-viewport">
+          <div class="tool-guide-bar is-hidden" id="tool-guide-bar" role="status" aria-live="polite">
+            <span class="tool-guide-text" id="tool-guide-text"></span>
+            <div class="tool-guide-actions">
+              <button
+                class="studio-btn is-primary is-compact is-hidden"
+                id="btn-finish-flow"
+                type="button"
+              >
+                Finish
+              </button>
+              <button class="studio-btn is-subtle is-compact" id="btn-cancel-tool" type="button">
+                Cancel
+              </button>
+            </div>
+          </div>
           <div class="slide-frame" id="slide-frame" data-stage-theme="studio-dark">
             <div class="slide-header">
               <h1 class="slide-title" id="slide-title">
@@ -404,7 +406,21 @@
 
         <aside class="right-panel">
           <div class="field-list">
-            <div class="section-label">VOICE CUES ON THIS SLIDE</div>
+            <div class="cues-header-row">
+              <div class="section-label">VOICE CUES ON THIS SLIDE</div>
+              <button
+                class="guides-toggle-btn is-active"
+                id="btn-toggle-guides"
+                type="button"
+                title="Show or hide filter guides on the slide"
+              >
+                <svg class="guides-eye-svg" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M1.5 8C3.2 4.8 5.4 3.5 8 3.5C10.6 3.5 12.8 4.8 14.5 8C12.8 11.2 10.6 12.5 8 12.5C5.4 12.5 3.2 11.2 1.5 8Z" />
+                  <circle cx="8" cy="8" r="2.1" />
+                </svg>
+                <span id="guides-toggle-label">Guides</span>
+              </button>
+            </div>
             <div class="target-pills" id="target-pills"></div>
 
             <!-- Interactive Studio Inspector (shown in EDIT mode) -->

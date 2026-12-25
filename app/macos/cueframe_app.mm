@@ -108,14 +108,14 @@
       [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"examples"];
   NSString* srcExamples =
       [fm fileExistsAtPath:[bundledExamples
-                               stringByAppendingPathComponent:@"hpc_strong_scaling.deck.json"]]
+                               stringByAppendingPathComponent:@"cueframe_showcase_demo.deck.json"]]
           ? bundledExamples
           : @CUEFRAME_DEFAULT_EXAMPLES_DIR;
 
-  NSString* starterDeck = [workspaceDir stringByAppendingPathComponent:@"hpc_strong_scaling.cfm"];
+  NSString* starterDeck = [workspaceDir stringByAppendingPathComponent:@"cueframe_showcase_demo.cfm"];
   if (![fm fileExistsAtPath:starterDeck]) {
     NSString* srcDeck =
-        [srcExamples stringByAppendingPathComponent:@"hpc_strong_scaling.deck.json"];
+        [srcExamples stringByAppendingPathComponent:@"cueframe_showcase_demo.deck.json"];
     if ([fm fileExistsAtPath:srcDeck]) {
       [fm copyItemAtPath:srcDeck toPath:starterDeck error:nil];
     }
@@ -123,8 +123,21 @@
   for (NSString* sub in @[ @"benchmarks", @"slides" ]) {
     NSString* dstSub = [workspaceDir stringByAppendingPathComponent:sub];
     NSString* srcSub = [srcExamples stringByAppendingPathComponent:sub];
-    if (![fm fileExistsAtPath:dstSub] && [fm fileExistsAtPath:srcSub]) {
+    if (![fm fileExistsAtPath:srcSub]) {
+      continue;
+    }
+    if (![fm fileExistsAtPath:dstSub]) {
       [fm copyItemAtPath:srcSub toPath:dstSub error:nil];
+    } else {
+      // Merge any newly added starter assets without overwriting existing user files
+      NSArray<NSString*>* items = [fm contentsOfDirectoryAtPath:srcSub error:nil];
+      for (NSString* item in items) {
+        NSString* srcItem = [srcSub stringByAppendingPathComponent:item];
+        NSString* dstItem = [dstSub stringByAppendingPathComponent:item];
+        if (![fm fileExistsAtPath:dstItem]) {
+          [fm copyItemAtPath:srcItem toPath:dstItem error:nil];
+        }
+      }
     }
   }
   if ([fm fileExistsAtPath:starterDeck]) {
@@ -140,12 +153,12 @@
   }
   NSString* bundled =
       [[[NSBundle mainBundle] resourcePath]
-          stringByAppendingPathComponent:@"examples/hpc_strong_scaling.deck.json"];
+          stringByAppendingPathComponent:@"examples/cueframe_showcase_demo.deck.json"];
   if ([[NSFileManager defaultManager] fileExistsAtPath:bundled]) {
     return bundled;
   }
   NSString* devDeck =
-      [@CUEFRAME_DEFAULT_EXAMPLES_DIR stringByAppendingPathComponent:@"hpc_strong_scaling.deck.json"];
+      [@CUEFRAME_DEFAULT_EXAMPLES_DIR stringByAppendingPathComponent:@"cueframe_showcase_demo.deck.json"];
   return devDeck;
 }
 
@@ -544,11 +557,17 @@
 
 - (void)menuModePresenter:(id)sender {
   (void)sender;
+  if (self.mainWindow != nil && self.mainWebView != nil) {
+    [self.mainWindow makeFirstResponder:self.mainWebView];
+  }
   [self evalMainJS:@"window.CueframeAppBridge && window.CueframeAppBridge.setMode('presenter');"];
 }
 
 - (void)menuModeStage:(id)sender {
   (void)sender;
+  if (self.mainWindow != nil && self.mainWebView != nil) {
+    [self.mainWindow makeFirstResponder:self.mainWebView];
+  }
   [self evalMainJS:@"window.CueframeAppBridge && window.CueframeAppBridge.setMode('stage');"];
 }
 
@@ -606,6 +625,9 @@
   }
   if (self.mainWindow != nil) {
     [self.mainWindow makeKeyAndOrderFront:nil];
+    if (self.mainWebView != nil) {
+      [self.mainWindow makeFirstResponder:self.mainWebView];
+    }
   }
   [self evalMainJS:
             @"window.CueframeAppBridge && window.CueframeAppBridge.setPresenting(false, 'edit');"];
@@ -637,9 +659,11 @@
     if ([sid isKindOfClass:[NSString class]] && sid.length > 0) {
       self.lastKnownSlideId = sid;
     }
-    NSString* mode = dict[@"mode"];
-    if ([mode isKindOfClass:[NSString class]] && mode.length > 0) {
-      self.lastKnownMode = mode;
+    if (message.webView != self.stageWebView) {
+      NSString* mode = dict[@"mode"];
+      if ([mode isKindOfClass:[NSString class]] && mode.length > 0) {
+        self.lastKnownMode = mode;
+      }
     }
     NSNumber* pres = dict[@"presenting"];
     if ([pres isKindOfClass:[NSNumber class]]) {
@@ -695,11 +719,29 @@
   [win orderFront:nil];
   if (self.mainWindow != nil) {
     [self.mainWindow makeKeyAndOrderFront:nil];
+    if (self.mainWebView != nil) {
+      [self.mainWindow makeFirstResponder:self.mainWebView];
+    }
   }
 
   // Auto-switch main MacBook window to Presenter mode for dual-monitor talks!
   [self evalMainJS:
             @"window.CueframeAppBridge && window.CueframeAppBridge.setPresenting(true, 'presenter');"];
+}
+
+- (void)windowDidEnterFullScreen:(NSNotification*)notification {
+  if (notification.object == self.mainWindow && self.mainWebView != nil) {
+    [self.mainWindow makeFirstResponder:self.mainWebView];
+  }
+}
+
+- (void)windowDidExitFullScreen:(NSNotification*)notification {
+  if (notification.object == self.mainWindow && self.isPresentingSession &&
+      self.stageWindow == nil) {
+    self.isPresentingSession = NO;
+    [self evalMainJS:
+              @"window.CueframeAppBridge && window.CueframeAppBridge.setPresenting(false, 'edit');"];
+  }
 }
 
 - (void)windowWillClose:(NSNotification*)notification {
@@ -796,6 +838,7 @@
   win.backgroundColor = [NSColor colorWithRed:0.035 green:0.035 blue:0.043 alpha:1.0];
   win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
   win.titlebarAppearsTransparent = YES;
+  win.delegate = self;
   [win center];
 
   WKWebViewConfiguration* cfg = [[WKWebViewConfiguration alloc] init];

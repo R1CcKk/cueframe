@@ -27,6 +27,9 @@
       "type": "string",
       "enum": ["en", "it", "mixed"]
     },
+    "import_meta": {
+      "type": "object"
+    },
     "slides": {
       "type": "array",
       "minItems": 1,
@@ -34,6 +37,49 @@
     }
   },
   "$defs": {
+    "region": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "w", "h"],
+      "properties": {
+        "x": { "type": "number", "minimum": 0, "maximum": 1 },
+        "y": { "type": "number", "minimum": 0, "maximum": 1 },
+        "w": { "type": "number", "minimum": 0.01, "maximum": 1 },
+        "h": { "type": "number", "minimum": 0.01, "maximum": 1 }
+      }
+    },
+    "inline_chart": {
+      "type": "object",
+      "required": ["region", "values"],
+      "properties": {
+        "chart_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "kind": { "type": "string", "enum": ["bar", "bar_col", "line"] },
+        "chart_kind": { "type": "string", "enum": ["bar", "bar_col", "line"] },
+        "region": { "$ref": "#/$defs/region" },
+        "plot_region": { "$ref": "#/$defs/region" },
+        "bg_color": { "type": "string" },
+        "grid_color": { "type": "string" },
+        "axis_color": { "type": "string" },
+        "default_color": { "type": "string" },
+        "y_min": { "type": "number" },
+        "y_max": { "type": "number" },
+        "major_unit": { "type": "number" },
+        "gap_width": { "type": "number" },
+        "start_empty": { "type": "boolean" },
+        "categories": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "values": {
+          "type": "array",
+          "items": { "type": "number" }
+        },
+        "colors": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
     "slide": {
       "type": "object",
       "additionalProperties": false,
@@ -107,6 +153,15 @@
             }
           }
         },
+        "inline_chart": { "$ref": "#/$defs/inline_chart" },
+        "inline_charts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/inline_chart" }
+        },
+        "detected_charts": {
+          "type": "array",
+          "items": { "type": "object" }
+        },
         "targets": {
           "type": "array",
           "items": { "$ref": "#/$defs/target" }
@@ -158,9 +213,15 @@
           "enum": [
             "spotlight",
             "zoom",
+            "multi_focus",
+            "reveal_curtain",
+            "term_highlight",
+            "node_pulse",
             "isolate_series",
             "trace_segment",
             "callout_delta",
+            "threshold_line",
+            "delta_bracket",
             "flow_path",
             "callout",
             "next_slide",
@@ -174,13 +235,22 @@
           "items": { "type": "integer", "minimum": 1 }
         },
         "series": { "type": "string" },
+        "chart_id": { "type": "string", "minLength": 1, "maxLength": 64 },
         "x_range": {
           "type": "array",
           "minItems": 2,
           "maxItems": 2,
           "items": { "type": "string", "minLength": 1, "maxLength": 40 }
         },
+        "selected_bars": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 40 }
+        },
         "callout_x": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "threshold_y": { "type": "number" },
+        "caption": { "type": "string", "maxLength": 120 },
+        "accent_color": { "type": "string", "maxLength": 32 },
+        "mask_color": { "type": "string", "maxLength": 32 },
         "linked_targets": {
           "type": "array",
           "maxItems": 6,
@@ -202,17 +272,15 @@
         },
         "zoom": { "type": "number", "minimum": 1.0, "maximum": 3.0, "default": 1.12 },
         "dim_others": { "type": "number", "minimum": 0.05, "maximum": 1.0, "default": 0.25 },
-        "duration_ms": { "type": "integer", "minimum": 80, "maximum": 1200, "default": 240 },
-        "region": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["x", "y", "w", "h"],
-          "properties": {
-            "x": { "type": "number", "minimum": 0, "maximum": 1 },
-            "y": { "type": "number", "minimum": 0, "maximum": 1 },
-            "w": { "type": "number", "minimum": 0.01, "maximum": 1 },
-            "h": { "type": "number", "minimum": 0.01, "maximum": 1 }
-          }
+        "dim_opacity": { "type": "number", "minimum": 0.0, "maximum": 0.85, "default": 0.36 },
+        "feather": { "type": "number", "minimum": 0, "maximum": 36, "default": 14 },
+        "duration_ms": { "type": "integer", "minimum": 80, "maximum": 1200, "default": 340 },
+        "region": { "$ref": "#/$defs/region" },
+        "regions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": { "$ref": "#/$defs/region" }
         }
       }
     }

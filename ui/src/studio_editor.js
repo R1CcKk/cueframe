@@ -553,7 +553,7 @@
             }
             toolGuideBarEl.classList.remove("is-hidden");
           }
-          setStatus(guideCopy[tool]);
+          setStatus("Press Esc to exit tool");
         } else {
           if (toolGuideBarEl) {
             toolGuideBarEl.classList.add("is-hidden");
@@ -1109,6 +1109,9 @@
             setStatus(`Import error: ${data.error || resp.status}`);
             return;
           }
+          if (typeof ctx.bumpAssetRev === "function") {
+            ctx.bumpAssetRev();
+          }
 
           const deck = ctx.getDeck();
           if ((data.kind === "pdf" || data.kind === "pptx") && Array.isArray(data.slides)) {
@@ -1606,6 +1609,9 @@
           if (!resp.ok || !data.ok || !Array.isArray(data.slides)) {
             setStatus(`Update Deck error: ${data.error || resp.status}`);
             return;
+          }
+          if (typeof ctx.bumpAssetRev === "function") {
+            ctx.bumpAssetRev();
           }
           const plan = computeDeckUpdatePlan(ctx.getDeck(), data);
           openUpdateDeckModal(plan, file.name);

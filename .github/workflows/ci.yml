@@ -1,0 +1,42 @@
+name: CI (macOS Apple Silicon)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake (Static Standalone + Tests + Werror)
+        run: |
+          cmake -S . -B build/ci \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+            -DCUEFRAME_STANDALONE_STATIC=ON \
+            -DCUEFRAME_BUILD_TESTS=ON \
+            -DCUEFRAME_WERROR=ON
+
+      - name: Build engine, macOS app, and unit tests
+        run: cmake --build build/ci --target cueframe_cli Cueframe cueframe_tests -j 4
+
+      - name: Run C++20 unit and replay suite
+        run: ctest --test-dir build/ci --output-on-failure
+
+      - name: Verify example decks preflight
+        run: |
+          ./build/ci/cueframe_cli --preflight examples/cueframe_showcase_demo.deck.json
+          ./build/ci/cueframe_cli --preflight examples/hpc_strong_scaling.deck.json
+          ./build/ci/cueframe_cli --preflight examples/gpu_bottleneck.deck.json
+          ./build/ci/cueframe_cli --preflight examples/canva_architecture_pdf.deck.json
+
+      - name: Run UI logic & CSP test suite
+        run: node ui/tests/test_ui_logic.mjs

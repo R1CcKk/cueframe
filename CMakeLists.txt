@@ -6,7 +6,7 @@ if(APPLE)
   endif()
   project(
     cueframe
-    VERSION 0.1.0
+    VERSION 0.3.0
     DESCRIPTION "Local-first ultra-low-latency voice-directed presentation engine"
     LANGUAGES C CXX OBJC OBJCXX
   )
@@ -16,7 +16,7 @@ if(APPLE)
 else()
   project(
     cueframe
-    VERSION 0.1.0
+    VERSION 0.3.0
     DESCRIPTION "Local-first ultra-low-latency voice-directed presentation engine"
     LANGUAGES C CXX
   )
@@ -79,7 +79,7 @@ if(CUEFRAME_STANDALONE_STATIC)
     add_compile_options(-mcpu=apple-m1)
   endif()
 
-  set(SIMDJSON_JUST_LIBRARY ON CACHE BOOL "" FORCE)
+  set(SIMDJSON_DEVELOPER_MODE OFF CACHE BOOL "" FORCE)
   FetchContent_Declare(
     simdjson
     GIT_REPOSITORY https://github.com/simdjson/simdjson.git
@@ -228,6 +228,8 @@ if(APPLE)
     Cueframe
     PROPERTIES
       MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/app/macos/Info.plist.in"
+      MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+      MACOSX_BUNDLE_BUNDLE_VERSION "4"
   )
   target_compile_definitions(
     Cueframe

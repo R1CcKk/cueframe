@@ -1,20 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Installs whisper-cpp (MIT license, Apple Silicon Metal GPU accelerated) via Homebrew
-# and downloads the official multilingual ggml-base.bin model (EN + IT, ~141 MB) into models/.
+# Downloads the official MIT-licensed multilingual ggml-base.bin model (EN + IT, ~141 MB)
+# into models/ and verifies its pinned SHA-256 digest.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODEL_DIR="${ROOT_DIR}/models"
 MODEL_PATH="${MODEL_DIR}/ggml-base.bin"
 MODEL_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin"
+EXPECTED_SHA256="60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
 
-echo "[Cueframe] Checking Homebrew whisper-cpp..."
-if ! brew list whisper-cpp >/dev/null 2>&1; then
-  brew install whisper-cpp
-else
-  echo "[Cueframe] whisper-cpp already installed."
-fi
+verify_sha256() {
+  local actual
+  actual="$(shasum -a 256 "${MODEL_PATH}" | awk '{print $1}')"
+  if [[ "${actual}" != "${EXPECTED_SHA256}" ]]; then
+    echo "ERROR: SHA-256 mismatch for ${MODEL_PATH}!"
+    echo "  Expected: ${EXPECTED_SHA256}"
+    echo "  Actual  : ${actual}"
+    rm -f "${MODEL_PATH}"
+    exit 1
+  fi
+  echo "[Cueframe] Verified SHA-256: ${actual}"
+}
 
 mkdir -p "${MODEL_DIR}"
 if [[ ! -f "${MODEL_PATH}" ]]; then
@@ -23,7 +30,8 @@ if [[ ! -f "${MODEL_PATH}" ]]; then
 else
   echo "[Cueframe] Model already present at ${MODEL_PATH}"
 fi
+verify_sha256
 
-echo "[Cueframe] Done! Rebuild Cueframe to enable --asr whisper:"
-echo "  cmake --preset release-m2 && cmake --build --preset release-m2 -j 8"
-echo "  ./build/release-m2/cueframe_cli --live examples/hpc_strong_scaling.deck.json --asr whisper --lang en"
+echo "[Cueframe] Done! Package or run Cueframe:"
+echo "  bash scripts/package_macos_app.sh"
+echo "  ./build/standalone-arm64/cueframe_cli --live examples/cueframe_showcase_demo.deck.json --asr whisper --lang en"
