@@ -1243,7 +1243,12 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
       }
 
       const auto m0 = std::chrono::steady_clock::now();
-      auto decision = matcher.evaluate(short_win, med_win);
+      // Match the current utterance first so stale words from a previously triggered cue never
+      // tie against the new trigger; fall back to the rolling buffer for cross-utterance paraphrases.
+      auto decision = matcher.evaluate(tail_words(tok.text, 8U), tok.text);
+      if (decision.target_id.empty()) {
+        decision = matcher.evaluate(short_win, med_win);
+      }
       // N-best rescue: if the top-1 transcript is rejected, try Apple's alternative hypotheses.
       if (decision.target_id.empty()) {
         for (const std::string& alt : tok.alternatives) {
@@ -1271,6 +1276,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
                                                   now_ms, decision.margin_over_runner_up, e2e_ms));
 
       if (update.changed) {
+        transcript_buf.clear();
         navigator.on_target_visited(update.active_target_id);
         const std::string_view src =
             (decision.source == cueframe::nlp::MatchSource::kLexical) ? "lexical" : "semantic";

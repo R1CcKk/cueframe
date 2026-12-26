@@ -81,6 +81,19 @@ CUEFRAME_TEST(matcher_lexical_fuzzy_paraphrase_and_background_rejection) {
       "every thread pauses and waits",
       "good morning everyone welcome to my presentation today we check how every thread pauses and waits");
   CF_REQUIRE_EQ(undiluted.target_id, std::string("code-sync-barrier"));
+
+  // 8. Sequential cues in the same rolling window: newer disjoint cue wins immediately on 1st try
+  // instead of tying 1.00 vs 1.00 against the older cue.
+  const auto back_to_back = matcher.evaluate("syncthreads tail latency", "syncthreads tail latency");
+  CF_REQUIRE_EQ(back_to_back.target_id, std::string("chart-a100-spike"));
+  CF_REQUIRE(back_to_back.source == cueframe::nlp::MatchSource::kLexical);
+  CF_REQUIRE(back_to_back.confidence >= 0.99F);
+  CF_REQUIRE(back_to_back.margin_over_runner_up >= 0.50F);
+
+  const auto same_sentence =
+      matcher.evaluate("after syncthreads look at firmware lead", "");
+  CF_REQUIRE_EQ(same_sentence.target_id, std::string("person-marco"));
+  CF_REQUIRE(same_sentence.confidence >= 0.99F);
 }
 
 CUEFRAME_TEST(state_machine_hysteresis_cooldown_freeze_and_manual_override) {

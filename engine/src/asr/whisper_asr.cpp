@@ -44,6 +44,20 @@ float compute_rms(std::span<const float> pcm) noexcept {
   return static_cast<float>(std::sqrt(sum_sq / static_cast<double>(pcm.size())));
 }
 
+// Peak 40 ms chunk RMS so trailing pause silence never dilutes a short spoken cue below threshold.
+float compute_peak_chunk_rms(std::span<const float> pcm) noexcept {
+  if (pcm.empty()) {
+    return 0.0F;
+  }
+  constexpr std::size_t kFrame = 640U;
+  float peak = 0.0F;
+  for (std::size_t off = 0U; off < pcm.size(); off += kFrame) {
+    const std::size_t n = std::min(kFrame, pcm.size() - off);
+    peak = std::max(peak, compute_rms(pcm.subspan(off, n)));
+  }
+  return peak;
+}
+
 std::string normalize_whisper_lang(std::string_view locale_or_lang) {
   if (locale_or_lang.empty() || locale_or_lang == "auto" || locale_or_lang == "mixed") {
     return "auto";
@@ -311,8 +325,9 @@ struct WhisperStreamingAsr::Impl {
         }
       }
 
-      const float min_win_rms = std::max(0.004F, voice_rms_threshold.load(std::memory_order_relaxed) * 0.72F);
-      if (compute_rms(pcm_copy) < min_win_rms) {
+      const float min_win_rms =
+          std::max(0.004F, voice_rms_threshold.load(std::memory_order_relaxed) * 0.72F);
+      if (compute_peak_chunk_rms(pcm_copy) < min_win_rms) {
         if (finalize_utterance) {
           std::lock_guard<std::mutex> lock(mtx);
           if (reset_generation == gen_copy) {
@@ -320,6 +335,24 @@ struct WhisperStreamingAsr::Impl {
           }
         }
         continue;
+      }
+
+      // Trim excess trailing silence beyond 120 ms on finalized utterances so Whisper does not
+      // inflate no_speech_prob on short 1-2 word cues followed by the 460 ms pause window.
+      if (finalize_utterance && pcm_copy.size() > kMinDecodeSamples) {
+        constexpr std::size_t kFrame = 640U;
+        constexpr std::size_t kTailPad = 1920U; // 120 ms @ 16 kHz
+        std::size_t last_active_end = pcm_copy.size();
+        for (std::size_t end = pcm_copy.size(); end >= kFrame; end -= kFrame) {
+          if (compute_rms(std::span<const float>(pcm_copy.data() + (end - kFrame), kFrame)) >=
+              min_win_rms * 0.65F) {
+            last_active_end = end;
+            break;
+          }
+        }
+        const std::size_t trimmed_sz =
+            std::max(kMinDecodeSamples, std::min(pcm_copy.size(), last_active_end + kTailPad));
+        pcm_copy.resize(trimmed_sz);
       }
 
       std::string text = run_whisper_decode(pcm_copy, prompt_copy, lang_copy);

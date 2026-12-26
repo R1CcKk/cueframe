@@ -299,39 +299,42 @@ std::vector<std::string> extract_digit_runs(std::string_view sv) {
   return nums;
 }
 
-float best_phrase_lexical_score(std::string_view normalized_window,
-                                const std::vector<std::string>& window_words,
-                                std::string_view normalized_trigger,
-                                std::string_view phonetic_trigger) {
-  if (normalized_trigger.empty() || normalized_window.empty()) {
-    return 0.0F;
-  }
+struct LexicalMatch {
+  float score{0.0F};
+  std::size_t start_word{0U};
+  std::size_t end_word{0U}; // exclusive
+};
 
-  // Exact substring match on word boundaries.
-  const std::size_t pos = normalized_window.find(normalized_trigger);
-  if (pos != std::string_view::npos) {
-    const bool left_ok = (pos == 0U) || (normalized_window[pos - 1U] == ' ');
-    const std::size_t end_pos = pos + normalized_trigger.size();
-    const bool right_ok =
-        (end_pos == normalized_window.size()) || (normalized_window[end_pos] == ' ');
-    if (left_ok && right_ok) {
-      return 1.0F;
-    }
+LexicalMatch best_phrase_lexical_score(std::string_view normalized_window,
+                                       const std::vector<std::string>& window_words,
+                                       std::string_view normalized_trigger,
+                                       std::string_view phonetic_trigger) {
+  LexicalMatch best;
+  if (normalized_trigger.empty() || normalized_window.empty() || window_words.empty()) {
+    return best;
   }
 
   const std::vector<std::string> trig_words = split_words(normalized_trigger);
   const std::size_t span_len = trig_words.size();
-  if (span_len == 0U || window_words.empty()) {
-    return 0.0F;
+  if (span_len == 0U) {
+    return best;
   }
 
   const std::string compact_trigger = strip_spaces(normalized_trigger);
   const std::vector<std::string> trig_nums = extract_digit_runs(normalized_trigger);
-  float best = 0.0F;
+
+  auto record = [&](float score, std::size_t start_w, std::size_t end_w) {
+    if (score > best.score + 1e-4F ||
+        (std::fabs(score - best.score) <= 1e-4F && end_w > best.end_word)) {
+      best.score = score;
+      best.start_word = start_w;
+      best.end_word = end_w;
+    }
+  };
 
   // Check spans from max(1, span_len - 1) up to (span_len + 2) so both split words ("true put"
   // for "throughput") and merged words ("allreduce" for "all reduce") match orthographically and
-  // phonetically.
+  // phonetically, while recording the most recent matching word span [start_word, end_word).
   const std::size_t min_k =
       std::min((span_len > 1U) ? (span_len - 1U) : 1U, window_words.size());
   const std::size_t max_k = std::min(span_len + 2U, window_words.size());
@@ -359,22 +362,31 @@ float best_phrase_lexical_score(std::string_view normalized_window,
         continue;
       }
 
+      float span_score = 0.0F;
       if (k == span_len) {
-        best = std::max(best, normalized_edit_similarity(candidate, normalized_trigger));
+        if (candidate == normalized_trigger) {
+          span_score = 1.0F;
+        } else {
+          span_score = std::max(span_score, normalized_edit_similarity(candidate, normalized_trigger));
+        }
       }
-      if (compact_trigger.size() >= 3U) {
+      if (span_score < 1.0F && compact_trigger.size() >= 3U) {
         if (compact_candidate == compact_trigger) {
-          return 1.0F;
+          span_score = 1.0F;
+        } else {
+          span_score =
+              std::max(span_score, normalized_edit_similarity(compact_candidate, compact_trigger));
+          // Phonetic accent-invariant matching ("true put" == "throughput", "jam" == "gemm",
+          // "envy link" == "nvlink", "infinite band" ~= "infiniband").
+          if (!phonetic_trigger.empty()) {
+            const std::string phonetic_cand = build_phonetic_skeleton_compact(compact_candidate);
+            (void)phonetic_trig_matches(phonetic_cand, phonetic_trigger, compact_candidate.size(),
+                                        compact_trigger.size(), span_score);
+          }
         }
-        best = std::max(best, normalized_edit_similarity(compact_candidate, compact_trigger));
-
-        // Phonetic accent-invariant matching ("true put" == "throughput", "jam" == "gemm",
-        // "envy link" == "nvlink", "infinite band" ~= "infiniband").
-        if (!phonetic_trigger.empty()) {
-          const std::string phonetic_cand = build_phonetic_skeleton_compact(compact_candidate);
-          (void)phonetic_trig_matches(phonetic_cand, phonetic_trigger, compact_candidate.size(),
-                                      compact_trigger.size(), best);
-        }
+      }
+      if (span_score > 0.0F) {
+        record(span_score, i, i + k);
       }
     }
   }
@@ -519,37 +531,79 @@ MatchDecision HybridSlideMatcher::evaluate(std::string_view short_window,
   const std::string norm_short = normalize_text(short_window);
   const std::vector<std::string> short_words = split_words(norm_short);
 
-  // Level 1: Lexical & fuzzy fast path (< 0.5 ms).
-  float best_lex = 0.0F;
-  float second_lex = 0.0F;
-  std::size_t best_lex_idx = 0U;
+  // Level 1: Lexical & fuzzy fast path (< 0.5 ms), recency-aware for sequential cues.
+  std::vector<LexicalMatch> lex_matches(indexed_.size());
+  std::size_t latest_strong_start = 0U;
+  bool any_strong = false;
 
   for (std::size_t idx = 0U; idx < indexed_.size(); ++idx) {
-    float score = 0.0F;
+    LexicalMatch best_for_target;
     const auto& trigs = indexed_[idx].normalized_triggers;
     const auto& ptrigs = indexed_[idx].phonetic_triggers;
     for (std::size_t ti = 0U; ti < trigs.size(); ++ti) {
-      const std::string_view pt = (ti < ptrigs.size()) ? std::string_view(ptrigs[ti]) : std::string_view{};
-      score = std::max(score, best_phrase_lexical_score(norm_short, short_words, trigs[ti], pt));
+      const std::string_view pt =
+          (ti < ptrigs.size()) ? std::string_view(ptrigs[ti]) : std::string_view{};
+      const LexicalMatch m = best_phrase_lexical_score(norm_short, short_words, trigs[ti], pt);
+      if (m.score > best_for_target.score + 1e-4F ||
+          (std::fabs(m.score - best_for_target.score) <= 1e-4F &&
+           m.end_word > best_for_target.end_word)) {
+        best_for_target = m;
+      }
     }
-    if (score > best_lex) {
-      second_lex = best_lex;
-      best_lex = score;
-      best_lex_idx = idx;
-    } else if (score > second_lex) {
-      second_lex = score;
+    lex_matches[idx] = best_for_target;
+    if (best_for_target.score >= config_.lexical_min_score) {
+      if (!any_strong || best_for_target.start_word > latest_strong_start) {
+        latest_strong_start = best_for_target.start_word;
+      }
+      any_strong = true;
     }
   }
 
-  const float lex_margin = best_lex - second_lex;
-  if (best_lex >= config_.lexical_min_score &&
-      (indexed_.size() == 1U || lex_margin >= config_.min_separation_margin)) {
-    return MatchDecision{
-        .target_id = indexed_[best_lex_idx].id,
-        .confidence = best_lex,
-        .margin_over_runner_up = lex_margin,
-        .source = MatchSource::kLexical,
-    };
+  if (any_strong) {
+    // Disjoint earlier cues in the same rolling window (e.g. "coreaudio metal gpu") are superseded
+    // by the most recent spoken cue, while overlapping triggers still compete for margin.
+    float best_lex = 0.0F;
+    std::size_t best_lex_idx = 0U;
+    std::size_t best_lex_end = 0U;
+    for (std::size_t idx = 0U; idx < lex_matches.size(); ++idx) {
+      const LexicalMatch& m = lex_matches[idx];
+      if (m.score < config_.lexical_min_score) {
+        continue;
+      }
+      if (m.end_word <= latest_strong_start) {
+        continue;
+      }
+      if (m.score > best_lex + 1e-4F ||
+          (std::fabs(m.score - best_lex) <= 1e-4F && m.end_word > best_lex_end)) {
+        best_lex = m.score;
+        best_lex_idx = idx;
+        best_lex_end = m.end_word;
+      }
+    }
+
+    float second_lex = 0.0F;
+    const std::size_t win_start = lex_matches[best_lex_idx].start_word;
+    for (std::size_t idx = 0U; idx < lex_matches.size(); ++idx) {
+      if (idx == best_lex_idx) {
+        continue;
+      }
+      // Ignore strictly earlier, non-overlapping cues so moving from Cue 1 -> Cue 2 never ties.
+      if (lex_matches[idx].end_word > 0U && lex_matches[idx].end_word <= win_start) {
+        continue;
+      }
+      second_lex = std::max(second_lex, lex_matches[idx].score);
+    }
+
+    const float lex_margin = best_lex - second_lex;
+    if (best_lex >= config_.lexical_min_score &&
+        (indexed_.size() == 1U || lex_margin >= config_.min_separation_margin)) {
+      return MatchDecision{
+          .target_id = indexed_[best_lex_idx].id,
+          .confidence = best_lex,
+          .margin_over_runner_up = lex_margin,
+          .source = MatchSource::kLexical,
+      };
+    }
   }
 
   // Level 2: Multi-prototype semantic matching + Hard Negative penalty + Open-Set rejection.
