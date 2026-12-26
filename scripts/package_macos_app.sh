@@ -71,11 +71,17 @@ fi
 UI_TREE_SHA256="$(cd "${RES_DIR}/ui" && find . -type f | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256 | awk '{print $1}')"
 echo "  [OK] UI revision parity verified (tree SHA-256: ${UI_TREE_SHA256})"
 
-# Embed git commit provenance directly into Info.plist and UI revision metadata
+# Embed git commit provenance and exact release tag (if tagged) into Info.plist
+RELEASE_TAG="${CUEFRAME_RELEASE_TAG:-$(git -C "${ROOT_DIR}" describe --tags --exact-match 2>/dev/null || true)}"
+RELEASE_VERSION="${RELEASE_TAG#v}"
 /usr/libexec/PlistBuddy -c "Delete :CueframeGitCommit" "${PLIST_PATH}" >/dev/null 2>&1 || true
 /usr/libexec/PlistBuddy -c "Add :CueframeGitCommit string ${GIT_COMMIT_FULL}" "${PLIST_PATH}"
 /usr/libexec/PlistBuddy -c "Delete :CueframeUITreeSHA256" "${PLIST_PATH}" >/dev/null 2>&1 || true
 /usr/libexec/PlistBuddy -c "Add :CueframeUITreeSHA256 string ${UI_TREE_SHA256}" "${PLIST_PATH}"
+if [[ -n "${RELEASE_VERSION}" ]]; then
+  /usr/libexec/PlistBuddy -c "Delete :CueframeReleaseVersion" "${PLIST_PATH}" >/dev/null 2>&1 || true
+  /usr/libexec/PlistBuddy -c "Add :CueframeReleaseVersion string ${RELEASE_VERSION}" "${PLIST_PATH}"
+fi
 
 cat > "${RES_DIR}/ui/build_revision.json" <<EOF
 {

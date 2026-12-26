@@ -2750,8 +2750,56 @@ window.__cfMaybeStartFirstLaunchTour = () => {
   if (tourCtrl) tourCtrl.maybeAutoStart();
 };
 
+const hubUpdateCardEl = document.getElementById("hub-update-card");
+const hubUpdateDotEl = document.getElementById("hub-update-dot");
+const hubUpdateTitleEl = document.getElementById("hub-update-title");
+const hubUpdateSubEl = document.getElementById("hub-update-sub");
+let hasAvailableAppUpdate = false;
+
+function renderAppUpdateStatus(info) {
+  if (!info || !hubUpdateTitleEl || !hubUpdateSubEl) return;
+  const isAvail = info.status === "update_available" && Boolean(info.latest);
+  hasAvailableAppUpdate = isAvail;
+  const curRaw = String(info.current || "0.3.0");
+  const curDisplay = curRaw.startsWith("v") ? curRaw : `v${curRaw}`;
+  if (hubUpdateCardEl) {
+    hubUpdateCardEl.classList.toggle("is-update-available", isAvail);
+    hubUpdateCardEl.title = isAvail ? `Open GitHub Releases (${info.latest})` : "";
+  }
+  if (hubUpdateDotEl) {
+    hubUpdateDotEl.classList.toggle("is-update-available", isAvail);
+    hubUpdateDotEl.classList.toggle("is-up-to-date", !isAvail);
+  }
+  hubUpdateTitleEl.textContent = isAvail ? "Update available" : "Up to date";
+  hubUpdateSubEl.textContent = isAvail ? `${info.latest} →` : curDisplay;
+}
+
+if (hubUpdateCardEl) {
+  hubUpdateCardEl.addEventListener("click", () => {
+    if (!hasAvailableAppUpdate) return;
+    const nativeHost =
+      window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cueframeHost;
+    if (nativeHost) {
+      try {
+        nativeHost.postMessage({ action: "open_update_url" });
+      } catch (_) {}
+    }
+  });
+}
+
 rebuildSlideDom();
 initLiveBridge();
+
+// Ask native macOS shell for current version / update status on boot
+if (
+  window.webkit &&
+  window.webkit.messageHandlers &&
+  window.webkit.messageHandlers.cueframeHost
+) {
+  try {
+    window.webkit.messageHandlers.cueframeHost.postMessage({ action: "request_update_status" });
+  } catch (_) {}
+}
 
 // Expose clean native macOS menu bar hooks for Cueframe.app WKWebView bridge
 window.CueframeAppBridge = {
@@ -2783,5 +2831,8 @@ window.CueframeAppBridge = {
   },
   toggleFreeze() {
     toggleFreeze();
+  },
+  setUpdateStatus(info) {
+    renderAppUpdateStatus(info);
   },
 };

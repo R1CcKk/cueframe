@@ -7,9 +7,121 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
 
+#include <cctype>
 #include <csignal>
 #include <filesystem>
 #include <string>
+#include <vector>
+
+namespace {
+
+struct SemVer {
+  int major{0};
+  int minor{0};
+  int patch{0};
+  std::string prerelease; // empty means stable release (ranks higher than any prerelease)
+  bool valid{false};
+};
+
+SemVer parse_semver(const std::string& raw) {
+  SemVer sv;
+  std::size_t start = 0U;
+  while (start < raw.size() && (raw[start] == 'v' || raw[start] == 'V' || raw[start] == ' ')) {
+    ++start;
+  }
+  const std::string s = raw.substr(start);
+  if (s.empty() || !std::isdigit(static_cast<unsigned char>(s[0]))) {
+    return sv;
+  }
+  const std::size_t dash = s.find('-');
+  const std::string core = (dash == std::string::npos) ? s : s.substr(0U, dash);
+  if (dash != std::string::npos && dash + 1U < s.size()) {
+    sv.prerelease = s.substr(dash + 1U);
+  }
+  std::vector<int> parts;
+  std::size_t pos = 0U;
+  while (pos < core.size()) {
+    const std::size_t dot = core.find('.', pos);
+    const std::string seg =
+        (dot == std::string::npos) ? core.substr(pos) : core.substr(pos, dot - pos);
+    if (seg.empty()) {
+      return sv;
+    }
+    int val = 0;
+    for (char c : seg) {
+      if (!std::isdigit(static_cast<unsigned char>(c))) {
+        return sv;
+      }
+      val = val * 10 + (c - '0');
+    }
+    parts.push_back(val);
+    if (dot == std::string::npos) {
+      break;
+    }
+    pos = dot + 1U;
+  }
+  if (parts.empty()) {
+    return sv;
+  }
+  sv.major = parts[0];
+  sv.minor = (parts.size() > 1U) ? parts[1] : 0;
+  sv.patch = (parts.size() > 2U) ? parts[2] : 0;
+  sv.valid = true;
+  return sv;
+}
+
+int compare_prerelease(const std::string& a, const std::string& b) {
+  if (a.empty() && b.empty()) return 0;
+  if (a.empty()) return 1;  // stable > prerelease
+  if (b.empty()) return -1; // prerelease < stable
+
+  std::size_t ia = 0U;
+  std::size_t ib = 0U;
+  while (ia < a.size() || ib < b.size()) {
+    const std::size_t da = a.find('.', ia);
+    const std::size_t db = b.find('.', ib);
+    const std::string sa = (ia >= a.size())
+                               ? std::string()
+                               : ((da == std::string::npos) ? a.substr(ia) : a.substr(ia, da - ia));
+    const std::string sb = (ib >= b.size())
+                               ? std::string()
+                               : ((db == std::string::npos) ? b.substr(ib) : b.substr(ib, db - ib));
+    if (sa.empty() && !sb.empty()) return -1;
+    if (!sa.empty() && sb.empty()) return 1;
+
+    auto is_num = [](const std::string& x) {
+      if (x.empty()) return false;
+      for (char c : x) {
+        if (!std::isdigit(static_cast<unsigned char>(c))) return false;
+      }
+      return true;
+    };
+    if (is_num(sa) && is_num(sb)) {
+      const int na = std::stoi(sa);
+      const int nb = std::stoi(sb);
+      if (na != nb) return (na < nb) ? -1 : 1;
+    } else if (sa != sb) {
+      return (sa < sb) ? -1 : 1;
+    }
+    ia = (da == std::string::npos) ? a.size() : (da + 1U);
+    ib = (db == std::string::npos) ? b.size() : (db + 1U);
+  }
+  return 0;
+}
+
+bool is_remote_version_newer(const std::string& remote_tag, const std::string& local_ver) {
+  const SemVer r = parse_semver(remote_tag);
+  const SemVer l = parse_semver(local_ver);
+  if (!r.valid || !l.valid) {
+    return false;
+  }
+  if (r.major != l.major) return r.major > l.major;
+  if (r.minor != l.minor) return r.minor > l.minor;
+  if (r.patch != l.patch) return r.patch > l.patch;
+  return compare_prerelease(r.prerelease, l.prerelease) > 0;
+}
+
+} // namespace
 
 #ifndef CUEFRAME_DEFAULT_UI_DIR
 #define CUEFRAME_DEFAULT_UI_DIR ""
@@ -54,11 +166,15 @@
 @property(copy) NSString* pendingOpenDeckPath;
 @property(copy) NSString* lastKnownSlideId;
 @property(copy) NSString* lastKnownMode;
+@property(copy) NSString* updateStatusState;
+@property(copy) NSString* updateRemoteTag;
+@property(copy) NSString* updateReleaseUrl;
 @property(assign) BOOL didFinishLaunching;
 @property(assign) BOOL openInProjectHub;
 @property(assign) BOOL isPresentingSession;
 @property(assign) BOOL isRecoveringEngine;
 @property(assign) BOOL isShuttingDown;
+@property(assign) BOOL isCheckingUpdates;
 @property(assign) NSInteger autoRestartAttempts;
 @end
 
@@ -417,6 +533,9 @@
   [appMenu addItemWithTitle:@"About Cueframe"
                      action:@selector(orderFrontStandardAboutPanel:)
               keyEquivalent:@""];
+  [appMenu addItemWithTitle:@"Check for Updates…"
+                     action:@selector(menuCheckForUpdates:)
+              keyEquivalent:@""];
   [appMenu addItem:[NSMenuItem separatorItem]];
   [appMenu addItemWithTitle:@"Quit Cueframe" action:@selector(terminate:) keyEquivalent:@"q"];
   appItem.submenu = appMenu;
@@ -493,6 +612,234 @@
   [mainMenu addItem:voiceItem];
 
   [NSApp setMainMenu:mainMenu];
+}
+
+- (NSString*)currentAppVersionString {
+  NSDictionary* info = [[NSBundle mainBundle] infoDictionary];
+  NSString* releaseTag = info[@"CueframeReleaseVersion"];
+  if ([releaseTag isKindOfClass:[NSString class]] && releaseTag.length > 0) {
+    return releaseTag;
+  }
+  NSString* shortVer = info[@"CFBundleShortVersionString"];
+  if ([shortVer isKindOfClass:[NSString class]] && shortVer.length > 0) {
+    return shortVer;
+  }
+  return @"0.3.0";
+}
+
+- (void)pushUpdateStatusToWebView {
+  NSString* localVersion = [self currentAppVersionString];
+  NSString* state = (self.updateStatusState != nil) ? self.updateStatusState : @"up_to_date";
+  NSString* remoteTag = (self.updateRemoteTag != nil) ? self.updateRemoteTag : @"";
+  NSDictionary* payload = @{
+    @"status" : state,
+    @"current" : (localVersion != nil) ? localVersion : @"",
+    @"latest" : remoteTag,
+  };
+  NSError* err = nil;
+  NSData* jsonData = [NSJSONSerialization dataWithJSONObject:payload options:0 error:&err];
+  if (err != nil || jsonData == nil) {
+    return;
+  }
+  NSString* jsonStr = [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding];
+  if (jsonStr == nil) {
+    return;
+  }
+  NSString* js = [NSString
+      stringWithFormat:@"window.CueframeAppBridge && window.CueframeAppBridge.setUpdateStatus(%@);",
+                       jsonStr];
+  [self evalMainJS:js];
+}
+
+- (void)loadCachedUpdateStatus {
+  NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
+  NSString* localVersion = [self currentAppVersionString];
+  NSString* cachedTag = [defaults stringForKey:@"CueframeCachedLatestTag"];
+  NSString* cachedUrl = [defaults stringForKey:@"CueframeCachedLatestUrl"];
+  if (cachedTag.length > 0 && cachedUrl.length > 0 &&
+      [cachedUrl hasPrefix:@"https://github.com/R1CcKk/cueframe/releases"] &&
+      is_remote_version_newer(std::string(cachedTag.UTF8String),
+                              std::string(localVersion.UTF8String))) {
+    self.updateStatusState = @"update_available";
+    self.updateRemoteTag = cachedTag;
+    self.updateReleaseUrl = cachedUrl;
+  } else {
+    self.updateStatusState = @"up_to_date";
+    self.updateRemoteTag = @"";
+    self.updateReleaseUrl = @"";
+  }
+}
+
+- (void)menuCheckForUpdates:(id)sender {
+  (void)sender;
+  [self checkForUpdatesUserInitiated:YES];
+}
+
+- (void)checkForUpdatesUserInitiated:(BOOL)userInitiated {
+  if (self.isCheckingUpdates || self.isShuttingDown) {
+    return;
+  }
+  NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
+  constexpr NSTimeInterval kCheckIntervalSec = 24.0 * 60.0 * 60.0;
+  if (!userInitiated) {
+    double lastCheck = [defaults doubleForKey:@"CueframeLastUpdateCheck"];
+    if (lastCheck > 0.0 && ([[NSDate date] timeIntervalSince1970] - lastCheck) < kCheckIntervalSec) {
+      [self loadCachedUpdateStatus];
+      [self pushUpdateStatusToWebView];
+      return;
+    }
+  }
+
+  self.isCheckingUpdates = YES;
+  NSString* localVersion = [self currentAppVersionString];
+  NSURL* url =
+      [NSURL URLWithString:@"https://api.github.com/repos/R1CcKk/cueframe/releases?per_page=5"];
+  NSMutableURLRequest* req =
+      [NSMutableURLRequest requestWithURL:url
+                              cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                          timeoutInterval:6.0];
+  [req setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
+  [req setValue:[NSString stringWithFormat:@"Cueframe/%@", localVersion]
+      forHTTPHeaderField:@"User-Agent"];
+
+  NSURLSessionConfiguration* cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+  cfg.timeoutIntervalForRequest = 6.0;
+  cfg.timeoutIntervalForResource = 10.0;
+  NSURLSession* session = [NSURLSession sessionWithConfiguration:cfg];
+
+  __weak CueframeAppDelegate* weakSelf = self;
+  NSURLSessionDataTask* task = [session
+      dataTaskWithRequest:req
+        completionHandler:^(NSData* data, NSURLResponse* response, NSError* error) {
+          [session finishTasksAndInvalidate];
+          dispatch_async(dispatch_get_main_queue(), ^{
+            CueframeAppDelegate* strongSelf = weakSelf;
+            if (strongSelf == nil || strongSelf.isShuttingDown) {
+              return;
+            }
+            strongSelf.isCheckingUpdates = NO;
+
+            NSHTTPURLResponse* httpResp =
+                [response isKindOfClass:[NSHTTPURLResponse class]] ? (NSHTTPURLResponse*)response : nil;
+            if (error != nil || data == nil || httpResp == nil || httpResp.statusCode != 200) {
+              if (userInitiated) {
+                NSAlert* alert = [[NSAlert alloc] init];
+                alert.messageText = @"Unable to Check for Updates";
+                alert.informativeText =
+                    @"Could not reach GitHub Releases. Check your internet connection and try again.";
+                [alert runModal];
+              }
+              return;
+            }
+
+            [[NSUserDefaults standardUserDefaults]
+                setDouble:[[NSDate date] timeIntervalSince1970]
+                   forKey:@"CueframeLastUpdateCheck"];
+
+            NSError* jsonErr = nil;
+            id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonErr];
+            if (jsonErr != nil || ![parsed isKindOfClass:[NSArray class]]) {
+              return;
+            }
+
+            NSString* bestTag = nil;
+            NSString* bestHtmlUrl = nil;
+            for (id item in (NSArray*)parsed) {
+              if (![item isKindOfClass:[NSDictionary class]]) {
+                continue;
+              }
+              NSDictionary* rel = (NSDictionary*)item;
+              if ([rel[@"draft"] respondsToSelector:@selector(boolValue)] &&
+                  [rel[@"draft"] boolValue]) {
+                continue;
+              }
+              NSString* tag = rel[@"tag_name"];
+              NSString* htmlUrl = rel[@"html_url"];
+              if (![tag isKindOfClass:[NSString class]] || tag.length == 0 ||
+                  ![htmlUrl isKindOfClass:[NSString class]] ||
+                  ![htmlUrl hasPrefix:@"https://github.com/R1CcKk/cueframe/releases"]) {
+                continue;
+              }
+              if (bestTag == nil ||
+                  is_remote_version_newer(std::string(tag.UTF8String),
+                                          std::string(bestTag.UTF8String))) {
+                bestTag = tag;
+                bestHtmlUrl = htmlUrl;
+              }
+            }
+
+            const bool hasUpdate =
+                (bestTag != nil &&
+                 is_remote_version_newer(std::string(bestTag.UTF8String),
+                                         std::string(localVersion.UTF8String)));
+
+            if (bestTag != nil && bestHtmlUrl != nil) {
+              [[NSUserDefaults standardUserDefaults] setObject:bestTag
+                                                        forKey:@"CueframeCachedLatestTag"];
+              [[NSUserDefaults standardUserDefaults] setObject:bestHtmlUrl
+                                                        forKey:@"CueframeCachedLatestUrl"];
+            }
+
+            if (hasUpdate) {
+              strongSelf.updateStatusState = @"update_available";
+              strongSelf.updateRemoteTag = bestTag;
+              strongSelf.updateReleaseUrl = bestHtmlUrl;
+            } else {
+              strongSelf.updateStatusState = @"up_to_date";
+              strongSelf.updateRemoteTag = @"";
+              strongSelf.updateReleaseUrl = @"";
+            }
+            [strongSelf pushUpdateStatusToWebView];
+
+            if (!hasUpdate) {
+              if (userInitiated) {
+                NSAlert* alert = [[NSAlert alloc] init];
+                alert.messageText = @"Cueframe Is Up to Date";
+                alert.informativeText =
+                    [NSString stringWithFormat:@"You are running the latest version (%@).",
+                                               localVersion];
+                [alert runModal];
+              }
+              return;
+            }
+
+            if (!userInitiated) {
+              if (strongSelf.isPresentingSession) {
+                return;
+              }
+              NSString* skipped =
+                  [[NSUserDefaults standardUserDefaults] stringForKey:@"CueframeSkippedUpdateTag"];
+              if (skipped != nil && [skipped isEqualToString:bestTag]) {
+                return;
+              }
+            }
+
+            NSAlert* alert = [[NSAlert alloc] init];
+            alert.alertStyle = NSAlertStyleInformational;
+            alert.messageText =
+                [NSString stringWithFormat:@"Update Available — Cueframe %@", bestTag];
+            alert.informativeText = [NSString
+                stringWithFormat:@"A newer version of Cueframe is available on GitHub Releases "
+                                 @"(installed: %@).",
+                                 localVersion];
+            [alert addButtonWithTitle:@"Download Update"];
+            [alert addButtonWithTitle:@"Later"];
+            if (!userInitiated) {
+              [alert addButtonWithTitle:@"Skip This Version"];
+            }
+            NSModalResponse resp = [alert runModal];
+            if (resp == NSAlertFirstButtonReturn) {
+              NSURL* target = [NSURL URLWithString:bestHtmlUrl];
+              if (target != nil) {
+                [[NSWorkspace sharedWorkspace] openURL:target];
+              }
+            } else if (!userInitiated && resp == NSAlertThirdButtonReturn) {
+              [[NSUserDefaults standardUserDefaults] setObject:bestTag
+                                                        forKey:@"CueframeSkippedUpdateTag"];
+            }
+          });
+        }];
+  [task resume];
 }
 
 - (void)evalMainJS:(NSString*)js {
@@ -669,6 +1016,23 @@
     if ([pres isKindOfClass:[NSNumber class]]) {
       self.isPresentingSession = pres.boolValue;
     }
+  } else if ([action isEqualToString:@"request_update_status"]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (self.updateStatusState == nil) {
+        [self loadCachedUpdateStatus];
+      }
+      [self pushUpdateStatusToWebView];
+    });
+  } else if ([action isEqualToString:@"open_update_url"]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (self.updateReleaseUrl.length > 0 &&
+          [self.updateReleaseUrl hasPrefix:@"https://github.com/R1CcKk/cueframe/releases"]) {
+        NSURL* target = [NSURL URLWithString:self.updateReleaseUrl];
+        if (target != nil) {
+          [[NSWorkspace sharedWorkspace] openURL:target];
+        }
+      }
+    });
   }
 }
 
@@ -867,6 +1231,13 @@
            object:nil];
 
   [self startEngineWithDeck:initialDeck];
+
+  // Quietly check GitHub Releases once per 24h after startup (never blocks launch or talks).
+  __weak CueframeAppDelegate* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)),
+                 dispatch_get_main_queue(), ^{
+                   [weakSelf checkForUpdatesUserInitiated:NO];
+                 });
 }
 
 // Automatically recovers Dual-Monitor Stage placement when HDMI / USB-C projectors hot-plug!

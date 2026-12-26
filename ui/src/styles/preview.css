@@ -2822,6 +2822,38 @@ body.is-hub-open .brand-group .divider {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.hub-sidebar-footer.is-update-available {
+  cursor: pointer;
+  border-color: rgba(234, 179, 8, 0.42);
+}
+
+.hub-sidebar-footer.is-update-available:hover {
+  border-color: rgba(234, 179, 8, 0.72);
+}
+
+.hub-footer-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.hub-update-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--cf-text-muted);
+}
+
+.hub-update-dot.is-up-to-date {
+  background: #22c55e;
+}
+
+.hub-update-dot.is-update-available {
+  background: #eab308;
 }
 
 .hub-footer-title {
@@ -2833,6 +2865,7 @@ body.is-hub-open .brand-group .divider {
 .hub-footer-sub {
   font-size: 10.5px;
   color: var(--cf-text-muted);
+  padding-left: 14px;
 }
 
 .hub-main {
