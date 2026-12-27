@@ -5,8 +5,8 @@
 
   <p>
     <a href="https://github.com/R1CcKk/cueframe/actions/workflows/ci.yml"><img src="https://github.com/R1CcKk/cueframe/actions/workflows/ci.yml/badge.svg" alt="CI (macOS Apple Silicon)" /></a>
-    <a href="https://github.com/R1CcKk/cueframe/releases"><img src="https://img.shields.io/github/v/release/R1CcKk/cueframe?include_prereleases&label=release&color=3b82f6" alt="Latest Release" /></a>
-    <img src="https://img.shields.io/badge/macOS-13%2B%20Apple%20Silicon-18181b?logo=apple&logoColor=white" alt="macOS 13+ Apple Silicon" />
+    <a href="https://github.com/R1CcKk/cueframe/releases"><img src="assets/badge-release.svg" alt="Release v0.3.0-beta.1" /></a>
+    <img src="https://img.shields.io/badge/macOS-13%2B%20Apple%20Silicon-18181b?logo=apple&amp;logoColor=white" alt="macOS 13+ Apple Silicon" />
     <img src="https://img.shields.io/badge/C%2B%2B20-Whisper%20Metal%20GPU-1e293b" alt="C++20 Whisper Metal GPU" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-059669" alt="Apache-2.0 License" /></a>
   </p>
