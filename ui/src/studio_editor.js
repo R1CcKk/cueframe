@@ -1,10 +1,10 @@
-// Cueframe Visual Studio Editor (`EDIT` surface):
+// Deckavox Visual Studio Editor (`EDIT` surface):
 // Handles multi-format file import (.pdf, .pptx, .csv, code), Apple M2 PDF Vision auto-detect,
 // visual box & flow_path creation, live target/effect editing, and authenticated deck saving.
 // 100% strict CSP compliant (zero inline styles, zero innerHTML).
 
 (function () {
-  window.CueframeStudioEditor = {
+  window.DeckavoxStudioEditor = {
     create(ctx) {
       let currentTool = "select"; // "select" | "draw-box" | "flow-path"
       let isDirty = false;
@@ -482,7 +482,7 @@
         try {
           const resp = await fetch(`/api/sync-deck${slideParam}`, {
             method: "POST",
-            headers: { "X-Cueframe-Token": ctx.getSessionToken() },
+            headers: { "X-Deckavox-Token": ctx.getSessionToken() },
             body: JSON.stringify(ctx.getDeck()),
           });
           const data = await resp.json();
@@ -638,7 +638,7 @@
           clearPendingDetections();
         }
         updateImportProvenanceBadge();
-        // Show non-destructive multi-chart activation controls (persisted in .cfm, never overwritten!)
+        // Show non-destructive multi-chart activation controls (persisted in .dvox, never overwritten!)
         const pdfElForChart = getSlidePdfElement(slide);
         const { offers: slideChartOffers, active: slideActiveCharts } =
           ensureSlideChartArrays(pdfElForChart);
@@ -1092,15 +1092,15 @@
           `Importing ${file.name}`,
           isPptx
             ? "Rendering native slides & analyzing embedded charts locally…"
-            : "Preparing slides & saving portable .cfm project…"
+            : "Preparing slides & saving portable .dvox project…"
         );
         try {
           const buf = await file.arrayBuffer();
           const resp = await fetch(`/api/import?filename=${encodeURIComponent(file.name)}`, {
             method: "POST",
             headers: {
-              "X-Cueframe-Token": ctx.getSessionToken(),
-              "X-Cueframe-Filename": file.name,
+              "X-Deckavox-Token": ctx.getSessionToken(),
+              "X-Deckavox-Filename": file.name,
             },
             body: buf,
           });
@@ -1195,16 +1195,16 @@
               ctx.closeProjectHub();
             }
             updateImportProvenanceBadge();
-            // Always create a DISTINCT portable .cfm project on import so an existing project
+            // Always create a DISTINCT portable .dvox project on import so an existing project
             // with the same filename is NEVER overwritten silently!
             const rawBase = (data.deck_title || file.name.replace(/\.[^.]+$/, "") || "presentation")
               .replace(/[^a-zA-Z0-9_-]+/g, "_")
               .replace(/^_+|_+$/g, "")
               .slice(0, 64);
-            const autoCfmName = rawBase || "presentation";
-            const savedResult = await saveDeckToDisk(autoCfmName, { unique: true });
+            const autoDvoxName = rawBase || "presentation";
+            const savedResult = await saveDeckToDisk(autoDvoxName, { unique: true });
             const savedFilename =
-              (savedResult && savedResult.saved_file) || `${autoCfmName}.cfm`;
+              (savedResult && savedResult.saved_file) || `${autoDvoxName}.dvox`;
             const via = data.renderer ? ` via ${data.renderer}` : "";
             const fallbackWarn = deck.import_is_fallback
               ? " [Structured fallback — export PDF for exact layout]"
@@ -1258,7 +1258,7 @@
 
       async function detectRegionsOnActivePdf() {
         if (!ctx.isConnected()) {
-          setStatus("Launch Cueframe to run Vision Auto-Detect");
+          setStatus("Launch Deckavox to run Vision Auto-Detect");
           return;
         }
         const slide = ctx.getActiveSlide();
@@ -1276,7 +1276,7 @@
             `/api/detect-pdf?asset=${encodeURIComponent(pdfEl.asset_path)}&page=${page}`,
             {
               method: "POST",
-              headers: { "X-Cueframe-Token": ctx.getSessionToken() },
+              headers: { "X-Deckavox-Token": ctx.getSessionToken() },
               body: "",
             }
           );
@@ -1366,7 +1366,7 @@
         const checkOverwrite = Boolean(options && options.checkOverwrite);
         if (!ctx.isConnected()) {
           if (!silent) {
-            setStatus("Offline standalone mode — launch Cueframe app/CLI to save to disk");
+            setStatus("Offline standalone mode — launch Deckavox app/CLI to save to disk");
           }
           return null;
         }
@@ -1393,15 +1393,15 @@
           const payload = JSON.stringify(ctx.getDeck(), null, 2);
           const resp = await fetch(`/api/save-deck${query}`, {
             method: "POST",
-            headers: { "X-Cueframe-Token": ctx.getSessionToken() },
+            headers: { "X-Deckavox-Token": ctx.getSessionToken() },
             body: payload,
           });
           const data = await resp.json();
           if (resp.status === 409 && data && data.code === "exists") {
             isSavingToDisk = false;
-            const existing = data.existing_file || `${saveAsName}.cfm`;
+            const existing = data.existing_file || `${saveAsName}.dvox`;
             const confirmed = window.confirm(
-              `A Cueframe archive named "${existing}" already exists.\nReplace the existing file?`
+              `A Deckavox archive named "${existing}" already exists.\nReplace the existing file?`
             );
             if (!confirmed) {
               setStatus(`Save cancelled — "${existing}" was kept intact`);
@@ -1435,10 +1435,10 @@
       }
 
       // ---------------------------------------------------------------------------
-      // Update Deck (Keep Cues): delegates matching to CueframeUpdateDeck module
+      // Update Deck (Keep Cues): delegates matching to DeckavoxUpdateDeck module
       // ---------------------------------------------------------------------------
       function computeDeckUpdatePlan(oldDeck, importedData) {
-        return window.CueframeUpdateDeck.computeDeckUpdatePlan(oldDeck, importedData);
+        return window.DeckavoxUpdateDeck.computeDeckUpdatePlan(oldDeck, importedData);
       }
 
       function closeUpdateDeckModal() {
@@ -1567,7 +1567,7 @@
         const deck = ctx.getDeck();
         pushUndoSnapshot();
 
-        deck.slides = window.CueframeUpdateDeck.buildUpdatedSlidesFromPlan(plan);
+        deck.slides = window.DeckavoxUpdateDeck.buildUpdatedSlidesFromPlan(plan);
         if (plan.renderer) {
           deck.import_renderer = plan.renderer;
           deck.import_is_fallback = Boolean(plan.isFallback);
@@ -1587,7 +1587,7 @@
 
       async function uploadRevisionForUpdate(file) {
         if (!ctx.isConnected()) {
-          setStatus("Connect to Cueframe engine to update deck");
+          setStatus("Connect to Deckavox engine to update deck");
           return;
         }
         setImportOverlay(
@@ -1600,8 +1600,8 @@
           const resp = await fetch(`/api/import?filename=${encodeURIComponent(file.name)}`, {
             method: "POST",
             headers: {
-              "X-Cueframe-Token": ctx.getSessionToken(),
-              "X-Cueframe-Filename": file.name,
+              "X-Deckavox-Token": ctx.getSessionToken(),
+              "X-Deckavox-Filename": file.name,
             },
             body: buf,
           });
@@ -1629,7 +1629,7 @@
           const query = slide ? `?slide=${encodeURIComponent(slide.id)}` : "";
           fetch(`/api/save-deck${query}`, {
             method: "POST",
-            headers: { "X-Cueframe-Token": ctx.getSessionToken() },
+            headers: { "X-Deckavox-Token": ctx.getSessionToken() },
             body: JSON.stringify(ctx.getDeck()),
             keepalive: true,
           });
@@ -1941,7 +1941,7 @@
           const deck = ctx.getDeck();
           const suggested = (deck.id || "my_talk").replace(/[^a-zA-Z0-9_-]+/g, "_");
           const chosen = window.prompt(
-            "Save Cueframe project as (.cfm in ~/Documents/Cueframe):",
+            "Save Deckavox project as (.dvox in ~/Documents/Deckavox):",
             suggested
           );
           if (chosen && chosen.trim()) {

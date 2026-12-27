@@ -1,4 +1,4 @@
-#include "cueframe/audio/spsc_ring_buffer.hpp"
+#include "deckavox/audio/spsc_ring_buffer.hpp"
 #include "test_harness.hpp"
 
 #include <array>
@@ -6,8 +6,8 @@
 #include <thread>
 #include <vector>
 
-CUEFRAME_TEST(spsc_ring_buffer_wraparound_and_capacity) {
-  cueframe::audio::SpscRingBuffer<float> rb(8U);
+DECKAVOX_TEST(spsc_ring_buffer_wraparound_and_capacity) {
+  deckavox::audio::SpscRingBuffer<float> rb(8U);
   CF_REQUIRE_EQ(rb.capacity(), 8U);
 
   const std::array<float, 6> a = {1.0F, 2.0F, 3.0F, 4.0F, 5.0F, 6.0F};
@@ -30,9 +30,9 @@ CUEFRAME_TEST(spsc_ring_buffer_wraparound_and_capacity) {
   CF_REQUIRE_EQ(rb.size_approx(), 0U);
 }
 
-CUEFRAME_TEST(spsc_ring_buffer_multithreaded_lock_free_stream) {
+DECKAVOX_TEST(spsc_ring_buffer_multithreaded_lock_free_stream) {
   constexpr std::size_t kTotalSamples = 120000U;
-  cueframe::audio::SpscRingBuffer<float> rb(1024U);
+  deckavox::audio::SpscRingBuffer<float> rb(1024U);
 
   std::thread producer([&]() {
     std::array<float, 64> chunk{};

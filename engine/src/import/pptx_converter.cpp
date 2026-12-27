@@ -1,4 +1,4 @@
-#include "cueframe/import/pptx_converter.hpp"
+#include "deckavox/import/pptx_converter.hpp"
 
 #include <chrono>
 #include <csignal>
@@ -12,7 +12,7 @@
 
 extern char** environ;
 
-namespace cueframe::import {
+namespace deckavox::import {
 
 namespace {
 
@@ -174,4 +174,4 @@ PptxConversionResult convert_pptx_to_pdf_native(const std::filesystem::path& ppt
   };
 }
 
-} // namespace cueframe::import
+} // namespace deckavox::import

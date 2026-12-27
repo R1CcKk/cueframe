@@ -1,10 +1,10 @@
-#include "cueframe/audio/speaker_verifier.hpp"
+#include "deckavox/audio/speaker_verifier.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <numbers>
 
-namespace cueframe::audio {
+namespace deckavox::audio {
 
 namespace {
 
@@ -442,4 +442,4 @@ SpeakerVerifier::VerificationResult SpeakerVerifier::verify_recent_speech() cons
           .voiced_frames = live_frames_.size()};
 }
 
-} // namespace cueframe::audio
+} // namespace deckavox::audio

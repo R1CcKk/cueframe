@@ -1,7 +1,7 @@
-#include "cueframe/import/slide_importer.hpp"
+#include "deckavox/import/slide_importer.hpp"
 
-#include "cueframe/common/zip_reader.hpp"
-#include "cueframe/ipc/local_bridge_server.hpp"
+#include "deckavox/common/zip_reader.hpp"
+#include "deckavox/ipc/local_bridge_server.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -13,7 +13,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace cueframe::import {
+namespace deckavox::import {
 
 namespace {
 
@@ -1361,4 +1361,4 @@ ImportedAssetJsonResult import_pptx_bytes(std::span<const std::uint8_t> pptx_byt
   };
 }
 
-} // namespace cueframe::import
+} // namespace deckavox::import

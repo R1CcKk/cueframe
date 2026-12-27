@@ -1,12 +1,12 @@
-#include "cueframe/ipc/studio_api.hpp"
+#include "deckavox/ipc/studio_api.hpp"
 
-#include "cueframe/deck/cfm_archive.hpp"
-#include "cueframe/import/pdf_vision_analyzer.hpp"
-#include "cueframe/import/pptx_converter.hpp"
-#include "cueframe/import/slide_importer.hpp"
-#include "cueframe/nlp/matcher.hpp"
-#include "cueframe/nlp/pre_analyzer.hpp"
-#include "cueframe/security/security.hpp"
+#include "deckavox/deck/dvox_archive.hpp"
+#include "deckavox/import/pdf_vision_analyzer.hpp"
+#include "deckavox/import/pptx_converter.hpp"
+#include "deckavox/import/slide_importer.hpp"
+#include "deckavox/nlp/matcher.hpp"
+#include "deckavox/nlp/pre_analyzer.hpp"
+#include "deckavox/security/security.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -18,7 +18,7 @@
 #include <unordered_set>
 #include <vector>
 
-namespace cueframe::ipc {
+namespace deckavox::ipc {
 
 namespace {
 
@@ -36,12 +36,12 @@ std::vector<std::string> collect_deck_asset_paths(const deck::Deck& deck) {
 
 bool has_project_extension(const std::filesystem::path& p) {
   const std::string name = p.filename().string();
-  return (name.size() >= 4U && name.substr(name.size() - 4U) == ".cfm") ||
+  return (name.size() >= 5U && name.substr(name.size() - 5U) == ".dvox") ||
          (name.size() >= 10U && name.substr(name.size() - 10U) == ".deck.json");
 }
 
 // Removes files inside `<root_dir>/imports/` that are no longer referenced by the active deck
-// OR by any remaining project (.cfm / .deck.json) in the workspace.
+// OR by any remaining project (.dvox / .deck.json) in the workspace.
 void prune_orphaned_import_assets(const std::filesystem::path& root_dir,
                                   const deck::Deck& active_deck) {
   std::error_code ec;
@@ -65,7 +65,7 @@ void prune_orphaned_import_assets(const std::filesystem::path& root_dir,
     if (ec || !entry.is_regular_file(ec) || !has_project_extension(entry.path())) {
       continue;
     }
-    const auto meta = deck::read_cfm_deck_json_only(entry.path());
+    const auto meta = deck::read_dvox_deck_json_only(entry.path());
     if (!meta.ok) {
       // Conservative: if any project failed to inspect, abort pruning so we never delete live data.
       return;
@@ -170,7 +170,7 @@ std::string build_projects_list_json(const std::filesystem::path& root_dir,
       if (!has_project_extension(p)) {
         continue;
       }
-      const auto meta = deck::read_cfm_deck_json_only(p);
+      const auto meta = deck::read_dvox_deck_json_only(p);
       if (!meta.ok) {
         continue;
       }
@@ -215,8 +215,8 @@ std::string build_projects_list_json(const std::filesystem::path& root_dir,
           auto confined = security::resolve_confined_path(root_dir, found_pdf_asset);
           if (confined.has_value() && !std::filesystem::exists(*confined, ec) &&
               meta.is_portable_archive) {
-            // Lazily materialize assets of a newly dropped portable .cfm so its real cover renders.
-            (void)deck::open_cfm_or_json_deck(p, root_dir);
+            // Lazily materialize assets of a newly dropped portable .dvox so its real cover renders.
+            (void)deck::open_dvox_or_json_deck(p, root_dir);
           }
           if (confined.has_value() && std::filesystem::exists(*confined, ec)) {
             item.preview_asset = found_pdf_asset;
@@ -342,7 +342,7 @@ HttpPostResponse handle_studio_api_post(const HttpPostRequest& req, StudioApiCon
       return {.status = "404 Not Found",
               .body = "{\"ok\":false,\"error\":\"Project file not found\"}"};
     }
-    const auto opened = deck::open_cfm_or_json_deck(*confined, deck.root_dir);
+    const auto opened = deck::open_dvox_or_json_deck(*confined, deck.root_dir);
     if (!opened.ok) {
       return {.status = "400 Bad Request",
               .body = "{\"ok\":false,\"error\":\"" + json_escape(opened.error) + "\"}"};
@@ -372,7 +372,7 @@ HttpPostResponse handle_studio_api_post(const HttpPostRequest& req, StudioApiCon
         import::sanitize_import_filename(get_query_param(req.query, "file"));
     std::string new_name = import::sanitize_import_filename(get_query_param(req.query, "to"));
     if (!has_project_extension(new_name)) {
-      new_name += ".cfm";
+      new_name += ".dvox";
     }
     const auto src = security::resolve_confined_path(deck.root_dir, old_name);
     const auto dst = security::resolve_confined_path(deck.root_dir, new_name);
@@ -412,7 +412,7 @@ HttpPostResponse handle_studio_api_post(const HttpPostRequest& req, StudioApiCon
     std::filesystem::path dst;
     for (int n = 1; n <= 99; ++n) {
       const std::string cand =
-          (n == 1) ? (stem + "_copy.cfm") : (stem + "_copy_" + std::to_string(n) + ".cfm");
+          (n == 1) ? (stem + "_copy.dvox") : (stem + "_copy_" + std::to_string(n) + ".dvox");
       const auto conf = security::resolve_confined_path(deck.root_dir, cand);
       if (conf.has_value() && !std::filesystem::exists(*conf)) {
         dst = *conf;
@@ -618,7 +618,7 @@ HttpPostResponse handle_studio_api_post(const HttpPostRequest& req, StudioApiCon
     if (persist_to_disk && !save_as_raw.empty()) {
       std::string safe_slug = import::sanitize_import_filename(save_as_raw);
       if (!has_project_extension(safe_slug)) {
-        safe_slug += ".cfm";
+        safe_slug += ".dvox";
       }
       const auto confined_save = security::resolve_confined_path(deck.root_dir, safe_slug);
       if (!confined_save.has_value()) {
@@ -647,9 +647,9 @@ HttpPostResponse handle_studio_api_post(const HttpPostRequest& req, StudioApiCon
     }
 
     if (persist_to_disk) {
-      if (write_target.extension() == ".cfm") {
+      if (write_target.extension() == ".dvox") {
         const auto asset_paths = collect_deck_asset_paths(*validated.deck);
-        const std::string arch_err = deck::write_portable_cfm_archive(
+        const std::string arch_err = deck::write_portable_dvox_archive(
             write_target, candidate_json, deck.root_dir, asset_paths);
         if (!arch_err.empty()) {
           return {.status = "500 Internal Server Error",
@@ -722,4 +722,4 @@ HttpPostResponse handle_studio_api_post(const HttpPostRequest& req, StudioApiCon
   return {.status = "404 Not Found", .body = "{\"ok\":false,\"error\":\"Unknown API endpoint\"}"};
 }
 
-} // namespace cueframe::ipc
+} // namespace deckavox::ipc

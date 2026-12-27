@@ -1,8 +1,8 @@
-#include "cueframe/audio/audio_capture.hpp"
+#include "deckavox/audio/audio_capture.hpp"
 
 #ifdef __APPLE__
 
-#include "cueframe/audio/spsc_ring_buffer.hpp"
+#include "deckavox/audio/spsc_ring_buffer.hpp"
 
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreAudio/CoreAudio.h>
@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-namespace cueframe::audio {
+namespace deckavox::audio {
 
 namespace {
 
@@ -342,6 +342,6 @@ std::string CoreAudioCapture::device_name() const { return impl_->active_device_
 
 std::string CoreAudioCapture::active_device_uid() const { return impl_->active_device_uid; }
 
-} // namespace cueframe::audio
+} // namespace deckavox::audio
 
 #endif // __APPLE__

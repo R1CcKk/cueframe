@@ -5,7 +5,7 @@ if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "13.0" CACHE STRING "Minimum macOS deployment target")
   endif()
   project(
-    cueframe
+    deckavox
     VERSION 0.3.0
     DESCRIPTION "Local-first ultra-low-latency voice-directed presentation engine"
     LANGUAGES C CXX OBJC OBJCXX
@@ -15,7 +15,7 @@ if(APPLE)
   set(CMAKE_OBJCXX_EXTENSIONS OFF)
 else()
   project(
-    cueframe
+    deckavox
     VERSION 0.3.0
     DESCRIPTION "Local-first ultra-low-latency voice-directed presentation engine"
     LANGUAGES C CXX
@@ -27,18 +27,18 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-option(CUEFRAME_BUILD_TESTS "Build Cueframe C++20 unit and replay tests" ON)
-option(CUEFRAME_WERROR "Treat compiler warnings as errors" ON)
+option(DECKAVOX_BUILD_TESTS "Build Deckavox C++20 unit and replay tests" ON)
+option(DECKAVOX_WERROR "Treat compiler warnings as errors" ON)
 option(
-  CUEFRAME_STANDALONE_STATIC
+  DECKAVOX_STANDALONE_STATIC
   "Build simdjson + whisper.cpp/ggml statically from source for universal macOS 13+ M1-M5+ distribution"
   OFF
 )
-set(CUEFRAME_SANITIZE "" CACHE STRING "Sanitizer flags (e.g. 'address,undefined' or 'thread')")
+set(DECKAVOX_SANITIZE "" CACHE STRING "Sanitizer flags (e.g. 'address,undefined' or 'thread')")
 
-add_library(cueframe_warnings INTERFACE)
+add_library(deckavox_warnings INTERFACE)
 target_compile_options(
-  cueframe_warnings
+  deckavox_warnings
   INTERFACE
     -Wall
     -Wextra
@@ -49,29 +49,29 @@ target_compile_options(
     -Wnon-virtual-dtor
     $<$<COMPILE_LANGUAGE:CXX>:-Wold-style-cast>
     -Woverloaded-virtual
-    $<$<BOOL:${CUEFRAME_WERROR}>:-Werror>
+    $<$<BOOL:${DECKAVOX_WERROR}>:-Werror>
 )
 
 if(CMAKE_BUILD_TYPE STREQUAL "Release" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64" AND APPLE)
-  target_compile_options(cueframe_warnings INTERFACE -O3 -mcpu=apple-m1)
+  target_compile_options(deckavox_warnings INTERFACE -O3 -mcpu=apple-m1)
 endif()
 
-add_library(cueframe_sanitizers INTERFACE)
-if(NOT CUEFRAME_SANITIZE STREQUAL "")
+add_library(deckavox_sanitizers INTERFACE)
+if(NOT DECKAVOX_SANITIZE STREQUAL "")
   target_compile_options(
-    cueframe_sanitizers
-    INTERFACE -fsanitize=${CUEFRAME_SANITIZE} -fno-omit-frame-pointer -g
+    deckavox_sanitizers
+    INTERFACE -fsanitize=${DECKAVOX_SANITIZE} -fno-omit-frame-pointer -g
   )
   target_link_options(
-    cueframe_sanitizers
-    INTERFACE -fsanitize=${CUEFRAME_SANITIZE}
+    deckavox_sanitizers
+    INTERFACE -fsanitize=${DECKAVOX_SANITIZE}
   )
 endif()
 
 find_package(ZLIB REQUIRED)
 
-set(CUEFRAME_ENABLE_WHISPER OFF)
-if(CUEFRAME_STANDALONE_STATIC)
+set(DECKAVOX_ENABLE_WHISPER OFF)
+if(DECKAVOX_STANDALONE_STATIC)
   include(FetchContent)
   set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
   if(APPLE AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
@@ -108,7 +108,7 @@ if(CUEFRAME_STANDALONE_STATIC)
   )
 
   FetchContent_MakeAvailable(simdjson whisper_cpp)
-  set(CUEFRAME_ENABLE_WHISPER ON)
+  set(DECKAVOX_ENABLE_WHISPER ON)
   set(WHISPER_VERSION "1.9.6-static")
 else()
   find_package(simdjson CONFIG REQUIRED)
@@ -122,19 +122,19 @@ else()
       /usr/local/opt/whisper.cpp/lib/cmake
   )
   if(whisper_FOUND)
-    set(CUEFRAME_ENABLE_WHISPER ON)
+    set(DECKAVOX_ENABLE_WHISPER ON)
   endif()
 endif()
 
 set(
-  CUEFRAME_CORE_SOURCES
+  DECKAVOX_CORE_SOURCES
   engine/src/asr/transcript_buffer.cpp
   engine/src/asr/whisper_asr.cpp
   engine/src/audio/speaker_verifier.cpp
   engine/src/audio/vad_gate.cpp
   engine/src/audio/wav_reader.cpp
   engine/src/common/zip_reader.cpp
-  engine/src/deck/cfm_archive.cpp
+  engine/src/deck/dvox_archive.cpp
   engine/src/deck/deck_loader.cpp
   engine/src/import/pptx_converter.cpp
   engine/src/import/slide_importer.cpp
@@ -150,7 +150,7 @@ set(
 
 if(APPLE)
   list(
-    APPEND CUEFRAME_CORE_SOURCES
+    APPEND DECKAVOX_CORE_SOURCES
     engine/src/audio/coreaudio_capture.cpp
     engine/src/asr/apple_speech_asr.mm
     engine/src/import/pdf_vision_analyzer.mm
@@ -162,33 +162,33 @@ if(APPLE)
   )
 endif()
 
-add_library(cueframe_core STATIC ${CUEFRAME_CORE_SOURCES})
+add_library(deckavox_core STATIC ${DECKAVOX_CORE_SOURCES})
 
 target_include_directories(
-  cueframe_core
+  deckavox_core
   PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/engine/include
 )
 
 target_link_libraries(
-  cueframe_core
-  PUBLIC cueframe_warnings cueframe_sanitizers
+  deckavox_core
+  PUBLIC deckavox_warnings deckavox_sanitizers
   PRIVATE simdjson::simdjson ZLIB::ZLIB
 )
 
-if(CUEFRAME_ENABLE_WHISPER)
-  message(STATUS "Cueframe: Whisper.cpp Metal GPU backend ENABLED (${WHISPER_VERSION})")
-  target_compile_definitions(cueframe_core PRIVATE CUEFRAME_HAS_WHISPER=1)
+if(DECKAVOX_ENABLE_WHISPER)
+  message(STATUS "Deckavox: Whisper.cpp Metal GPU backend ENABLED (${WHISPER_VERSION})")
+  target_compile_definitions(deckavox_core PRIVATE DECKAVOX_HAS_WHISPER=1)
   if(DEFINED WHISPER_INCLUDE_DIR AND NOT WHISPER_INCLUDE_DIR STREQUAL "")
-    target_include_directories(cueframe_core SYSTEM PRIVATE ${WHISPER_INCLUDE_DIR})
+    target_include_directories(deckavox_core SYSTEM PRIVATE ${WHISPER_INCLUDE_DIR})
   endif()
-  target_link_libraries(cueframe_core PRIVATE whisper)
+  target_link_libraries(deckavox_core PRIVATE whisper)
 else()
-  message(STATUS "Cueframe: Whisper.cpp not found (Apple Neural Engine ASR active; run scripts/setup_whisper_m2.sh for Whisper)")
+  message(STATUS "Deckavox: Whisper.cpp not found (Apple Neural Engine ASR active; run scripts/setup_whisper_m2.sh for Whisper)")
 endif()
 
 if(APPLE)
   target_link_libraries(
-    cueframe_core
+    deckavox_core
     PRIVATE
       "-framework AudioToolbox"
       "-framework CoreAudio"
@@ -204,56 +204,56 @@ if(APPLE)
   )
 endif()
 
-add_executable(cueframe_cli engine/src/cli_main.cpp)
+add_executable(deckavox_cli engine/src/cli_main.cpp)
 target_compile_definitions(
-  cueframe_cli
+  deckavox_cli
   PRIVATE
-    CUEFRAME_DEFAULT_UI_DIR="${CMAKE_CURRENT_SOURCE_DIR}/ui"
-    CUEFRAME_DEFAULT_WHISPER_MODEL="${CMAKE_CURRENT_SOURCE_DIR}/models/ggml-base.bin"
+    DECKAVOX_DEFAULT_UI_DIR="${CMAKE_CURRENT_SOURCE_DIR}/ui"
+    DECKAVOX_DEFAULT_WHISPER_MODEL="${CMAKE_CURRENT_SOURCE_DIR}/models/ggml-base.bin"
 )
-target_link_libraries(cueframe_cli PRIVATE cueframe_core)
+target_link_libraries(deckavox_cli PRIVATE deckavox_core)
 
 if(APPLE)
-  set(CUEFRAME_APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/app/macos/Cueframe.icns")
+  set(DECKAVOX_APP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/app/macos/Deckavox.icns")
   set_source_files_properties(
-    ${CUEFRAME_APP_ICON}
+    ${DECKAVOX_APP_ICON}
     PROPERTIES MACOSX_PACKAGE_LOCATION "Resources"
   )
-  add_executable(Cueframe MACOSX_BUNDLE app/macos/cueframe_app.mm ${CUEFRAME_APP_ICON})
+  add_executable(Deckavox MACOSX_BUNDLE app/macos/deckavox_app.mm ${DECKAVOX_APP_ICON})
   set_source_files_properties(
-    app/macos/cueframe_app.mm
+    app/macos/deckavox_app.mm
     PROPERTIES COMPILE_OPTIONS "-fobjc-arc"
   )
   set_target_properties(
-    Cueframe
+    Deckavox
     PROPERTIES
       MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/app/macos/Info.plist.in"
       MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
       MACOSX_BUNDLE_BUNDLE_VERSION "4"
   )
   target_compile_definitions(
-    Cueframe
+    Deckavox
     PRIVATE
-      CUEFRAME_DEFAULT_UI_DIR="${CMAKE_CURRENT_SOURCE_DIR}/ui"
-      CUEFRAME_DEFAULT_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples"
-      CUEFRAME_DEFAULT_WHISPER_MODEL="${CMAKE_CURRENT_SOURCE_DIR}/models/ggml-base.bin"
+      DECKAVOX_DEFAULT_UI_DIR="${CMAKE_CURRENT_SOURCE_DIR}/ui"
+      DECKAVOX_DEFAULT_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples"
+      DECKAVOX_DEFAULT_WHISPER_MODEL="${CMAKE_CURRENT_SOURCE_DIR}/models/ggml-base.bin"
   )
   target_link_libraries(
-    Cueframe
+    Deckavox
     PRIVATE
-      cueframe_warnings
+      deckavox_warnings
       "-framework Cocoa"
       "-framework WebKit"
       "-framework UniformTypeIdentifiers"
   )
-  add_dependencies(Cueframe cueframe_cli)
+  add_dependencies(Deckavox deckavox_cli)
 endif()
 
-if(CUEFRAME_BUILD_TESTS)
+if(DECKAVOX_BUILD_TESTS)
   enable_testing()
 
   add_executable(
-    cueframe_tests
+    deckavox_tests
     engine/tests/test_main.cpp
     engine/tests/test_local_bridge_server.cpp
     engine/tests/test_audio_and_asr_pipeline.cpp
@@ -265,10 +265,10 @@ if(CUEFRAME_BUILD_TESTS)
     engine/tests/test_pre_analyzer.cpp
   )
   target_compile_definitions(
-    cueframe_tests
-    PRIVATE CUEFRAME_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    deckavox_tests
+    PRIVATE DECKAVOX_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
   )
-  target_link_libraries(cueframe_tests PRIVATE cueframe_core)
+  target_link_libraries(deckavox_tests PRIVATE deckavox_core)
 
-  add_test(NAME cueframe_unit_and_replay_suite COMMAND cueframe_tests)
+  add_test(NAME deckavox_unit_and_replay_suite COMMAND deckavox_tests)
 endif()

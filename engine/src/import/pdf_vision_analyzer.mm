@@ -1,4 +1,4 @@
-#include "cueframe/import/pdf_vision_analyzer.hpp"
+#include "deckavox/import/pdf_vision_analyzer.hpp"
 
 #include <CoreGraphics/CoreGraphics.h>
 #include <Foundation/Foundation.h>
@@ -12,7 +12,7 @@
 #include <cmath>
 #include <unordered_set>
 
-namespace cueframe::import {
+namespace deckavox::import {
 
 namespace {
 
@@ -966,4 +966,4 @@ PdfPageVisionResult analyze_pdf_page_vision(const std::filesystem::path& pdf_pat
   }
 }
 
-} // namespace cueframe::import
+} // namespace deckavox::import

@@ -7,7 +7,7 @@ int main() {
   int passed = 0;
   int failed = 0;
 
-  for (const auto& tc : cueframe::test::registry()) {
+  for (const auto& tc : deckavox::test::registry()) {
     try {
       tc.fn();
       std::cout << "[ PASS ] " << tc.name << "\n";

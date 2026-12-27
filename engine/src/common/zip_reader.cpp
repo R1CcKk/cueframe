@@ -1,8 +1,8 @@
-#include "cueframe/common/zip_reader.hpp"
+#include "deckavox/common/zip_reader.hpp"
 
 #include <zlib.h>
 
-namespace cueframe::common {
+namespace deckavox::common {
 
 namespace {
 
@@ -198,4 +198,4 @@ bool read_zip_entries(std::span<const std::uint8_t> zip_bytes, const ZipReadOpti
   return true;
 }
 
-} // namespace cueframe::common
+} // namespace deckavox::common

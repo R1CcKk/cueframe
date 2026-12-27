@@ -1,4 +1,4 @@
-// Cueframe Interactive First-Launch Spotlight Tour (100% strict CSP via SVG mask + WAAPI).
+// Deckavox Interactive First-Launch Spotlight Tour (100% strict CSP via SVG mask + WAAPI).
 (function (root) {
   const TOUR_STORAGE_KEY = "cf_onboarding_v1_done";
 
@@ -6,7 +6,7 @@
     {
       selector: "#btn-file-menu",
       title: "Import, Save & Update Decks",
-      body: "Import .pptx or .pdf decks without overwriting existing projects, save portable .cfm files, or use 'Update Deck' to apply slide revisions while keeping your voice cues.",
+      body: "Import .pptx or .pdf decks without overwriting existing projects, save portable .dvox files, or use 'Update Deck' to apply slide revisions while keeping your voice cues.",
     },
     {
       selector: "#app-ribbon",
@@ -16,7 +16,7 @@
     {
       selector: "#target-pills",
       title: "Voice Cues & Calibration",
-      body: "Every effect creates a cue here. Edit its spoken triggers in the inspector or press C (Calibrate) to teach Cueframe how you naturally pronounce technical terms across all decks.",
+      body: "Every effect creates a cue here. Edit its spoken triggers in the inspector or press C (Calibrate) to teach Deckavox how you naturally pronounce technical terms across all decks.",
     },
     {
       selector: "#btn-audio-menu",
@@ -228,6 +228,6 @@
     module.exports = api;
   }
   if (root) {
-    root.CueframeTour = api;
+    root.DeckavoxTour = api;
   }
 })(typeof window !== "undefined" ? window : globalThis);

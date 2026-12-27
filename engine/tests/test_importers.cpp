@@ -1,6 +1,6 @@
-#include "cueframe/deck/deck_loader.hpp"
-#include "cueframe/import/pdf_vision_analyzer.hpp"
-#include "cueframe/import/slide_importer.hpp"
+#include "deckavox/deck/deck_loader.hpp"
+#include "deckavox/import/pdf_vision_analyzer.hpp"
+#include "deckavox/import/slide_importer.hpp"
 #include "test_harness.hpp"
 
 #include <cstdint>
@@ -9,8 +9,8 @@
 #include <utility>
 #include <vector>
 
-#ifndef CUEFRAME_SOURCE_DIR
-#define CUEFRAME_SOURCE_DIR "."
+#ifndef DECKAVOX_SOURCE_DIR
+#define DECKAVOX_SOURCE_DIR "."
 #endif
 
 namespace {
@@ -93,15 +93,15 @@ std::vector<std::uint8_t> build_test_zip(
 
 } // namespace
 
-CUEFRAME_TEST(importer_sanitizes_filenames_and_builds_csv_and_code_elements) {
-  CF_REQUIRE_EQ(cueframe::import::sanitize_import_filename("../../etc/passwd"),
+DECKAVOX_TEST(importer_sanitizes_filenames_and_builds_csv_and_code_elements) {
+  CF_REQUIRE_EQ(deckavox::import::sanitize_import_filename("../../etc/passwd"),
                 std::string("passwd"));
-  CF_REQUIRE_EQ(cueframe::import::sanitize_import_filename("My Talk 01.pptx"),
+  CF_REQUIRE_EQ(deckavox::import::sanitize_import_filename("My Talk 01.pptx"),
                 std::string("My_Talk_01.pptx"));
 
   const std::string csv = "gpus,ideal_tflops,measured\n1,1.4,1.4\n16,22.4,20.8\n64,89.6,46.8\n";
   const auto csv_res =
-      cueframe::import::build_csv_chart_element_json(csv, "imports/bench.csv", "bench");
+      deckavox::import::build_csv_chart_element_json(csv, "imports/bench.csv", "bench");
   CF_REQUIRE(csv_res.ok);
   CF_REQUIRE(csv_res.element_json.find("\"chart_kind\":\"line_scaling\"") != std::string::npos);
   CF_REQUIRE(csv_res.element_json.find("\"ideal_column\":\"ideal_tflops\"") != std::string::npos);
@@ -109,13 +109,13 @@ CUEFRAME_TEST(importer_sanitizes_filenames_and_builds_csv_and_code_elements) {
   CF_REQUIRE(csv_res.element_json.find("\"action\":\"callout_delta\"") != std::string::npos);
 
   const std::string cpp = "void gemm_kernel() {\n  __syncthreads();\n}\n";
-  const auto code_res = cueframe::import::build_code_element_json(cpp, ".cu", "gemm");
+  const auto code_res = deckavox::import::build_code_element_json(cpp, ".cu", "gemm");
   CF_REQUIRE(code_res.ok);
   CF_REQUIRE(code_res.element_json.find("\"lang\":\"cuda\"") != std::string::npos);
   CF_REQUIRE(code_res.element_json.find("__syncthreads") != std::string::npos);
 }
 
-CUEFRAME_TEST(importer_extracts_pptx_slides_and_embedded_ooxml_charts_into_live_csv) {
+DECKAVOX_TEST(importer_extracts_pptx_slides_and_embedded_ooxml_charts_into_live_csv) {
   const std::string slide1_xml = R"(
     <p:sld><p:cSld><p:spTree>
       <p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
@@ -154,11 +154,11 @@ CUEFRAME_TEST(importer_extracts_pptx_slides_and_embedded_ooxml_charts_into_live_
   });
 
   const std::filesystem::path tmp_root =
-      std::filesystem::temp_directory_path() / "cueframe_pptx_test";
+      std::filesystem::temp_directory_path() / "deckavox_pptx_test";
   const std::filesystem::path imports_dir = tmp_root / "imports";
   std::filesystem::create_directories(imports_dir);
 
-  const auto res = cueframe::import::import_pptx_bytes(zip_bytes, imports_dir, "imports", "talk");
+  const auto res = deckavox::import::import_pptx_bytes(zip_bytes, imports_dir, "imports", "talk");
   CF_REQUIRE(res.ok);
   CF_REQUIRE_EQ(res.extracted_slides, 1U);
   CF_REQUIRE_EQ(res.extracted_charts, 1U);
@@ -168,17 +168,17 @@ CUEFRAME_TEST(importer_extracts_pptx_slides_and_embedded_ooxml_charts_into_live_
       "{\"schema_version\":\"1.0\",\"id\":\"pptx-test\",\"title\":\"PPTX Test\","
       "\"theme\":\"studio-dark\",\"language\":\"en\",\"slides\":" +
       res.slides_json + "}";
-  const auto loaded = cueframe::deck::load_deck_from_string(full_deck, tmp_root, true);
+  const auto loaded = deckavox::deck::load_deck_from_string(full_deck, tmp_root, true);
   CF_REQUIRE(loaded.ok());
   CF_REQUIRE_EQ(loaded.deck->slides.size(), 1U);
   CF_REQUIRE_EQ(loaded.deck->slides[0].elements.size(), 2U); // Code + extracted dynamic CSV chart!
-  CF_REQUIRE(loaded.deck->slides[0].elements[1].chart_kind == cueframe::deck::ChartKind::kLineScaling);
+  CF_REQUIRE(loaded.deck->slides[0].elements[1].chart_kind == deckavox::deck::ChartKind::kLineScaling);
 
   std::error_code ec;
   std::filesystem::remove_all(tmp_root, ec);
 }
 
-CUEFRAME_TEST(importer_extracts_pptx_charts_with_absolute_opc_paths) {
+DECKAVOX_TEST(importer_extracts_pptx_charts_with_absolute_opc_paths) {
   const std::string slide1_xml = R"(
     <p:sld><p:cSld><p:spTree>
       <p:graphicFrame>
@@ -219,18 +219,18 @@ CUEFRAME_TEST(importer_extracts_pptx_charts_with_absolute_opc_paths) {
   });
 
   const std::filesystem::path tmp_root =
-      std::filesystem::temp_directory_path() / "cueframe_pptx_abs_chart_test";
+      std::filesystem::temp_directory_path() / "deckavox_pptx_abs_chart_test";
   const std::filesystem::path imports_dir = tmp_root / "imports";
   std::filesystem::create_directories(imports_dir);
 
   const auto charts =
-      cueframe::import::extract_pptx_slide_charts(zip_bytes, imports_dir, "imports", "mosaico");
+      deckavox::import::extract_pptx_slide_charts(zip_bytes, imports_dir, "imports", "mosaico");
   CF_REQUIRE_EQ(charts.size(), 1U);
   CF_REQUIRE_EQ(charts[0].slide_number, 1);
   CF_REQUIRE_EQ(charts[0].points_count, 3U);
   CF_REQUIRE(charts[0].inline_chart_json.find("\"kind\":\"bar_col\"") != std::string::npos);
 
-  const auto res = cueframe::import::import_pptx_bytes(zip_bytes, imports_dir, "imports", "mosaico");
+  const auto res = deckavox::import::import_pptx_bytes(zip_bytes, imports_dir, "imports", "mosaico");
   CF_REQUIRE(res.ok);
   CF_REQUIRE_EQ(res.extracted_charts, 1U);
 
@@ -238,7 +238,7 @@ CUEFRAME_TEST(importer_extracts_pptx_charts_with_absolute_opc_paths) {
   std::filesystem::remove_all(tmp_root, ec);
 }
 
-CUEFRAME_TEST(importer_extracts_multiple_supported_charts_and_skips_unsupported_on_same_slide) {
+DECKAVOX_TEST(importer_extracts_multiple_supported_charts_and_skips_unsupported_on_same_slide) {
   const std::string slide1_xml = R"(
     <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -325,12 +325,12 @@ CUEFRAME_TEST(importer_extracts_multiple_supported_charts_and_skips_unsupported_
   });
 
   const std::filesystem::path tmp_root =
-      std::filesystem::temp_directory_path() / "cueframe_pptx_multi_chart_test";
+      std::filesystem::temp_directory_path() / "deckavox_pptx_multi_chart_test";
   const std::filesystem::path imports_dir = tmp_root / "imports";
   std::filesystem::create_directories(imports_dir);
 
   const auto charts =
-      cueframe::import::extract_pptx_slide_charts(zip_bytes, imports_dir, "imports", "dual");
+      deckavox::import::extract_pptx_slide_charts(zip_bytes, imports_dir, "imports", "dual");
   // Must extract BOTH supported charts (bar + line) on Slide 1 and leave unsupported pie static!
   CF_REQUIRE_EQ(charts.size(), 2U);
   CF_REQUIRE_EQ(charts[0].slide_number, 1);
@@ -356,12 +356,12 @@ CUEFRAME_TEST(importer_extracts_multiple_supported_charts_and_skips_unsupported_
 }
 
 #ifdef __APPLE__
-CUEFRAME_TEST(pdf_vision_analyzer_detects_regions_and_ocr_on_real_canva_pdf) {
+DECKAVOX_TEST(pdf_vision_analyzer_detects_regions_and_ocr_on_real_canva_pdf) {
   const std::filesystem::path pdf_path =
-      std::filesystem::path(CUEFRAME_SOURCE_DIR) / "examples" / "slides" / "canva_system_arch.pdf";
-  CF_REQUIRE_EQ(cueframe::import::get_pdf_page_count(pdf_path), 1);
+      std::filesystem::path(DECKAVOX_SOURCE_DIR) / "examples" / "slides" / "canva_system_arch.pdf";
+  CF_REQUIRE_EQ(deckavox::import::get_pdf_page_count(pdf_path), 1);
 
-  const auto vis = cueframe::import::analyze_pdf_page_vision(pdf_path, 1);
+  const auto vis = deckavox::import::analyze_pdf_page_vision(pdf_path, 1);
   CF_REQUIRE(vis.ok);
   CF_REQUIRE_EQ(vis.page_count, 1);
   CF_REQUIRE(!vis.regions.empty());

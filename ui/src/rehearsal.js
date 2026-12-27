@@ -1,5 +1,5 @@
-// Cueframe 60-Second Guided Live Voice Check Controller (step-by-step read-aloud soundcheck).
-// Dual-mode: attaches to window.CueframeRehearsal in browser and exports pure helpers for Node tests.
+// Deckavox 60-Second Guided Live Voice Check Controller (step-by-step read-aloud soundcheck).
+// Dual-mode: attaches to window.DeckavoxRehearsal in browser and exports pure helpers for Node tests.
 (function (root) {
   function formatReadAloudPrompt(label, triggers, activeLanguage) {
     const mainTrig =
@@ -373,6 +373,6 @@
     module.exports = api;
   }
   if (root) {
-    root.CueframeRehearsal = api;
+    root.DeckavoxRehearsal = api;
   }
 })(typeof window !== "undefined" ? window : globalThis);

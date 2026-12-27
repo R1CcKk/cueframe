@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://cueframe.dev/schemas/ipc.v1.schema.json",
-  "title": "Cueframe Local IPC Protocol v1",
+  "$id": "https://deckavox.dev/schemas/ipc.v1.schema.json",
+  "title": "Deckavox Local IPC Protocol v1",
   "description": "Authenticated loopback (127.0.0.1) bidirectional protocol between C++20 engine and UI.",
   "oneOf": [
     { "$ref": "#/$defs/client_auth" },

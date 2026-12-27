@@ -1,4 +1,4 @@
-#include "cueframe/state/slide_navigator.hpp"
+#include "deckavox/state/slide_navigator.hpp"
 
 #include <algorithm>
 #include <array>
@@ -6,7 +6,7 @@
 #include <sstream>
 #include <unordered_map>
 
-namespace cueframe::state {
+namespace deckavox::state {
 
 namespace {
 
@@ -488,4 +488,4 @@ NavigationDecision SlideNavigator::evaluate_utterance(std::string_view utterance
   return {};
 }
 
-} // namespace cueframe::state
+} // namespace deckavox::state

@@ -1,6 +1,6 @@
-#include "cueframe/nlp/voice_profile.hpp"
+#include "deckavox/nlp/voice_profile.hpp"
 
-#include "cueframe/ipc/local_bridge_server.hpp"
+#include "deckavox/ipc/local_bridge_server.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -10,14 +10,14 @@
 #include <simdjson.h>
 #include <sstream>
 
-namespace cueframe::nlp {
+namespace deckavox::nlp {
 
 std::filesystem::path VoiceProfile::default_profile_path() {
   if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
     return std::filesystem::path(home) /
-           "Library/Application Support/Cueframe/voice_profile.json";
+           "Library/Application Support/Deckavox/voice_profile.json";
   }
-  return std::filesystem::temp_directory_path() / "cueframe_voice_profile.json";
+  return std::filesystem::temp_directory_path() / "deckavox_voice_profile.json";
 }
 
 std::string VoiceProfile::normalize_key(std::string_view raw) {
@@ -247,4 +247,4 @@ std::string VoiceProfile::to_json(bool as_ws_event, bool is_enrolling, float enr
   return oss.str();
 }
 
-} // namespace cueframe::nlp
+} // namespace deckavox::nlp

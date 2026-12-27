@@ -1,6 +1,6 @@
-#include "cueframe/deck/deck_loader.hpp"
-#include "cueframe/ipc/local_bridge_server.hpp"
-#include "cueframe/ipc/studio_api.hpp"
+#include "deckavox/deck/deck_loader.hpp"
+#include "deckavox/ipc/local_bridge_server.hpp"
+#include "deckavox/ipc/studio_api.hpp"
 #include "test_harness.hpp"
 
 #include <array>
@@ -15,8 +15,8 @@
 #include <unistd.h>
 #include <vector>
 
-#ifndef CUEFRAME_SOURCE_DIR
-#define CUEFRAME_SOURCE_DIR "."
+#ifndef DECKAVOX_SOURCE_DIR
+#define DECKAVOX_SOURCE_DIR "."
 #endif
 
 namespace {
@@ -60,8 +60,8 @@ std::vector<std::uint8_t> build_masked_client_ws_frame(std::string_view text) {
 
 } // namespace
 
-CUEFRAME_TEST(local_bridge_server_rejects_non_loopback_and_escapes_json) {
-  cueframe::ipc::LocalBridgeServer bad_srv({
+DECKAVOX_TEST(local_bridge_server_rejects_non_loopback_and_escapes_json) {
+  deckavox::ipc::LocalBridgeServer bad_srv({
       .bind_host = "0.0.0.0",
       .port = 0U,
       .ui_root_dir = ".",
@@ -70,12 +70,12 @@ CUEFRAME_TEST(local_bridge_server_rejects_non_loopback_and_escapes_json) {
   const std::string err = bad_srv.start();
   CF_REQUIRE(!err.empty());
 
-  CF_REQUIRE_EQ(cueframe::ipc::json_escape("a\"b\\c\n"), std::string("a\\\"b\\\\c\\n"));
+  CF_REQUIRE_EQ(deckavox::ipc::json_escape("a\"b\\c\n"), std::string("a\\\"b\\\\c\\n"));
 }
 
-CUEFRAME_TEST(local_bridge_server_http_csp_ws_origin_auth_and_bidirectional_ipc) {
-  const std::filesystem::path repo_root(CUEFRAME_SOURCE_DIR);
-  cueframe::ipc::LocalBridgeServer srv({
+DECKAVOX_TEST(local_bridge_server_http_csp_ws_origin_auth_and_bidirectional_ipc) {
+  const std::filesystem::path repo_root(DECKAVOX_SOURCE_DIR);
+  deckavox::ipc::LocalBridgeServer srv({
       .bind_host = "127.0.0.1",
       .port = 0U,
       .ui_root_dir = repo_root / "ui",
@@ -97,7 +97,7 @@ CUEFRAME_TEST(local_bridge_server_http_csp_ws_origin_auth_and_bidirectional_ipc)
   int authed_id = 0;
   std::string received_focus_target;
   srv.set_on_client_authenticated([&](int cid) { authed_id = cid; });
-  srv.set_on_command([&](const cueframe::ipc::ClientCommandMessage& cmd) {
+  srv.set_on_command([&](const deckavox::ipc::ClientCommandMessage& cmd) {
     if (cmd.type == "manual_focus") {
       received_focus_target = cmd.target_id;
     }
@@ -203,12 +203,12 @@ CUEFRAME_TEST(local_bridge_server_http_csp_ws_origin_auth_and_bidirectional_ipc)
     ::close(ws_fd);
   }
 
-  // 4. Authenticated POST /api/* rejects invalid X-Cueframe-Token (403) and accepts valid token (200).
+  // 4. Authenticated POST /api/* rejects invalid X-Deckavox-Token (403) and accepts valid token (200).
   {
     std::string received_body;
-    srv.set_on_http_post([&](const cueframe::ipc::HttpPostRequest& req) {
+    srv.set_on_http_post([&](const deckavox::ipc::HttpPostRequest& req) {
       received_body.assign(req.body.begin(), req.body.end());
-      return cueframe::ipc::HttpPostResponse{
+      return deckavox::ipc::HttpPostResponse{
           .status = "200 OK",
           .content_type = "application/json",
           .body = "{\"ok\":true}",
@@ -219,7 +219,7 @@ CUEFRAME_TEST(local_bridge_server_http_csp_ws_origin_auth_and_bidirectional_ipc)
     CF_REQUIRE(bad_post_fd >= 0);
     const std::string bad_post = "POST /api/save-deck HTTP/1.1\r\n"
                                  "Host: 127.0.0.1\r\n"
-                                 "X-Cueframe-Token: wrong-token\r\n"
+                                 "X-Deckavox-Token: wrong-token\r\n"
                                  "Content-Length: 2\r\n\r\n{}";
     CF_REQUIRE(::send(bad_post_fd, bad_post.data(), bad_post.size(), 0) > 0);
     for (int i = 0; i < 5; ++i) {
@@ -236,7 +236,7 @@ CUEFRAME_TEST(local_bridge_server_http_csp_ws_origin_auth_and_bidirectional_ipc)
     CF_REQUIRE(ok_post_fd >= 0);
     const std::string ok_post = "POST /api/save-deck HTTP/1.1\r\n"
                                 "Host: 127.0.0.1\r\n"
-                                "X-Cueframe-Token: " +
+                                "X-Deckavox-Token: " +
                                 srv.session_token() +
                                 "\r\n"
                                 "Content-Length: 11\r\n\r\n{\"test\":42}";
@@ -255,9 +255,9 @@ CUEFRAME_TEST(local_bridge_server_http_csp_ws_origin_auth_and_bidirectional_ipc)
   srv.stop();
 }
 
-CUEFRAME_TEST(studio_api_save_deck_unique_overwrite_and_orphan_import_cleanup) {
+DECKAVOX_TEST(studio_api_save_deck_unique_overwrite_and_orphan_import_cleanup) {
   const std::filesystem::path tmp_root =
-      std::filesystem::temp_directory_path() / "cueframe_studio_api_safety_test";
+      std::filesystem::temp_directory_path() / "deckavox_studio_api_safety_test";
   std::error_code ec;
   std::filesystem::remove_all(tmp_root, ec);
   std::filesystem::create_directories(tmp_root / "imports", ec);
@@ -293,16 +293,16 @@ CUEFRAME_TEST(studio_api_save_deck_unique_overwrite_and_orphan_import_cleanup) {
     }]
   })";
 
-  const auto loaded = cueframe::deck::load_deck_from_string(deck_json, tmp_root, true);
+  const auto loaded = deckavox::deck::load_deck_from_string(deck_json, tmp_root, true);
   CF_REQUIRE(loaded.ok());
 
-  cueframe::deck::Deck deck = *loaded.deck;
+  deckavox::deck::Deck deck = *loaded.deck;
   std::string raw_json = deck_json;
-  std::filesystem::path deck_file = tmp_root / "safety.cfm";
+  std::filesystem::path deck_file = tmp_root / "safety.dvox";
   std::size_t slide_idx = 0U;
   int deck_changed_calls = 0;
 
-  cueframe::ipc::StudioApiContext ctx{
+  deckavox::ipc::StudioApiContext ctx{
       .deck = deck,
       .raw_deck_json = raw_json,
       .deck_file_path = deck_file,
@@ -313,7 +313,7 @@ CUEFRAME_TEST(studio_api_save_deck_unique_overwrite_and_orphan_import_cleanup) {
   };
 
   auto make_save_req = [&](std::string q) {
-    return cueframe::ipc::HttpPostRequest{
+    return deckavox::ipc::HttpPostRequest{
         .path = "/api/save-deck",
         .query = std::move(q),
         .filename = "",
@@ -321,29 +321,29 @@ CUEFRAME_TEST(studio_api_save_deck_unique_overwrite_and_orphan_import_cleanup) {
     };
   };
 
-  // 1. unique=1 creates distinct .cfm archives and prunes orphaned imports (keeping live_talk.pdf!)
-  const auto r1 = cueframe::ipc::handle_studio_api_post(make_save_req("save_as=talk&unique=1"), ctx);
+  // 1. unique=1 creates distinct .dvox archives and prunes orphaned imports (keeping live_talk.pdf!)
+  const auto r1 = deckavox::ipc::handle_studio_api_post(make_save_req("save_as=talk&unique=1"), ctx);
   CF_REQUIRE_EQ(r1.status, std::string("200 OK"));
-  CF_REQUIRE(r1.body.find("\"saved_file\":\"talk.cfm\"") != std::string::npos);
-  CF_REQUIRE(std::filesystem::exists(tmp_root / "talk.cfm"));
+  CF_REQUIRE(r1.body.find("\"saved_file\":\"talk.dvox\"") != std::string::npos);
+  CF_REQUIRE(std::filesystem::exists(tmp_root / "talk.dvox"));
   CF_REQUIRE(std::filesystem::exists(live_pdf));
   CF_REQUIRE(!std::filesystem::exists(orphan_pdf));
   CF_REQUIRE(deck_changed_calls >= 1);
 
-  const auto r2 = cueframe::ipc::handle_studio_api_post(make_save_req("save_as=talk&unique=1"), ctx);
+  const auto r2 = deckavox::ipc::handle_studio_api_post(make_save_req("save_as=talk&unique=1"), ctx);
   CF_REQUIRE_EQ(r2.status, std::string("200 OK"));
-  CF_REQUIRE(r2.body.find("\"saved_file\":\"talk-2.cfm\"") != std::string::npos);
-  CF_REQUIRE(std::filesystem::exists(tmp_root / "talk-2.cfm"));
+  CF_REQUIRE(r2.body.find("\"saved_file\":\"talk-2.dvox\"") != std::string::npos);
+  CF_REQUIRE(std::filesystem::exists(tmp_root / "talk-2.dvox"));
 
-  // 2. overwrite=0 MUST refuse overwriting existing .cfm with 409 Conflict!
+  // 2. overwrite=0 MUST refuse overwriting existing .dvox with 409 Conflict!
   const auto r3 =
-      cueframe::ipc::handle_studio_api_post(make_save_req("save_as=talk&overwrite=0"), ctx);
+      deckavox::ipc::handle_studio_api_post(make_save_req("save_as=talk&overwrite=0"), ctx);
   CF_REQUIRE_EQ(r3.status, std::string("409 Conflict"));
   CF_REQUIRE(r3.body.find("\"code\":\"exists\"") != std::string::npos);
 
   // 3. Explicit overwrite=1 succeeds cleanly
   const auto r4 =
-      cueframe::ipc::handle_studio_api_post(make_save_req("save_as=talk&overwrite=1"), ctx);
+      deckavox::ipc::handle_studio_api_post(make_save_req("save_as=talk&overwrite=1"), ctx);
   CF_REQUIRE_EQ(r4.status, std::string("200 OK"));
 
   std::filesystem::remove_all(tmp_root, ec);

@@ -1,4 +1,4 @@
-#include "cueframe/nlp/pre_analyzer.hpp"
+#include "deckavox/nlp/pre_analyzer.hpp"
 
 #include <algorithm>
 #include <array>
@@ -6,7 +6,7 @@
 #include <cmath>
 #include <string_view>
 
-namespace cueframe::nlp {
+namespace deckavox::nlp {
 
 namespace {
 
@@ -160,4 +160,4 @@ PreFlightReport SlidePreAnalyzer::analyze(std::span<const SlideTargetSpec> targe
   return report;
 }
 
-} // namespace cueframe::nlp
+} // namespace deckavox::nlp

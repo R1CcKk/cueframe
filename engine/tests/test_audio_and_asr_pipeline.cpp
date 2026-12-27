@@ -1,8 +1,8 @@
-#include "cueframe/asr/transcript_buffer.hpp"
-#include "cueframe/audio/speaker_verifier.hpp"
-#include "cueframe/audio/vad_gate.hpp"
-#include "cueframe/audio/wav_reader.hpp"
-#include "cueframe/nlp/voice_profile.hpp"
+#include "deckavox/asr/transcript_buffer.hpp"
+#include "deckavox/audio/speaker_verifier.hpp"
+#include "deckavox/audio/vad_gate.hpp"
+#include "deckavox/audio/wav_reader.hpp"
+#include "deckavox/nlp/voice_profile.hpp"
 #include "test_harness.hpp"
 
 #include <array>
@@ -11,9 +11,9 @@
 #include <string>
 #include <vector>
 
-CUEFRAME_TEST(vad_gate_rejects_silence_opens_on_voice_and_holds_hangover) {
-  cueframe::audio::EnergyVadGate vad(
-      cueframe::audio::VadConfig{.rms_threshold = 0.02F, .hangover_chunks = 3});
+DECKAVOX_TEST(vad_gate_rejects_silence_opens_on_voice_and_holds_hangover) {
+  deckavox::audio::EnergyVadGate vad(
+      deckavox::audio::VadConfig{.rms_threshold = 0.02F, .hangover_chunks = 3});
 
   std::array<float, 320> quiet{};
   quiet.fill(0.002F); // Background room floor < 0.02
@@ -33,9 +33,9 @@ CUEFRAME_TEST(vad_gate_rejects_silence_opens_on_voice_and_holds_hangover) {
   CF_REQUIRE(!vad.process_chunk(quiet));
 }
 
-CUEFRAME_TEST(wav_reader_roundtrip_16khz_mono_pcm_and_rejects_invalid_header) {
+DECKAVOX_TEST(wav_reader_roundtrip_16khz_mono_pcm_and_rejects_invalid_header) {
   const std::filesystem::path tmp_wav =
-      std::filesystem::temp_directory_path() / "cueframe_test_16k.wav";
+      std::filesystem::temp_directory_path() / "deckavox_test_16k.wav";
 
   // Generate 40 ms (640 samples) 440 Hz sine wave at 16 kHz.
   std::vector<float> orig(640U);
@@ -44,9 +44,9 @@ CUEFRAME_TEST(wav_reader_roundtrip_16khz_mono_pcm_and_rejects_invalid_header) {
     orig[i] = 0.5F * std::sin(phase);
   }
 
-  CF_REQUIRE(cueframe::audio::write_wav_mono_16khz(tmp_wav, orig));
+  CF_REQUIRE(deckavox::audio::write_wav_mono_16khz(tmp_wav, orig));
 
-  const auto loaded = cueframe::audio::load_wav_mono_16khz(tmp_wav);
+  const auto loaded = deckavox::audio::load_wav_mono_16khz(tmp_wav);
   CF_REQUIRE(loaded.ok());
   CF_REQUIRE_EQ(loaded.sample_rate, 16000U);
   CF_REQUIRE_EQ(loaded.samples_16khz.size(), orig.size());
@@ -58,12 +58,12 @@ CUEFRAME_TEST(wav_reader_roundtrip_16khz_mono_pcm_and_rejects_invalid_header) {
 
   std::filesystem::remove(tmp_wav);
 
-  const auto missing = cueframe::audio::load_wav_mono_16khz(tmp_wav);
+  const auto missing = deckavox::audio::load_wav_mono_16khz(tmp_wav);
   CF_REQUIRE(!missing.ok());
 }
 
-CUEFRAME_TEST(transcript_buffer_reconciles_partial_hypotheses_without_duplicates) {
-  cueframe::asr::IncrementalTranscriptBuffer buf(/*short=*/4U, /*medium=*/10U);
+DECKAVOX_TEST(transcript_buffer_reconciles_partial_hypotheses_without_duplicates) {
+  deckavox::asr::IncrementalTranscriptBuffer buf(/*short=*/4U, /*medium=*/10U);
 
   // Utterance 1 streaming partials with in-flight word revision ("sync" -> "syncthreads").
   buf.ingest({.text = "now look at sync",
@@ -106,11 +106,11 @@ CUEFRAME_TEST(transcript_buffer_reconciles_partial_hypotheses_without_duplicates
 }
 
 
-#include "cueframe/asr/whisper_asr.hpp"
+#include "deckavox/asr/whisper_asr.hpp"
 
-CUEFRAME_TEST(whisper_streaming_asr_lifecycle_and_offline_decode) {
+DECKAVOX_TEST(whisper_streaming_asr_lifecycle_and_offline_decode) {
   // Missing model must fail cleanly with a descriptive error (never crash).
-  cueframe::asr::WhisperStreamingAsr bad_asr("/tmp/nonexistent_cueframe_model.bin", "en", false);
+  deckavox::asr::WhisperStreamingAsr bad_asr("/tmp/nonexistent_deckavox_model.bin", "en", false);
   const std::string err = bad_asr.start();
   CF_REQUIRE(!err.empty());
   CF_REQUIRE(!bad_asr.is_running());
@@ -118,11 +118,11 @@ CUEFRAME_TEST(whisper_streaming_asr_lifecycle_and_offline_decode) {
   // When whisper.cpp is compiled and local ggml-base.bin + Homebrew jfk.wav exist, verify real
   // end-to-end GGML decoding on 16 kHz mono WAV audio.
   const std::filesystem::path model_path =
-      std::filesystem::path(CUEFRAME_SOURCE_DIR) / "models" / "ggml-base.bin";
+      std::filesystem::path(DECKAVOX_SOURCE_DIR) / "models" / "ggml-base.bin";
   const std::filesystem::path jfk_wav("/opt/homebrew/Cellar/whisper.cpp/1.9.6/share/whisper.cpp/jfk.wav");
-  if (cueframe::asr::WhisperStreamingAsr::is_backend_compiled() &&
+  if (deckavox::asr::WhisperStreamingAsr::is_backend_compiled() &&
       std::filesystem::exists(model_path) && std::filesystem::exists(jfk_wav)) {
-    cueframe::asr::WhisperStreamingAsr wasr(model_path, "en", /*use_gpu=*/false);
+    deckavox::asr::WhisperStreamingAsr wasr(model_path, "en", /*use_gpu=*/false);
     const std::string start_err = wasr.start();
     CF_REQUIRE(start_err.empty());
     CF_REQUIRE(wasr.is_running());
@@ -130,7 +130,7 @@ CUEFRAME_TEST(whisper_streaming_asr_lifecycle_and_offline_decode) {
     const std::vector<std::string> hotwords = {"country", "Americans"};
     wasr.set_slide_hotwords(hotwords);
 
-    const auto wav = cueframe::audio::load_wav_mono_16khz(jfk_wav);
+    const auto wav = deckavox::audio::load_wav_mono_16khz(jfk_wav);
     CF_REQUIRE(wav.ok());
     const std::string text = wasr.transcribe_buffer_sync(wav.samples_16khz);
     CF_REQUIRE(text.find("country") != std::string::npos ||
@@ -141,7 +141,7 @@ CUEFRAME_TEST(whisper_streaming_asr_lifecycle_and_offline_decode) {
   }
 }
 
-CUEFRAME_TEST(speaker_verifier_enrolls_and_separates_distinct_vocal_tracts) {
+DECKAVOX_TEST(speaker_verifier_enrolls_and_separates_distinct_vocal_tracts) {
   auto synth_voice = [](float f0_hz, float f1_hz, float f2_hz, float f3_hz,
                         std::size_t num_samples, float amp) {
     std::vector<float> pcm(num_samples, 0.0F);
@@ -174,7 +174,7 @@ CUEFRAME_TEST(speaker_verifier_enrolls_and_separates_distinct_vocal_tracts) {
   const auto spk_a_test = synth_voice(118.0F, 540.0F, 1510.0F, 2480.0F, 16000U * 1U, 0.11F);
   const auto spk_b_other = synth_voice(245.0F, 880.0F, 2350.0F, 3350.0F, 16000U * 1U, 0.20F);
 
-  cueframe::audio::SpeakerVerifier sv;
+  deckavox::audio::SpeakerVerifier sv;
   sv.begin_enrollment();
   float prog = 0.0F;
   for (std::size_t off = 0U; off < spk_a_enroll.size(); off += 640U) {
@@ -203,25 +203,25 @@ CUEFRAME_TEST(speaker_verifier_enrolls_and_separates_distinct_vocal_tracts) {
   CF_REQUIRE(res_b.similarity < res_a.similarity - 0.15F);
 }
 
-CUEFRAME_TEST(voice_profile_persists_pronunciations_and_voiceprint_atomically) {
+DECKAVOX_TEST(voice_profile_persists_pronunciations_and_voiceprint_atomically) {
   const std::filesystem::path tmp_path =
-      std::filesystem::temp_directory_path() / "cueframe_test_voice_profile.json";
+      std::filesystem::temp_directory_path() / "deckavox_test_voice_profile.json";
   std::error_code ec;
   std::filesystem::remove(tmp_path, ec);
 
-  cueframe::nlp::VoiceProfile vp;
+  deckavox::nlp::VoiceProfile vp;
   vp.add_pronunciation("NCCL AllReduce", "nickel all reduce");
   vp.add_pronunciation("C++", "c star star");
   vp.set_speaker_lock_enabled(true);
   vp.set_speaker_threshold(0.82F);
-  std::vector<float> dummy_vp(cueframe::audio::SpeakerVerifier::kVoiceprintDim, 0.15F);
+  std::vector<float> dummy_vp(deckavox::audio::SpeakerVerifier::kVoiceprintDim, 0.15F);
   vp.set_voiceprint(dummy_vp);
   CF_REQUIRE(vp.save(tmp_path));
 
-  cueframe::nlp::VoiceProfile reloaded;
+  deckavox::nlp::VoiceProfile reloaded;
   CF_REQUIRE(reloaded.load(tmp_path));
   CF_REQUIRE(reloaded.has_voiceprint());
-  CF_REQUIRE_EQ(reloaded.voiceprint().size(), cueframe::audio::SpeakerVerifier::kVoiceprintDim);
+  CF_REQUIRE_EQ(reloaded.voiceprint().size(), deckavox::audio::SpeakerVerifier::kVoiceprintDim);
   CF_REQUIRE(reloaded.speaker_lock_enabled());
   CF_REQUIRE_NEAR(reloaded.speaker_threshold(), 0.82F, 1e-3);
 

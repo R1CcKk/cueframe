@@ -1,8 +1,8 @@
-#include "cueframe/state/state_machine.hpp"
+#include "deckavox/state/state_machine.hpp"
 
 #include <algorithm>
 
-namespace cueframe::state {
+namespace deckavox::state {
 
 PresentationStateMachine::PresentationStateMachine(StateMachineConfig config) : config_(config) {}
 
@@ -142,4 +142,4 @@ StateUpdate PresentationStateMachine::manual_reset(std::int64_t now_ms) {
   };
 }
 
-} // namespace cueframe::state
+} // namespace deckavox::state

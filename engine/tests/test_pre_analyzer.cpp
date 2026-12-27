@@ -1,21 +1,21 @@
-#include "cueframe/nlp/pre_analyzer.hpp"
+#include "deckavox/nlp/pre_analyzer.hpp"
 #include "test_harness.hpp"
 
 #include <vector>
 
-CUEFRAME_TEST(pre_analyzer_clean_slide_scores_100) {
-  const cueframe::nlp::HashedNgramEmbedder embedder(256U);
-  const cueframe::nlp::SlidePreAnalyzer analyzer(embedder);
+DECKAVOX_TEST(pre_analyzer_clean_slide_scores_100) {
+  const deckavox::nlp::HashedNgramEmbedder embedder(256U);
+  const deckavox::nlp::SlidePreAnalyzer analyzer(embedder);
 
-  const std::vector<cueframe::nlp::SlideTargetSpec> clean_targets = {
-      cueframe::nlp::SlideTargetSpec{
+  const std::vector<deckavox::nlp::SlideTargetSpec> clean_targets = {
+      deckavox::nlp::SlideTargetSpec{
           .id = "code-barrier",
           .label = "CUDA Thread Barrier",
           .triggers = {"syncthreads", "barrier"},
           .paraphrases = {"threads wait at block synchronization point"},
           .negative_triggers = {},
       },
-      cueframe::nlp::SlideTargetSpec{
+      deckavox::nlp::SlideTargetSpec{
           .id = "chart-bandwidth",
           .label = "HBM Memory Throughput",
           .triggers = {"hbm bandwidth", "gigabytes per second"},
@@ -29,19 +29,19 @@ CUEFRAME_TEST(pre_analyzer_clean_slide_scores_100) {
   CF_REQUIRE_EQ(report.diagnostics.size(), 0U);
 }
 
-CUEFRAME_TEST(pre_analyzer_flags_collisions_short_triggers_and_stopwords) {
-  const cueframe::nlp::HashedNgramEmbedder embedder(256U);
-  const cueframe::nlp::SlidePreAnalyzer analyzer(embedder);
+DECKAVOX_TEST(pre_analyzer_flags_collisions_short_triggers_and_stopwords) {
+  const deckavox::nlp::HashedNgramEmbedder embedder(256U);
+  const deckavox::nlp::SlidePreAnalyzer analyzer(embedder);
 
-  const std::vector<cueframe::nlp::SlideTargetSpec> problematic = {
-      cueframe::nlp::SlideTargetSpec{
+  const std::vector<deckavox::nlp::SlideTargetSpec> problematic = {
+      deckavox::nlp::SlideTargetSpec{
           .id = "loop-a",
           .label = "Matrix Inner Loop",
           .triggers = {"inner loop", "L1", "data"},
           .paraphrases = {"iterating over matrix tile"},
           .negative_triggers = {},
       },
-      cueframe::nlp::SlideTargetSpec{
+      deckavox::nlp::SlideTargetSpec{
           .id = "loop-b",
           .label = "Matrix Inner Loop Copy",
           .triggers = {"inner loops"},

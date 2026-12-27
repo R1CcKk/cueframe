@@ -1,4 +1,4 @@
-#include "cueframe/nlp/matcher.hpp"
+#include "deckavox/nlp/matcher.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <optional>
 
-namespace cueframe::nlp {
+namespace deckavox::nlp {
 
 namespace {
 
@@ -699,4 +699,4 @@ void HybridSlideMatcher::record_rehearsal_negative(std::string_view target_id,
   }
 }
 
-} // namespace cueframe::nlp
+} // namespace deckavox::nlp

@@ -1,4 +1,4 @@
-#include "cueframe/asr/apple_speech_asr.hpp"
+#include "deckavox/asr/apple_speech_asr.hpp"
 
 #ifdef __APPLE__
 
@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-namespace cueframe::asr {
+namespace deckavox::asr {
 
 struct AppleSpeechAsr::Impl {
   std::string locale_id;
@@ -213,7 +213,7 @@ std::string AppleSpeechAsr::start() {
     // C++ main() loop. Assign a dedicated background serial NSOperationQueue so partial word
     // callbacks fire immediately.
     impl_->callback_queue = [[NSOperationQueue alloc] init];
-    impl_->callback_queue.name = @"dev.cueframe.speech.callbacks";
+    impl_->callback_queue.name = @"dev.deckavox.speech.callbacks";
     impl_->callback_queue.maxConcurrentOperationCount = 1;
     impl_->callback_queue.qualityOfService = NSQualityOfServiceUserInteractive;
     impl_->recognizer.queue = impl_->callback_queue;
@@ -368,6 +368,6 @@ bool AppleSpeechAsr::is_on_device_active() const noexcept {
   return impl_->on_device_active.load(std::memory_order_acquire);
 }
 
-} // namespace cueframe::asr
+} // namespace deckavox::asr
 
 #endif // __APPLE__

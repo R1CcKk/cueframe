@@ -1,18 +1,18 @@
-// Cueframe UI Controller — works both standalone (file://) and live via C++20 127.0.0.1 WebSocket.
-// Orchestrates CueframeChartEngine (dynamic scaling curves & bars), CueframeCameraEngine (GPU pan/zoom
+// Deckavox UI Controller — works both standalone (file://) and live via C++20 127.0.0.1 WebSocket.
+// Orchestrates DeckavoxChartEngine (dynamic scaling curves & bars), DeckavoxCameraEngine (GPU pan/zoom
 // & hardware dataflow arrows), and Linked Cross-Highlights (Code <-> Chart).
 // Strictly uses safe DOM creation (textContent / createElementNS) with zero inline styles for CSP.
 
 const FALLBACK_DECK = {
   schema_version: "1.0",
-  id: "cueframe-loading",
-  title: "Cueframe Studio",
+  id: "deckavox-loading",
+  title: "Deckavox Studio",
   theme: "studio-dark",
   language: "en",
   slides: [
     {
       id: "slide-loading",
-      title: "Connecting to local Cueframe engine…",
+      title: "Connecting to local Deckavox engine…",
       layout: "single",
       elements: [
         {
@@ -420,7 +420,7 @@ function fetchCsvTable(assetPath, callback) {
   fetch(`/deck-asset/${assetPath}`)
     .then((r) => (r.ok ? r.text() : Promise.reject()))
     .then((txt) => {
-      const parsed = window.CueframeChartEngine.parseCsvTable(txt);
+      const parsed = window.DeckavoxChartEngine.parseCsvTable(txt);
       if (parsed) {
         csvTableCache.set(assetPath, parsed);
         callback(parsed);
@@ -613,7 +613,7 @@ function rebuildSlideDom() {
   slideTitleEl.textContent = slide.title;
 
   // Original imported slides (PPTX / PDF) fill the entire 16:9 stage edge-to-edge
-  // with zero Cueframe header/footer/card chrome so original graphics stay 100% intact.
+  // with zero Deckavox header/footer/card chrome so original graphics stay 100% intact.
   const isOriginalSlide =
     Array.isArray(slide.elements) &&
     slide.elements.length === 1 &&
@@ -788,14 +788,14 @@ function rebuildSlideDom() {
     if (el.type === "code") {
       slideGridEl.appendChild(buildCodeCard(el));
     } else if (el.type === "chart") {
-      const built = window.CueframeChartEngine.buildChartElement(el, {
+      const built = window.DeckavoxChartEngine.buildChartElement(el, {
         onTargetClick: triggerManualFocus,
         fetchCsvTable,
       });
       slideGridEl.appendChild(built.card);
       elementControllers.push(built.controller);
     } else if (el.type === "pdf_hotspot" || el.type === "diagram_hotspot") {
-      const built = window.CueframeCameraEngine.buildPdfStageElement(el, {
+      const built = window.DeckavoxCameraEngine.buildPdfStageElement(el, {
         isConnected,
         assetRev: deckAssetRev,
         getTargetIndex: (tid) => targetIndexMap.get(tid) || 1,
@@ -1128,7 +1128,7 @@ function initLiveBridge() {
 
   function notifyNativeHostState() {
     const nativeHost =
-      window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cueframeHost;
+      window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.deckavoxHost;
     if (nativeHost) {
       try {
         nativeHost.postMessage({
@@ -1766,10 +1766,10 @@ if (settingsClearPronsBtnEl) {
 }
 
 // ---------------------------------------------------------------------------
-// 60-Second Guided Live Voice Check (delegated to CueframeRehearsal module)
+// 60-Second Guided Live Voice Check (delegated to DeckavoxRehearsal module)
 // ---------------------------------------------------------------------------
-const rehearsalCtrl = window.CueframeRehearsal
-  ? window.CueframeRehearsal.create({
+const rehearsalCtrl = window.DeckavoxRehearsal
+  ? window.DeckavoxRehearsal.create({
       getDeck: () => deck,
       getActiveSlide,
       getSlideTargetsFlat,
@@ -1845,7 +1845,7 @@ function setHubTab(tabName) {
   if (tabName === "settings" && isConnected) {
     fetch("/api/audio-devices", {
       method: "POST",
-      headers: { "X-Cueframe-Token": sessionTokenValue },
+      headers: { "X-Deckavox-Token": sessionTokenValue },
     })
       .then((r) => r.json())
       .then((d) => {
@@ -1854,7 +1854,7 @@ function setHubTab(tabName) {
       .catch(() => {});
     fetch("/api/voice-profile", {
       method: "POST",
-      headers: { "X-Cueframe-Token": sessionTokenValue },
+      headers: { "X-Deckavox-Token": sessionTokenValue },
     })
       .then((r) => r.json())
       .then((vp) => {
@@ -1929,7 +1929,7 @@ function renderHubProjects(data) {
     empty.className = "hub-empty";
     empty.textContent = query
       ? `No projects matching "${query}".`
-      : "No Cueframe projects yet — click '+ Import PPTX / PDF' or drag a file here.";
+      : "No Deckavox projects yet — click '+ Import PPTX / PDF' or drag a file here.";
     hubGridEl.appendChild(empty);
     return;
   }
@@ -2023,7 +2023,7 @@ function renderHubProjects(data) {
     if (p.is_portable) {
       const badge = document.createElement("span");
       badge.className = "hub-badge-portable";
-      badge.textContent = "PORTABLE .CFM";
+      badge.textContent = "PORTABLE .DVOX";
       thumb.appendChild(badge);
     }
 
@@ -2032,7 +2032,7 @@ function renderHubProjects(data) {
       try {
         const resp = await fetch(`/api/projects/open?file=${encodeURIComponent(p.filename)}`, {
           method: "POST",
-          headers: { "X-Cueframe-Token": sessionTokenValue },
+          headers: { "X-Deckavox-Token": sessionTokenValue },
         });
         const res = await resp.json();
         if (!resp.ok || !res.ok) {
@@ -2080,12 +2080,12 @@ function renderHubProjects(data) {
     btnRename.className = "hub-act-btn";
     btnRename.textContent = "Rename";
     btnRename.addEventListener("click", async () => {
-      const base = p.filename.replace(/(\.cfm|\.deck\.json)$/i, "");
-      const nextName = window.prompt("Rename project (.cfm):", base);
+      const base = p.filename.replace(/(\.dvox|\.deck\.json)$/i, "");
+      const nextName = window.prompt("Rename project (.dvox):", base);
       if (!nextName || !nextName.trim()) return;
       const resp = await fetch(
         `/api/projects/rename?file=${encodeURIComponent(p.filename)}&to=${encodeURIComponent(nextName.trim())}`,
-        { method: "POST", headers: { "X-Cueframe-Token": sessionTokenValue } }
+        { method: "POST", headers: { "X-Deckavox-Token": sessionTokenValue } }
       );
       const res = await resp.json();
       if (!resp.ok || !res.ok) {
@@ -2103,7 +2103,7 @@ function renderHubProjects(data) {
     btnDup.addEventListener("click", async () => {
       const resp = await fetch(`/api/projects/duplicate?file=${encodeURIComponent(p.filename)}`, {
         method: "POST",
-        headers: { "X-Cueframe-Token": sessionTokenValue },
+        headers: { "X-Deckavox-Token": sessionTokenValue },
       });
       const res = await resp.json();
       if (resp.ok && res.ok) {
@@ -2119,7 +2119,7 @@ function renderHubProjects(data) {
       if (!window.confirm(`Delete "${p.filename}" permanently?`)) return;
       const resp = await fetch(`/api/projects/delete?file=${encodeURIComponent(p.filename)}`, {
         method: "POST",
-        headers: { "X-Cueframe-Token": sessionTokenValue },
+        headers: { "X-Deckavox-Token": sessionTokenValue },
       });
       const res = await resp.json();
       if (!resp.ok || !res.ok) {
@@ -2145,7 +2145,7 @@ function renderHubProjects(data) {
 async function openProjectHub() {
   if (!projectHubEl) return;
   closeTopbarPopovers();
-  // Auto-save any pending edits to the active .cfm before returning to the Project Hub
+  // Auto-save any pending edits to the active .dvox before returning to the Project Hub
   if (isConnected && studioEditor && studioEditor.isDirty() && typeof studioEditor.saveDeck === "function") {
     await studioEditor.saveDeck();
   }
@@ -2160,7 +2160,7 @@ async function openProjectHub() {
   try {
     const resp = await fetch("/api/projects", {
       method: "POST",
-      headers: { "X-Cueframe-Token": sessionTokenValue },
+      headers: { "X-Deckavox-Token": sessionTokenValue },
     });
     const data = await resp.json();
     if (resp.ok && data.ok) {
@@ -2241,7 +2241,7 @@ if (audioMenuBtnEl && audioPopoverEl) {
       if (isConnected) {
         fetch("/api/audio-devices", {
           method: "POST",
-          headers: { "X-Cueframe-Token": sessionTokenValue },
+          headers: { "X-Deckavox-Token": sessionTokenValue },
         })
           .then((r) => r.json())
           .then((d) => {
@@ -2384,7 +2384,7 @@ function startPresenting() {
   sendCommand({ type: "manual_reset" });
 
   const nativeHost =
-    window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cueframeHost;
+    window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.deckavoxHost;
   if (nativeHost) {
     nativeHost.postMessage({ action: "start_present" });
     return;
@@ -2397,7 +2397,7 @@ function startPresenting() {
 
 function stopPresenting() {
   const nativeHost =
-    window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cueframeHost;
+    window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.deckavoxHost;
   if (nativeHost) {
     nativeHost.postMessage({ action: "stop_present" });
   }
@@ -2660,8 +2660,8 @@ window.addEventListener("keydown", (ev) => {
   }
 });
 
-if (window.CueframeStudioEditor) {
-  studioEditor = window.CueframeStudioEditor.create({
+if (window.DeckavoxStudioEditor) {
+  studioEditor = window.DeckavoxStudioEditor.create({
     getDeck: () => deck,
     getActiveSlide,
     getSlideTargetsFlat,
@@ -2721,10 +2721,10 @@ if (window.CueframeStudioEditor) {
 }
 
 // ---------------------------------------------------------------------------
-// Interactive First-Launch Spotlight Tour (delegated to CueframeTour module)
+// Interactive First-Launch Spotlight Tour (delegated to DeckavoxTour module)
 // ---------------------------------------------------------------------------
-const tourCtrl = window.CueframeTour
-  ? window.CueframeTour.create({
+const tourCtrl = window.DeckavoxTour
+  ? window.DeckavoxTour.create({
       getMode: () => currentMode,
       isHubOpen: () => document.body.classList.contains("is-hub-open"),
       isPersistedCompleted: () =>
@@ -2778,7 +2778,7 @@ if (hubUpdateCardEl) {
   hubUpdateCardEl.addEventListener("click", () => {
     if (!hasAvailableAppUpdate) return;
     const nativeHost =
-      window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cueframeHost;
+      window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.deckavoxHost;
     if (nativeHost) {
       try {
         nativeHost.postMessage({ action: "open_update_url" });
@@ -2794,15 +2794,15 @@ initLiveBridge();
 if (
   window.webkit &&
   window.webkit.messageHandlers &&
-  window.webkit.messageHandlers.cueframeHost
+  window.webkit.messageHandlers.deckavoxHost
 ) {
   try {
-    window.webkit.messageHandlers.cueframeHost.postMessage({ action: "request_update_status" });
+    window.webkit.messageHandlers.deckavoxHost.postMessage({ action: "request_update_status" });
   } catch (_) {}
 }
 
-// Expose clean native macOS menu bar hooks for Cueframe.app WKWebView bridge
-window.CueframeAppBridge = {
+// Expose clean native macOS menu bar hooks for Deckavox.app WKWebView bridge
+window.DeckavoxAppBridge = {
   setMode(mode) {
     if (mode === "edit" || mode === "presenter" || mode === "stage") {
       applyPresentingUiState(isPresenting && mode !== "edit", mode);

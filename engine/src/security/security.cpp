@@ -1,11 +1,11 @@
-#include "cueframe/security/security.hpp"
+#include "deckavox/security/security.hpp"
 
 #include <array>
 #include <fstream>
 #include <stdexcept>
 #include <vector>
 
-namespace cueframe::security {
+namespace deckavox::security {
 
 namespace {
 
@@ -192,4 +192,4 @@ std::string sha256_hex(std::string_view text) {
   return sha256_hex(std::span<const std::uint8_t>(ptr, text.size()));
 }
 
-} // namespace cueframe::security
+} // namespace deckavox::security

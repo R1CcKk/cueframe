@@ -14,9 +14,9 @@
       "binaryDir": "${sourceDir}/build/debug-asan",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CUEFRAME_BUILD_TESTS": "ON",
-        "CUEFRAME_WERROR": "ON",
-        "CUEFRAME_SANITIZE": "address,undefined"
+        "DECKAVOX_BUILD_TESTS": "ON",
+        "DECKAVOX_WERROR": "ON",
+        "DECKAVOX_SANITIZE": "address,undefined"
       }
     },
     {
@@ -27,9 +27,9 @@
       "binaryDir": "${sourceDir}/build/debug-tsan",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CUEFRAME_BUILD_TESTS": "ON",
-        "CUEFRAME_WERROR": "ON",
-        "CUEFRAME_SANITIZE": "thread"
+        "DECKAVOX_BUILD_TESTS": "ON",
+        "DECKAVOX_WERROR": "ON",
+        "DECKAVOX_SANITIZE": "thread"
       }
     },
     {
@@ -40,9 +40,9 @@
       "binaryDir": "${sourceDir}/build/release-m2",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "CUEFRAME_BUILD_TESTS": "ON",
-        "CUEFRAME_WERROR": "ON",
-        "CUEFRAME_SANITIZE": ""
+        "DECKAVOX_BUILD_TESTS": "ON",
+        "DECKAVOX_WERROR": "ON",
+        "DECKAVOX_SANITIZE": ""
       }
     }
   ],

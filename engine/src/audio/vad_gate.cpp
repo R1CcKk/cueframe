@@ -1,8 +1,8 @@
-#include "cueframe/audio/vad_gate.hpp"
+#include "deckavox/audio/vad_gate.hpp"
 
 #include <cmath>
 
-namespace cueframe::audio {
+namespace deckavox::audio {
 
 bool EnergyVadGate::process_chunk(std::span<const float> pcm_chunk) noexcept {
   if (pcm_chunk.empty()) {
@@ -31,4 +31,4 @@ bool EnergyVadGate::process_chunk(std::span<const float> pcm_chunk) noexcept {
   return false;
 }
 
-} // namespace cueframe::audio
+} // namespace deckavox::audio

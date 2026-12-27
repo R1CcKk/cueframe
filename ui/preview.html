@@ -7,7 +7,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; object-src 'self'; frame-src 'self'; connect-src ws://127.0.0.1:* http://127.0.0.1:*;"
     />
-    <title>Cueframe Studio</title>
+    <title>Deckavox Studio</title>
     <link rel="stylesheet" href="./src/styles/tokens.css" />
     <link rel="stylesheet" href="./src/styles/preview.css" />
   </head>
@@ -16,11 +16,12 @@
       <header class="topbar">
         <div class="brand-group">
           <button class="brand brand-btn" id="btn-brand-hub" type="button" title="Open Projects Home">
-            <svg class="brand-logo-svg" viewBox="0 0 100 70" aria-hidden="true">
-              <polygon points="0,0 72,0 39,49 0,49" fill="currentColor"></polygon>
-              <polygon points="68,19 100,19 100,70 34,70" fill="currentColor"></polygon>
+            <svg class="brand-logo-svg" viewBox="0 0 100 72" aria-hidden="true">
+              <path fill-rule="evenodd" d="M4 8H42L58 24V48L42 64H4ZM18 21V51H36L44 43V29L36 21Z" fill="currentColor"></path>
+              <rect x="68" y="16" width="11" height="40" rx="3.5" fill="currentColor"></rect>
+              <rect x="85" y="25" width="11" height="22" rx="3.5" fill="currentColor"></rect>
             </svg>
-            <span>Cueframe</span>
+            <span>Deckavox</span>
           </button>
           <span class="divider"></span>
 
@@ -49,7 +50,7 @@
                 <span class="popover-kbd mono">&#8984;S</span>
               </button>
               <button class="popover-item" id="btn-save-as" type="button" role="menuitem">
-                <span>Save As… (.cfm)</span>
+                <span>Save As… (.dvox)</span>
                 <span class="popover-kbd mono">Copy</span>
               </button>
               <div class="popover-sep"></div>
@@ -759,7 +760,7 @@
       <div class="slide-jump-hud mono is-hidden" id="slide-jump-hud"></div>
 
       <!-- Project Hub Home Overlay (Projects, Settings, Voice & Shortcuts) -->
-      <section class="project-hub is-hidden" id="project-hub" aria-label="Cueframe Home">
+      <section class="project-hub is-hidden" id="project-hub" aria-label="Deckavox Home">
         <div class="hub-shell">
           <aside class="hub-sidebar">
             <nav class="hub-nav" aria-label="Home Sections">
@@ -791,13 +792,14 @@
               <div class="hub-header">
                 <div class="hub-title-block">
                   <div class="hub-brand-row">
-                    <svg class="hub-logo-svg" viewBox="0 0 100 70" aria-hidden="true">
-                      <polygon points="0,0 72,0 39,49 0,49" fill="currentColor"></polygon>
-                      <polygon points="68,19 100,19 100,70 34,70" fill="currentColor"></polygon>
+                    <svg class="hub-logo-svg" viewBox="0 0 100 72" aria-hidden="true">
+                      <path fill-rule="evenodd" d="M4 8H42L58 24V48L42 64H4ZM18 21V51H36L44 43V29L36 21Z" fill="currentColor"></path>
+                      <rect x="68" y="16" width="11" height="40" rx="3.5" fill="currentColor"></rect>
+                      <rect x="85" y="25" width="11" height="22" rx="3.5" fill="currentColor"></rect>
                     </svg>
                     <h1 class="hub-title">Projects</h1>
                   </div>
-                  <span class="hub-subtitle mono" id="hub-workspace-path">~/Documents/Cueframe</span>
+                  <span class="hub-subtitle mono" id="hub-workspace-path">~/Documents/Deckavox</span>
                 </div>
                 <div class="hub-actions">
                   <input
@@ -910,10 +912,10 @@
 
                 <div class="settings-card">
                   <h2 class="settings-card-title">Workspace &amp; Privacy</h2>
-                  <p class="settings-card-desc">All projects (.cfm) and audio processing stay 100% on your Mac. No account required.</p>
+                  <p class="settings-card-desc">All projects (.dvox) and audio processing stay 100% on your Mac. No account required.</p>
                   <div class="settings-row">
                     <span class="settings-label">Projects Folder</span>
-                    <span class="settings-val mono" id="settings-workspace-path">~/Documents/Cueframe</span>
+                    <span class="settings-val mono" id="settings-workspace-path">~/Documents/Deckavox</span>
                   </div>
                   <div class="settings-row">
                     <span class="settings-label">Speech Engine</span>
@@ -989,7 +991,7 @@
                     </div>
                     <div class="guide-row">
                       <span class="guide-cmd mono">Cmd + Z / Cmd + S</span>
-                      <span class="guide-desc">Undo edit / Save portable .cfm</span>
+                      <span class="guide-desc">Undo edit / Save portable .dvox</span>
                     </div>
                   </div>
                 </div>
@@ -1098,7 +1100,7 @@
             <span class="tour-step-badge mono" id="tour-step-badge">STEP 1 OF 6</span>
             <button class="tour-skip-btn" id="btn-tour-skip" type="button">Skip</button>
           </div>
-          <h3 class="tour-title" id="tour-title">Welcome to Cueframe</h3>
+          <h3 class="tour-title" id="tour-title">Welcome to Deckavox</h3>
           <p class="tour-body" id="tour-body"></p>
           <div class="tour-card-footer">
             <div class="tour-dots" id="tour-dots"></div>

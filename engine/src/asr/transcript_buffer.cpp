@@ -1,8 +1,8 @@
-#include "cueframe/asr/transcript_buffer.hpp"
+#include "deckavox/asr/transcript_buffer.hpp"
 
 #include <sstream>
 
-namespace cueframe::asr {
+namespace deckavox::asr {
 
 namespace {
 
@@ -91,4 +91,4 @@ std::string IncrementalTranscriptBuffer::tail_words(std::size_t count) const {
   return out;
 }
 
-} // namespace cueframe::asr
+} // namespace deckavox::asr

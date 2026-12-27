@@ -1,4 +1,4 @@
-#include "cueframe/asr/whisper_asr.hpp"
+#include "deckavox/asr/whisper_asr.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -15,12 +15,12 @@
 #include <mach-o/dyld.h>
 #endif
 
-#ifdef CUEFRAME_HAS_WHISPER
+#ifdef DECKAVOX_HAS_WHISPER
 #include <ggml-backend.h>
 #include <whisper.h>
 #endif
 
-namespace cueframe::asr {
+namespace deckavox::asr {
 
 namespace {
 
@@ -181,7 +181,7 @@ bool is_whisper_silence_hallucination(std::string_view text) {
   return false;
 }
 
-#ifdef CUEFRAME_HAS_WHISPER
+#ifdef DECKAVOX_HAS_WHISPER
 void silent_ggml_log(enum ggml_log_level /*level*/, const char* /*text*/,
                      void* /*user_data*/) noexcept {}
 #endif
@@ -193,7 +193,7 @@ struct WhisperStreamingAsr::Impl {
   std::string language;
   bool use_gpu{true};
 
-#ifdef CUEFRAME_HAS_WHISPER
+#ifdef DECKAVOX_HAS_WHISPER
   whisper_context* ctx{nullptr};
 #endif
 
@@ -223,7 +223,7 @@ struct WhisperStreamingAsr::Impl {
     audio_window.reserve(kMaxWindowSamples);
   }
 
-#ifdef CUEFRAME_HAS_WHISPER
+#ifdef DECKAVOX_HAS_WHISPER
   std::string run_whisper_decode(std::span<const float> pcm, const std::string& prompt,
                                  const std::string& lang) const {
     if (ctx == nullptr || pcm.empty()) {
@@ -391,7 +391,7 @@ WhisperStreamingAsr::WhisperStreamingAsr(std::filesystem::path model_path, std::
 WhisperStreamingAsr::~WhisperStreamingAsr() { stop(); }
 
 bool WhisperStreamingAsr::is_backend_compiled() noexcept {
-#ifdef CUEFRAME_HAS_WHISPER
+#ifdef DECKAVOX_HAS_WHISPER
   return true;
 #else
   return false;
@@ -399,8 +399,8 @@ bool WhisperStreamingAsr::is_backend_compiled() noexcept {
 }
 
 std::string WhisperStreamingAsr::start() {
-#ifndef CUEFRAME_HAS_WHISPER
-  return "Whisper backend not compiled. Run scripts/setup_whisper_m2.sh and rebuild Cueframe.";
+#ifndef DECKAVOX_HAS_WHISPER
+  return "Whisper backend not compiled. Run scripts/setup_whisper_m2.sh and rebuild Deckavox.";
 #else
   if (impl_->running.load(std::memory_order_acquire)) {
     return {};
@@ -414,7 +414,7 @@ std::string WhisperStreamingAsr::start() {
   ggml_log_set(&silent_ggml_log, nullptr);
 
   // Load dynamic GGML backends (Apple Metal GPU + M1..M5 CPU + Accelerate BLAS) once per process.
-  // Search order: 1) CUEFRAME_GGML_BACKEND_DIR / bundled ../Frameworks, 2) default ggml paths,
+  // Search order: 1) DECKAVOX_GGML_BACKEND_DIR / bundled ../Frameworks, 2) default ggml paths,
   // 3) Homebrew fallback for local dev builds.
   static std::once_flag ggml_init_flag;
   std::call_once(ggml_init_flag, []() {
@@ -422,7 +422,7 @@ std::string WhisperStreamingAsr::start() {
       // Static GGML build (GGML_BACKEND_DL=OFF): Metal/CPU/BLAS backends are already registered!
       return;
     }
-    if (const char* env_dir = std::getenv("CUEFRAME_GGML_BACKEND_DIR");
+    if (const char* env_dir = std::getenv("DECKAVOX_GGML_BACKEND_DIR");
         env_dir != nullptr && env_dir[0] != '\0' && std::filesystem::exists(env_dir)) {
       ggml_backend_load_all_from_path(env_dir);
     }
@@ -482,7 +482,7 @@ void WhisperStreamingAsr::stop() noexcept {
   if (impl_->worker.joinable()) {
     impl_->worker.join();
   }
-#ifdef CUEFRAME_HAS_WHISPER
+#ifdef DECKAVOX_HAS_WHISPER
   if (impl_->ctx != nullptr) {
     whisper_free(impl_->ctx);
     impl_->ctx = nullptr;
@@ -600,7 +600,7 @@ std::string WhisperStreamingAsr::language() const {
 }
 
 std::string WhisperStreamingAsr::transcribe_buffer_sync(std::span<const float> pcm_16khz) {
-#ifndef CUEFRAME_HAS_WHISPER
+#ifndef DECKAVOX_HAS_WHISPER
   (void)pcm_16khz;
   return {};
 #else
@@ -623,4 +623,4 @@ const std::filesystem::path& WhisperStreamingAsr::model_path() const noexcept {
   return impl_->model_path;
 }
 
-} // namespace cueframe::asr
+} // namespace deckavox::asr

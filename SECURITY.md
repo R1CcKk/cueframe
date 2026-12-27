@@ -1,6 +1,6 @@
 # Security Policy & Architectural Invariants
 
-Cueframe accesses live microphone audio and local technical presentations (source code, architecture diagrams, benchmarks). The following invariants are enforced in code:
+Deckavox accesses live microphone audio and local technical presentations (source code, architecture diagrams, benchmarks). The following invariants are enforced in code:
 
 ## 1. Local-First Audio Privacy
 - **RAM-only by default:** Raw microphone audio lives exclusively in a fixed-size lock-free ring buffer (`SpscRingBuffer`) and is continuously overwritten. No audio touches disk or leaves the machine.
@@ -11,8 +11,8 @@ Cueframe accesses live microphone audio and local technical presentations (sourc
 - **Per-session 256-bit CSPRNG token:** Generated at startup via OS CSPRNG (`/dev/urandom` / `SecRandomCopyBytes`) and verified in constant time (`security::verify_token_constant_time`) to prevent Cross-Site WebSocket Hijacking and timing side-channels.
 - **Strict `Origin` check:** Connections from unexpected browser origins are rejected before upgrading.
 
-## 3. Untrusted `.deck.json` & `.cfm` File Handling
-- **Path traversal confinement:** Every relative asset path (`.csv`, `.pdf`, `.svg`, images) referenced inside a deck or `.cfm` ZIP archive is canonicalized via `std::filesystem::weakly_canonical` and verified to remain strictly inside the deck root directory (`security::resolve_confined_path`).
+## 3. Untrusted `.deck.json` & `.dvox` File Handling
+- **Path traversal confinement:** Every relative asset path (`.csv`, `.pdf`, `.svg`, images) referenced inside a deck or `.dvox` ZIP archive is canonicalized via `std::filesystem::weakly_canonical` and verified to remain strictly inside the deck root directory (`security::resolve_confined_path`).
 - **Zero arbitrary code execution:** Code blocks inside slides are rendered as inert DOM text nodes (`createTextNode` / `textContent`), and the Studio UI runs under a strict Content Security Policy (`default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'self'`).
 
 ## 4. AI Model Supply-Chain Integrity

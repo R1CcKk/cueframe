@@ -20,18 +20,18 @@ verify_sha256() {
     rm -f "${MODEL_PATH}"
     exit 1
   fi
-  echo "[Cueframe] Verified SHA-256: ${actual}"
+  echo "[Deckavox] Verified SHA-256: ${actual}"
 }
 
 mkdir -p "${MODEL_DIR}"
 if [[ ! -f "${MODEL_PATH}" ]]; then
-  echo "[Cueframe] Downloading multilingual Whisper base model (EN + IT, ~141 MB)..."
+  echo "[Deckavox] Downloading multilingual Whisper base model (EN + IT, ~141 MB)..."
   curl -fL --progress-bar -o "${MODEL_PATH}" "${MODEL_URL}"
 else
-  echo "[Cueframe] Model already present at ${MODEL_PATH}"
+  echo "[Deckavox] Model already present at ${MODEL_PATH}"
 fi
 verify_sha256
 
-echo "[Cueframe] Done! Package or run Cueframe:"
+echo "[Deckavox] Done! Package or run Deckavox:"
 echo "  bash scripts/package_macos_app.sh"
-echo "  ./build/standalone-arm64/cueframe_cli --live examples/cueframe_showcase_demo.deck.json --asr whisper --lang en"
+echo "  ./build/standalone-arm64/deckavox_cli --live examples/deckavox_showcase_demo.deck.json --asr whisper --lang en"

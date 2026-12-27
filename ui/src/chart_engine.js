@@ -1,4 +1,4 @@
-// Cueframe Dynamic Engineering SVG Chart Engine (Zero external dependencies, 100% strict CSP).
+// Deckavox Dynamic Engineering SVG Chart Engine (Zero external dependencies, 100% strict CSP).
 // Features:
 //  - Continuous 60/120fps SVG `viewBox` Camera Pan & Zoom directly onto the active curve regime
 //  - True live progressive curve redrawing (wavefront growth + sequential node ignition)
@@ -1073,7 +1073,7 @@
     };
   }
 
-  window.CueframeChartEngine = {
+  window.DeckavoxChartEngine = {
     parseCsvTable,
     buildChartElement(el, options) {
       const card = document.createElement("div");

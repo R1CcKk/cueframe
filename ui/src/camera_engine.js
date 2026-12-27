@@ -1,4 +1,4 @@
-// Cueframe GPU Camera Pan & Zoom + Spotlight Mask + Hardware Dataflow Path Engine (100% strict CSP).
+// Deckavox GPU Camera Pan & Zoom + Spotlight Mask + Hardware Dataflow Path Engine (100% strict CSP).
 // Uses isolated single-page PNG renders (/deck-pdf-page?asset=...&page=N) so every slide displays
 // strictly ONE page as a native GPU texture with silky 120fps Web Animations API zoom & pan.
 
@@ -140,7 +140,7 @@
     }|${reg}|${regs}|${wps}|${xr}|${sb}|${tr.callout_x || ""}`;
   }
 
-  window.CueframeCameraEngine = {
+  window.DeckavoxCameraEngine = {
     buildPdfStageElement(el, options) {
       const card = document.createElement("div");
       card.className = "pdf-card";

@@ -1,20 +1,20 @@
-#include "cueframe/asr/apple_speech_asr.hpp"
-#include "cueframe/asr/transcript_buffer.hpp"
-#include "cueframe/asr/whisper_asr.hpp"
-#include "cueframe/audio/audio_capture.hpp"
-#include "cueframe/audio/speaker_verifier.hpp"
-#include "cueframe/audio/vad_gate.hpp"
-#include "cueframe/audio/wav_reader.hpp"
-#include "cueframe/deck/cfm_archive.hpp"
-#include "cueframe/deck/deck_loader.hpp"
-#include "cueframe/ipc/local_bridge_server.hpp"
-#include "cueframe/ipc/studio_api.hpp"
-#include "cueframe/nlp/matcher.hpp"
-#include "cueframe/nlp/pre_analyzer.hpp"
-#include "cueframe/nlp/voice_profile.hpp"
-#include "cueframe/security/security.hpp"
-#include "cueframe/state/slide_navigator.hpp"
-#include "cueframe/state/state_machine.hpp"
+#include "deckavox/asr/apple_speech_asr.hpp"
+#include "deckavox/asr/transcript_buffer.hpp"
+#include "deckavox/asr/whisper_asr.hpp"
+#include "deckavox/audio/audio_capture.hpp"
+#include "deckavox/audio/speaker_verifier.hpp"
+#include "deckavox/audio/vad_gate.hpp"
+#include "deckavox/audio/wav_reader.hpp"
+#include "deckavox/deck/dvox_archive.hpp"
+#include "deckavox/deck/deck_loader.hpp"
+#include "deckavox/ipc/local_bridge_server.hpp"
+#include "deckavox/ipc/studio_api.hpp"
+#include "deckavox/nlp/matcher.hpp"
+#include "deckavox/nlp/pre_analyzer.hpp"
+#include "deckavox/nlp/voice_profile.hpp"
+#include "deckavox/security/security.hpp"
+#include "deckavox/state/slide_navigator.hpp"
+#include "deckavox/state/state_machine.hpp"
 
 #include <algorithm>
 #include <array>
@@ -39,12 +39,12 @@
 #include <unistd.h>
 #endif
 
-#ifndef CUEFRAME_DEFAULT_UI_DIR
-#define CUEFRAME_DEFAULT_UI_DIR "ui"
+#ifndef DECKAVOX_DEFAULT_UI_DIR
+#define DECKAVOX_DEFAULT_UI_DIR "ui"
 #endif
 
-#ifndef CUEFRAME_DEFAULT_WHISPER_MODEL
-#define CUEFRAME_DEFAULT_WHISPER_MODEL "models/ggml-base.bin"
+#ifndef DECKAVOX_DEFAULT_WHISPER_MODEL
+#define DECKAVOX_DEFAULT_WHISPER_MODEL "models/ggml-base.bin"
 #endif
 
 namespace {
@@ -65,12 +65,12 @@ std::string render_vu_bar(float rms) {
 }
 
 std::string read_raw_file_text(const std::filesystem::path& p) {
-  const auto res = cueframe::deck::read_cfm_deck_json_only(p);
+  const auto res = deckavox::deck::read_dvox_deck_json_only(p);
   return res.ok ? res.raw_deck_json : std::string("{}");
 }
 
 std::filesystem::path resolve_ui_directory() {
-  if (const char* env_ui = std::getenv("CUEFRAME_UI_DIR");
+  if (const char* env_ui = std::getenv("DECKAVOX_UI_DIR");
       env_ui != nullptr && env_ui[0] != '\0' &&
       std::filesystem::exists(std::filesystem::path(env_ui) / "preview.html")) {
     return std::filesystem::path(env_ui);
@@ -78,20 +78,20 @@ std::filesystem::path resolve_ui_directory() {
   if (std::filesystem::exists("ui/preview.html")) {
     return std::filesystem::current_path() / "ui";
   }
-  return std::filesystem::path(CUEFRAME_DEFAULT_UI_DIR);
+  return std::filesystem::path(DECKAVOX_DEFAULT_UI_DIR);
 }
 
-std::string format_transition_summary(const cueframe::deck::Slide& slide,
+std::string format_transition_summary(const deckavox::deck::Slide& slide,
                                       std::string_view target_id) {
   if (target_id.empty()) {
     return "overview (no focus)";
   }
-  const cueframe::deck::DeckTarget* dt = slide.find_target(target_id);
+  const deckavox::deck::DeckTarget* dt = slide.find_target(target_id);
   if (dt == nullptr) {
     return std::string(target_id);
   }
   std::ostringstream oss;
-  oss << cueframe::deck::to_string(dt->transition.action) << " " << std::fixed
+  oss << deckavox::deck::to_string(dt->transition.action) << " " << std::fixed
       << std::setprecision(2) << dt->transition.zoom << "x";
   if (dt->transition.lines.has_value()) {
     oss << " L" << dt->transition.lines->start_line << "-" << dt->transition.lines->end_line;
@@ -128,7 +128,7 @@ std::string format_transition_summary(const cueframe::deck::Slide& slide,
   return oss.str();
 }
 
-std::vector<std::string> build_slide_contextual_hotwords(const cueframe::deck::Slide& slide) {
+std::vector<std::string> build_slide_contextual_hotwords(const deckavox::deck::Slide& slide) {
   std::vector<std::string> hw = slide.hotwords;
   for (const auto& spec : slide.collect_target_specs()) {
     for (const std::string& trig : spec.triggers) {
@@ -138,7 +138,7 @@ std::vector<std::string> build_slide_contextual_hotwords(const cueframe::deck::S
   return hw;
 }
 
-std::string default_locale_for_deck(const cueframe::deck::Deck& /*deck*/) {
+std::string default_locale_for_deck(const deckavox::deck::Deck& /*deck*/) {
   return "en-US";
 }
 
@@ -146,13 +146,13 @@ std::filesystem::path resolve_whisper_model_path(const std::filesystem::path& ov
   if (!override_path.empty()) {
     return override_path;
   }
-  if (const char* env_m = std::getenv("CUEFRAME_WHISPER_MODEL");
+  if (const char* env_m = std::getenv("DECKAVOX_WHISPER_MODEL");
       env_m != nullptr && env_m[0] != '\0' && std::filesystem::exists(env_m)) {
     return std::filesystem::path(env_m);
   }
   if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
     const std::filesystem::path app_sup =
-        std::filesystem::path(home) / "Library/Application Support/Cueframe/models/ggml-base.bin";
+        std::filesystem::path(home) / "Library/Application Support/Deckavox/models/ggml-base.bin";
     if (std::filesystem::exists(app_sup)) {
       return app_sup;
     }
@@ -163,11 +163,11 @@ std::filesystem::path resolve_whisper_model_path(const std::filesystem::path& ov
   if (std::filesystem::exists("models/ggml-base.en.bin")) {
     return std::filesystem::current_path() / "models/ggml-base.en.bin";
   }
-  return std::filesystem::path(CUEFRAME_DEFAULT_WHISPER_MODEL);
+  return std::filesystem::path(DECKAVOX_DEFAULT_WHISPER_MODEL);
 }
 
 std::string serialize_diagnostics_json(
-    const std::vector<cueframe::nlp::PreFlightDiagnostic>& diagnostics) {
+    const std::vector<deckavox::nlp::PreFlightDiagnostic>& diagnostics) {
   std::ostringstream oss;
   oss << "[";
   const std::size_t limit = std::min<std::size_t>(diagnostics.size(), 6U);
@@ -175,40 +175,40 @@ std::string serialize_diagnostics_json(
     if (i > 0U) {
       oss << ",";
     }
-    oss << "\"" << cueframe::ipc::json_escape(diagnostics[i].message) << "\"";
+    oss << "\"" << deckavox::ipc::json_escape(diagnostics[i].message) << "\"";
   }
   oss << "]";
   return oss.str();
 }
 
-// Builds JSON messages adhering strictly to Cueframe IPC v1.
+// Builds JSON messages adhering strictly to Deckavox IPC v1.
 std::string build_deck_sync_json(std::string_view raw_deck_json, std::string_view active_slide_id,
                                  std::string_view active_target_id, bool frozen,
-                                 const cueframe::nlp::PreFlightReport& report,
+                                 const deckavox::nlp::PreFlightReport& report,
                                  std::string_view asr_engine_label, std::int64_t ts_ms,
                                  bool live_sync = false) {
   std::ostringstream oss;
   oss << "{\"v\":1,\"type\":\"deck_sync\",\"ts_ms\":" << ts_ms
       << ",\"live_sync\":" << (live_sync ? "true" : "false") << ",\"slide_id\":\""
-      << cueframe::ipc::json_escape(active_slide_id) << "\",\"target_id\":\""
-      << cueframe::ipc::json_escape(active_target_id)
+      << deckavox::ipc::json_escape(active_slide_id) << "\",\"target_id\":\""
+      << deckavox::ipc::json_escape(active_target_id)
       << "\",\"frozen\":" << (frozen ? "true" : "false")
       << ",\"readiness_score\":" << report.readiness_score
       << ",\"diagnostics_count\":" << report.diagnostics.size()
       << ",\"diagnostics\":" << serialize_diagnostics_json(report.diagnostics)
-      << ",\"asr_engine\":\"" << cueframe::ipc::json_escape(asr_engine_label)
+      << ",\"asr_engine\":\"" << deckavox::ipc::json_escape(asr_engine_label)
       << "\",\"deck\":" << raw_deck_json << "}";
   return oss.str();
 }
 
 std::string build_slide_changed_json(std::string_view slide_id, std::size_t slide_index,
                                      std::string_view reason,
-                                     const cueframe::nlp::PreFlightReport& report,
+                                     const deckavox::nlp::PreFlightReport& report,
                                      std::int64_t ts_ms) {
   std::ostringstream oss;
   oss << "{\"v\":1,\"type\":\"slide_changed\",\"ts_ms\":" << ts_ms << ",\"slide_id\":\""
-      << cueframe::ipc::json_escape(slide_id) << "\",\"slide_index\":" << slide_index
-      << ",\"reason\":\"" << cueframe::ipc::json_escape(reason)
+      << deckavox::ipc::json_escape(slide_id) << "\",\"slide_index\":" << slide_index
+      << ",\"reason\":\"" << deckavox::ipc::json_escape(reason)
       << "\",\"readiness_score\":" << report.readiness_score
       << ",\"diagnostics_count\":" << report.diagnostics.size()
       << ",\"diagnostics\":" << serialize_diagnostics_json(report.diagnostics) << "}";
@@ -223,18 +223,18 @@ std::string build_status_json(bool frozen, std::string_view slide_id, std::strin
       << ",\"frozen\":" << (frozen ? "true" : "false")
       << ",\"auto_advance\":" << (auto_advance ? "true" : "false")
       << ",\"ready_for_next\":" << (ready_for_next ? "true" : "false") << ",\"slide_id\":\""
-      << cueframe::ipc::json_escape(slide_id) << "\",\"target_id\":\""
-      << cueframe::ipc::json_escape(target_id) << "\",\"rms\":" << std::fixed
+      << deckavox::ipc::json_escape(slide_id) << "\",\"target_id\":\""
+      << deckavox::ipc::json_escape(target_id) << "\",\"rms\":" << std::fixed
       << std::setprecision(4) << rms << "}";
   return oss.str();
 }
 
-std::vector<cueframe::state::SlideNavSummary> build_slide_nav_summaries(
-    const cueframe::deck::Deck& deck) {
-  std::vector<cueframe::state::SlideNavSummary> out;
+std::vector<deckavox::state::SlideNavSummary> build_slide_nav_summaries(
+    const deckavox::deck::Deck& deck) {
+  std::vector<deckavox::state::SlideNavSummary> out;
   out.reserve(deck.slides.size());
   for (const auto& s : deck.slides) {
-    cueframe::state::SlideNavSummary sum;
+    deckavox::state::SlideNavSummary sum;
     sum.id = s.id;
     sum.title = s.title;
     sum.keywords = s.hotwords;
@@ -261,8 +261,8 @@ std::string build_transcript_json(std::string_view text, std::string_view match_
                                   float margin = 1.0F, std::int64_t e2e_ms = -1) {
   std::ostringstream oss;
   oss << "{\"v\":1,\"type\":\"transcript_partial\",\"ts_ms\":" << ts_ms << ",\"text\":\""
-      << cueframe::ipc::json_escape(text) << "\",\"target_id\":\""
-      << cueframe::ipc::json_escape(match_id) << "\",\"confidence\":" << std::fixed
+      << deckavox::ipc::json_escape(text) << "\",\"target_id\":\""
+      << deckavox::ipc::json_escape(match_id) << "\",\"confidence\":" << std::fixed
       << std::setprecision(3) << conf << ",\"margin\":" << margin << ",\"latency_us\":" << match_us
       << ",\"e2e_ms\":" << e2e_ms << ",\"is_final\":" << (is_final ? "true" : "false") << "}";
   return oss.str();
@@ -277,18 +277,18 @@ std::string build_focus_json(std::string_view target_id, float conf, std::int64_
   }
   std::ostringstream oss;
   oss << "{\"v\":1,\"type\":\"focus_target\",\"ts_ms\":" << ts_ms << ",\"target_id\":\""
-      << cueframe::ipc::json_escape(target_id) << "\",\"confidence\":" << std::fixed
+      << deckavox::ipc::json_escape(target_id) << "\",\"confidence\":" << std::fixed
       << std::setprecision(3) << conf << ",\"latency_us\":" << latency_us << ",\"source\":\""
-      << cueframe::ipc::json_escape(source) << "\"}";
+      << deckavox::ipc::json_escape(source) << "\"}";
   return oss.str();
 }
 
 std::string build_calibration_json(std::string_view type, std::string_view target_id,
                                    std::string_view phrase, std::int64_t ts_ms) {
   std::ostringstream oss;
-  oss << "{\"v\":1,\"type\":\"" << cueframe::ipc::json_escape(type) << "\",\"ts_ms\":" << ts_ms
-      << ",\"target_id\":\"" << cueframe::ipc::json_escape(target_id) << "\",\"phrase\":\""
-      << cueframe::ipc::json_escape(phrase) << "\"}";
+  oss << "{\"v\":1,\"type\":\"" << deckavox::ipc::json_escape(type) << "\",\"ts_ms\":" << ts_ms
+      << ",\"target_id\":\"" << deckavox::ipc::json_escape(target_id) << "\",\"phrase\":\""
+      << deckavox::ipc::json_escape(phrase) << "\"}";
   return oss.str();
 }
 
@@ -322,9 +322,9 @@ std::string tail_words(std::string_view text, std::size_t max_words) {
 // Shared handler for common Presenter/Stage WebSocket commands across CLI modes.
 // Returns true if the command was handled.
 bool handle_common_bridge_command(
-    const cueframe::ipc::ClientCommandMessage& cmd, const cueframe::deck::Deck& deck,
-    std::size_t& slide_idx, cueframe::state::PresentationStateMachine& fsm,
-    const cueframe::nlp::SlidePreAnalyzer& analyzer, cueframe::ipc::LocalBridgeServer& bridge,
+    const deckavox::ipc::ClientCommandMessage& cmd, const deckavox::deck::Deck& deck,
+    std::size_t& slide_idx, deckavox::state::PresentationStateMachine& fsm,
+    const deckavox::nlp::SlidePreAnalyzer& analyzer, deckavox::ipc::LocalBridgeServer& bridge,
     const std::function<void(std::size_t)>& activate_slide,
     const std::function<void(std::string_view)>& on_focus_visited, bool auto_advance_enabled,
     bool armed_for_next, std::int64_t now_ms) {
@@ -368,15 +368,15 @@ bool handle_common_bridge_command(
   return false;
 }
 
-int run_preflight_on_deck(const cueframe::deck::Deck& deck) {
-  const cueframe::nlp::HashedNgramEmbedder embedder(256U);
-  const cueframe::nlp::SlidePreAnalyzer analyzer(embedder);
+int run_preflight_on_deck(const deckavox::deck::Deck& deck) {
+  const deckavox::nlp::HashedNgramEmbedder embedder(256U);
+  const deckavox::nlp::SlidePreAnalyzer analyzer(embedder);
 
   std::cout << "DECK        " << deck.title << " (" << deck.id << ")\n";
   std::cout << "SLIDES      " << deck.slides.size() << "\n";
   std::cout << "----------------------------------------------------------------------------\n";
 
-  for (const cueframe::deck::Slide& slide : deck.slides) {
+  for (const deckavox::deck::Slide& slide : deck.slides) {
     const auto specs = slide.collect_target_specs();
     const auto report = analyzer.analyze(specs);
 
@@ -384,9 +384,9 @@ int run_preflight_on_deck(const cueframe::deck::Deck& deck) {
     std::cout << "READINESS   " << report.readiness_score << "%   (targets: " << specs.size()
               << ", hotwords: " << slide.hotwords.size() << ")\n";
 
-    for (const cueframe::deck::SlideElement& el : slide.elements) {
+    for (const deckavox::deck::SlideElement& el : slide.elements) {
       if (el.resolved_asset_path.has_value()) {
-        std::cout << "ASSET OK    [" << cueframe::deck::to_string(el.type) << "] "
+        std::cout << "ASSET OK    [" << deckavox::deck::to_string(el.type) << "] "
                   << el.asset_path << "\n";
       }
     }
@@ -399,15 +399,15 @@ int run_preflight_on_deck(const cueframe::deck::Deck& deck) {
   return 0;
 }
 
-int run_simulation_on_deck(const cueframe::deck::Deck& deck) {
-  const cueframe::deck::Slide& slide = deck.slides.front();
-  const cueframe::nlp::HashedNgramEmbedder embedder(256U);
-  cueframe::nlp::HybridSlideMatcher matcher(embedder);
+int run_simulation_on_deck(const deckavox::deck::Deck& deck) {
+  const deckavox::deck::Slide& slide = deck.slides.front();
+  const deckavox::nlp::HashedNgramEmbedder embedder(256U);
+  deckavox::nlp::HybridSlideMatcher matcher(embedder);
 
   const auto specs = slide.collect_target_specs();
   matcher.index_slide(specs);
 
-  cueframe::state::PresentationStateMachine fsm;
+  deckavox::state::PresentationStateMachine fsm;
   fsm.load_slide_targets(slide.collect_ordered_target_ids());
 
   struct Step {
@@ -420,7 +420,7 @@ int run_simulation_on_deck(const cueframe::deck::Deck& deck) {
   timeline.push_back({400, "good morning everyone", "good morning everyone welcome to this talk"});
 
   std::int64_t ts = 1200;
-  for (const cueframe::nlp::SlideTargetSpec& t : specs) {
+  for (const deckavox::nlp::SlideTargetSpec& t : specs) {
     if (!t.triggers.empty()) {
       timeline.push_back(
           {ts, "focus on " + t.triggers.front(), "now let us focus on " + t.triggers.front()});
@@ -435,7 +435,7 @@ int run_simulation_on_deck(const cueframe::deck::Deck& deck) {
   timeline.push_back(
       {ts, "quick sip of water", "let me take a quick sip of water before questions"});
 
-  const std::string token = cueframe::security::generate_session_token_hex();
+  const std::string token = deckavox::security::generate_session_token_hex();
   std::cout << "DECK        " << deck.title << "  |  SLIDE " << slide.id << "\n";
   std::cout << "IPC GUARD   127.0.0.1  |  TOKEN " << token.substr(0U, 12U) << "... (256-bit)\n";
   std::cout
@@ -462,14 +462,14 @@ int run_simulation_on_deck(const cueframe::deck::Deck& deck) {
   return 0;
 }
 
-int run_interactive_on_deck(cueframe::deck::Deck deck,
+int run_interactive_on_deck(deckavox::deck::Deck deck,
                             std::filesystem::path deck_file_path, std::uint16_t port) {
   std::size_t slide_idx = 0U;
-  const cueframe::nlp::HashedNgramEmbedder embedder(256U);
-  const cueframe::nlp::SlidePreAnalyzer analyzer(embedder);
-  cueframe::nlp::HybridSlideMatcher matcher(embedder);
-  cueframe::state::PresentationStateMachine fsm;
-  cueframe::asr::IncrementalTranscriptBuffer transcript_buf(8U, 20U);
+  const deckavox::nlp::HashedNgramEmbedder embedder(256U);
+  const deckavox::nlp::SlidePreAnalyzer analyzer(embedder);
+  deckavox::nlp::HybridSlideMatcher matcher(embedder);
+  deckavox::state::PresentationStateMachine fsm;
+  deckavox::asr::IncrementalTranscriptBuffer transcript_buf(8U, 20U);
 
   auto activate_slide = [&](std::size_t idx) {
     slide_idx = idx;
@@ -481,7 +481,7 @@ int run_interactive_on_deck(cueframe::deck::Deck deck,
   activate_slide(0U);
 
   std::string raw_deck_json = read_raw_file_text(deck_file_path);
-  cueframe::ipc::LocalBridgeServer bridge({
+  deckavox::ipc::LocalBridgeServer bridge({
       .bind_host = "127.0.0.1",
       .port = port,
       .ui_root_dir = resolve_ui_directory(),
@@ -505,8 +505,8 @@ int run_interactive_on_deck(cueframe::deck::Deck deck,
   };
 
   bridge.set_on_client_authenticated([&](int client_id) { send_full_sync(client_id, false); });
-  bridge.set_on_http_post([&](const cueframe::ipc::HttpPostRequest& req) {
-    cueframe::ipc::StudioApiContext api_ctx{
+  bridge.set_on_http_post([&](const deckavox::ipc::HttpPostRequest& req) {
+    deckavox::ipc::StudioApiContext api_ctx{
         .deck = deck,
         .raw_deck_json = raw_deck_json,
         .deck_file_path = deck_file_path,
@@ -514,9 +514,9 @@ int run_interactive_on_deck(cueframe::deck::Deck deck,
         .activate_slide = activate_slide,
         .send_full_sync = send_full_sync,
     };
-    return cueframe::ipc::handle_studio_api_post(req, api_ctx);
+    return deckavox::ipc::handle_studio_api_post(req, api_ctx);
   });
-  bridge.set_on_command([&](const cueframe::ipc::ClientCommandMessage& cmd) {
+  bridge.set_on_command([&](const deckavox::ipc::ClientCommandMessage& cmd) {
     (void)handle_common_bridge_command(cmd, deck, slide_idx, fsm, analyzer, bridge, activate_slide,
                                        {}, /*auto_advance_enabled=*/true, /*armed_for_next=*/false,
                                        virtual_clock_ms);
@@ -543,7 +543,7 @@ int run_interactive_on_deck(cueframe::deck::Deck deck,
   std::string line;
   while (true) {
     bridge.poll_once(15);
-    std::cout << "cueframe> " << std::flush;
+    std::cout << "deckavox> " << std::flush;
     if (!std::getline(std::cin, line)) {
       break;
     }
@@ -588,7 +588,7 @@ int run_interactive_on_deck(cueframe::deck::Deck deck,
       continue;
     }
 
-    transcript_buf.ingest(cueframe::asr::StreamingToken{
+    transcript_buf.ingest(deckavox::asr::StreamingToken{
         .text = line,
         .timestamp_ms = virtual_clock_ms,
         .acoustic_confidence = 1.0F,
@@ -610,7 +610,7 @@ int run_interactive_on_deck(cueframe::deck::Deck deck,
                                                 elapsed_us, true, virtual_clock_ms));
     if (update.changed) {
       const std::string_view src =
-          (decision.source == cueframe::nlp::MatchSource::kLexical) ? "lexical" : "semantic";
+          (decision.source == deckavox::nlp::MatchSource::kLexical) ? "lexical" : "semantic";
       bridge.broadcast_json(build_focus_json(update.active_target_id, update.effective_confidence,
                                              elapsed_us, src, virtual_clock_ms));
     }
@@ -639,7 +639,7 @@ int run_interactive_on_deck(cueframe::deck::Deck deck,
 }
 
 #ifdef __APPLE__
-int run_live_microphone_on_deck(cueframe::deck::Deck deck,
+int run_live_microphone_on_deck(deckavox::deck::Deck deck,
                                 std::filesystem::path deck_file_path,
                                 const std::string& locale_id, std::uint16_t port,
                                 const std::string& asr_choice,
@@ -654,21 +654,21 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
       }
     }
   }
-  const cueframe::nlp::HashedNgramEmbedder embedder(256U);
-  const cueframe::nlp::SlidePreAnalyzer analyzer(embedder);
-  cueframe::nlp::HybridSlideMatcher matcher(embedder);
-  cueframe::state::PresentationStateMachine fsm;
-  cueframe::asr::IncrementalTranscriptBuffer transcript_buf(8U, 20U);
+  const deckavox::nlp::HashedNgramEmbedder embedder(256U);
+  const deckavox::nlp::SlidePreAnalyzer analyzer(embedder);
+  deckavox::nlp::HybridSlideMatcher matcher(embedder);
+  deckavox::state::PresentationStateMachine fsm;
+  deckavox::asr::IncrementalTranscriptBuffer transcript_buf(8U, 20U);
 
   const std::filesystem::path whisper_model = resolve_whisper_model_path(whisper_model_override);
   const bool want_whisper =
       (asr_choice == "whisper") ||
-      (asr_choice == "auto" && cueframe::asr::WhisperStreamingAsr::is_backend_compiled() &&
+      (asr_choice == "auto" && deckavox::asr::WhisperStreamingAsr::is_backend_compiled() &&
        std::filesystem::exists(whisper_model));
 
-  std::unique_ptr<cueframe::asr::AppleSpeechAsr> apple_asr;
-  std::unique_ptr<cueframe::asr::WhisperStreamingAsr> whisper_asr;
-  cueframe::asr::IStreamingAsr* asr = nullptr;
+  std::unique_ptr<deckavox::asr::AppleSpeechAsr> apple_asr;
+  std::unique_ptr<deckavox::asr::WhisperStreamingAsr> whisper_asr;
+  deckavox::asr::IStreamingAsr* asr = nullptr;
   std::string asr_banner;
   std::string asr_short_label;
   std::string asr_backend = "none";
@@ -677,7 +677,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
   if (want_whisper) {
     std::cout << "Loading Whisper GGML model onto Apple Silicon Metal GPU ("
               << whisper_model.filename().string() << ")..." << std::flush;
-    whisper_asr = std::make_unique<cueframe::asr::WhisperStreamingAsr>(whisper_model, locale_id,
+    whisper_asr = std::make_unique<deckavox::asr::WhisperStreamingAsr>(whisper_model, locale_id,
                                                                        /*use_gpu=*/true);
     const std::string w_err = whisper_asr->start();
     if (!w_err.empty()) {
@@ -698,7 +698,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
 
   if (asr == nullptr && (asr_choice == "apple" || asr_choice == "auto")) {
     apple_asr =
-        std::make_unique<cueframe::asr::AppleSpeechAsr>(locale_id, /*require_on_device=*/true);
+        std::make_unique<deckavox::asr::AppleSpeechAsr>(locale_id, /*require_on_device=*/true);
     const std::string a_err = apple_asr->start();
     if (!a_err.empty()) {
       std::cerr << "ASR WARNING: " << a_err
@@ -731,11 +731,11 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
   };
 
   // Persistent cross-deck personal pronunciation profile + acoustic Voiceprint Speaker Lock.
-  const std::filesystem::path voice_profile_path = cueframe::nlp::VoiceProfile::default_profile_path();
-  cueframe::nlp::VoiceProfile voice_profile;
+  const std::filesystem::path voice_profile_path = deckavox::nlp::VoiceProfile::default_profile_path();
+  deckavox::nlp::VoiceProfile voice_profile;
   (void)voice_profile.load(voice_profile_path);
 
-  cueframe::audio::SpeakerVerifier speaker_verifier;
+  deckavox::audio::SpeakerVerifier speaker_verifier;
   if (voice_profile.has_voiceprint()) {
     speaker_verifier.set_enrolled_voiceprint(voice_profile.voiceprint());
     speaker_verifier.set_lock_enabled(voice_profile.speaker_lock_enabled());
@@ -759,7 +759,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
         .count();
   };
 
-  cueframe::state::SlideNavigator navigator;
+  deckavox::state::SlideNavigator navigator;
   navigator.index_deck(build_slide_nav_summaries(deck));
 
   auto apply_profile_pronunciations_to_slide = [&]() {
@@ -801,7 +801,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
   activate_slide(slide_idx);
 
   std::string raw_deck_json = read_raw_file_text(deck_file_path);
-  cueframe::ipc::LocalBridgeServer bridge({
+  deckavox::ipc::LocalBridgeServer bridge({
       .bind_host = "127.0.0.1",
       .port = port,
       .ui_root_dir = resolve_ui_directory(),
@@ -837,11 +837,11 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
     calib_latest_partial.clear();
   };
 
-  cueframe::audio::CoreAudioCapture mic(16000U * 5U, 640U);
+  deckavox::audio::CoreAudioCapture mic(16000U * 5U, 640U);
   std::string mic_error = mic.start();
   bool mic_available = mic_error.empty();
   if (!mic_available) {
-    // Graceful fallback: keep Cueframe Studio & Presenter fully usable even if Microphone
+    // Graceful fallback: keep Deckavox Studio & Presenter fully usable even if Microphone
     // permission was denied or no audio input hardware is connected!
     std::cerr << "MICROPHONE WARNING: " << mic_error
               << " (continuing in keyboard/manual mode)\n"
@@ -864,8 +864,8 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
     }
   };
 
-  cueframe::audio::EnergyVadGate vad(
-      cueframe::audio::VadConfig{.rms_threshold = 0.003F, .hangover_chunks = 6});
+  deckavox::audio::EnergyVadGate vad(
+      deckavox::audio::VadConfig{.rms_threshold = 0.003F, .hangover_chunks = 6});
   bool noise_calib_active = false;
   std::int64_t noise_calib_end_ms = 0;
   double noise_rms_sum = 0.0;
@@ -878,7 +878,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
   std::string language_error;
 
   auto build_audio_devices_payload = [&](bool as_ws_event) -> std::string {
-    const auto devs = cueframe::audio::CoreAudioCapture::list_input_devices();
+    const auto devs = deckavox::audio::CoreAudioCapture::list_input_devices();
     const float gate_rms =
         whisper_asr ? whisper_asr->voice_rms_threshold() : vad.rms_threshold();
     const bool lang_switch_ok = (whisper_asr != nullptr || apple_asr != nullptr);
@@ -888,25 +888,25 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
       oss << ",\"type\":\"audio_devices\"";
     }
     oss << ",\"mic_available\":" << (mic_available ? "true" : "false") << ",\"mic_error\":\""
-        << cueframe::ipc::json_escape(mic_error)
+        << deckavox::ipc::json_escape(mic_error)
         << "\",\"asr_available\":" << (asr != nullptr ? "true" : "false") << ",\"asr_backend\":\""
-        << cueframe::ipc::json_escape(asr_backend) << "\",\"asr_label\":\""
-        << cueframe::ipc::json_escape(asr_short_label) << "\",\"asr_error\":\""
-        << cueframe::ipc::json_escape(asr_error)
+        << deckavox::ipc::json_escape(asr_backend) << "\",\"asr_label\":\""
+        << deckavox::ipc::json_escape(asr_short_label) << "\",\"asr_error\":\""
+        << deckavox::ipc::json_escape(asr_error)
         << "\",\"language_switch_supported\":" << (lang_switch_ok ? "true" : "false")
-        << ",\"language_error\":\"" << cueframe::ipc::json_escape(language_error)
-        << "\",\"active_language\":\"" << cueframe::ipc::json_escape(active_language)
-        << "\",\"active_uid\":\"" << cueframe::ipc::json_escape(mic.active_device_uid())
+        << ",\"language_error\":\"" << deckavox::ipc::json_escape(language_error)
+        << "\",\"active_language\":\"" << deckavox::ipc::json_escape(active_language)
+        << "\",\"active_uid\":\"" << deckavox::ipc::json_escape(mic.active_device_uid())
         << "\",\"active_name\":\""
-        << cueframe::ipc::json_escape(mic_available ? mic.device_name() : std::string("Mic Off"))
+        << deckavox::ipc::json_escape(mic_available ? mic.device_name() : std::string("Mic Off"))
         << "\",\"noise_threshold\":" << std::fixed << std::setprecision(4) << gate_rms
         << ",\"devices\":[";
     for (std::size_t i = 0U; i < devs.size(); ++i) {
       if (i > 0U) {
         oss << ",";
       }
-      oss << "{\"uid\":\"" << cueframe::ipc::json_escape(devs[i].uid) << "\",\"name\":\""
-          << cueframe::ipc::json_escape(devs[i].name)
+      oss << "{\"uid\":\"" << deckavox::ipc::json_escape(devs[i].uid) << "\",\"name\":\""
+          << deckavox::ipc::json_escape(devs[i].name)
           << "\",\"is_default\":" << (devs[i].is_default ? "true" : "false") << "}";
     }
     oss << "]}";
@@ -925,18 +925,18 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
               << std::flush;
   });
 
-  bridge.set_on_http_post([&](const cueframe::ipc::HttpPostRequest& req) {
+  bridge.set_on_http_post([&](const deckavox::ipc::HttpPostRequest& req) {
     if (req.path == "/api/audio-devices") {
-      return cueframe::ipc::HttpPostResponse{.status = "200 OK",
+      return deckavox::ipc::HttpPostResponse{.status = "200 OK",
                                              .body = build_audio_devices_payload(false)};
     }
     if (req.path == "/api/voice-profile") {
-      return cueframe::ipc::HttpPostResponse{
+      return deckavox::ipc::HttpPostResponse{
           .status = "200 OK",
           .body = voice_profile.to_json(false, speaker_verifier.is_enrolling(), enroll_progress,
                                         last_speaker_sim)};
     }
-    cueframe::ipc::StudioApiContext api_ctx{
+    deckavox::ipc::StudioApiContext api_ctx{
         .deck = deck,
         .raw_deck_json = raw_deck_json,
         .deck_file_path = deck_file_path,
@@ -945,14 +945,14 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
         .send_full_sync = send_full_sync,
         .on_deck_changed = [&]() { navigator.index_deck(build_slide_nav_summaries(deck)); },
     };
-    const auto resp = cueframe::ipc::handle_studio_api_post(req, api_ctx);
+    const auto resp = deckavox::ipc::handle_studio_api_post(req, api_ctx);
     std::cout << "\r                                                                              \r"
               << "[STUDIO API] POST " << req.path << " -> " << resp.status << "\n"
               << std::flush;
     return resp;
   });
 
-  bridge.set_on_command([&](const cueframe::ipc::ClientCommandMessage& cmd) {
+  bridge.set_on_command([&](const deckavox::ipc::ClientCommandMessage& cmd) {
     const std::int64_t now_ms = current_ms();
     if (handle_common_bridge_command(
             cmd, deck, slide_idx, fsm, analyzer, bridge, activate_slide,
@@ -1092,7 +1092,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
   const auto& slide0 = deck.slides[slide_idx];
   const auto ordered_ids = slide0.collect_ordered_target_ids();
   std::cout << "============================================================================\n";
-  std::cout << "CUEFRAME LIVE ENGINE   [● " << asr_banner << "]\n";
+  std::cout << "DECKAVOX LIVE ENGINE   [● " << asr_banner << "]\n";
   std::cout << "INPUT MIC   " << mic.device_name() << "\n";
   if (bridge_err.empty()) {
     std::cout << "OPEN UI     " << bridge.launch_url() << "\n";
@@ -1204,7 +1204,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
     }
 
     const auto tokens =
-        (asr != nullptr) ? asr->poll_tokens() : std::vector<cueframe::asr::StreamingToken>{};
+        (asr != nullptr) ? asr->poll_tokens() : std::vector<deckavox::asr::StreamingToken>{};
     for (const auto& tok : tokens) {
       did_work = true;
       transcript_buf.ingest(tok);
@@ -1279,7 +1279,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
         transcript_buf.clear();
         navigator.on_target_visited(update.active_target_id);
         const std::string_view src =
-            (decision.source == cueframe::nlp::MatchSource::kLexical) ? "lexical" : "semantic";
+            (decision.source == deckavox::nlp::MatchSource::kLexical) ? "lexical" : "semantic";
         bridge.broadcast_json(build_focus_json(
             update.active_target_id, update.effective_confidence, match_us, src, now_ms));
 
@@ -1295,7 +1295,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
         // Evaluate ONLY the current utterance (`tok.text`), never stale history from `short_win`,
         // so previous navigation phrases never ghost-retrigger on subsequent speech!
         const auto nav_dec = navigator.evaluate_utterance(tok.text, tok.is_stable, now_ms);
-        if (nav_dec.kind != cueframe::state::NavigationKind::kNone &&
+        if (nav_dec.kind != deckavox::state::NavigationKind::kNone &&
             nav_dec.target_slide_index < deck.slides.size() &&
             nav_dec.target_slide_index != slide_idx) {
           activate_slide(nav_dec.target_slide_index);
@@ -1325,7 +1325,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
 
     if (!fsm.is_frozen() && calib_target_id.empty()) {
       const auto pending_nav = navigator.poll_pending(now_ms);
-      if (pending_nav.kind != cueframe::state::NavigationKind::kNone &&
+      if (pending_nav.kind != deckavox::state::NavigationKind::kNone &&
           pending_nav.target_slide_index < deck.slides.size() &&
           pending_nav.target_slide_index != slide_idx) {
         activate_slide(pending_nav.target_slide_index);
@@ -1383,7 +1383,7 @@ int run_live_microphone_on_deck(cueframe::deck::Deck deck,
   return 0;
 }
 
-int run_e2e_latency_benchmark(const cueframe::deck::Deck& deck,
+int run_e2e_latency_benchmark(const deckavox::deck::Deck& deck,
                               const std::vector<std::filesystem::path>& wav_paths,
                               const std::string& locale_id,
                               const std::filesystem::path& whisper_model_override) {
@@ -1392,15 +1392,15 @@ int run_e2e_latency_benchmark(const cueframe::deck::Deck& deck,
     return 2;
   }
   const std::filesystem::path model_path = resolve_whisper_model_path(whisper_model_override);
-  cueframe::asr::WhisperStreamingAsr whisper(model_path, locale_id, /*use_gpu=*/true);
+  deckavox::asr::WhisperStreamingAsr whisper(model_path, locale_id, /*use_gpu=*/true);
   const std::string err = whisper.start();
   if (!err.empty()) {
     std::cerr << "BENCH WHISPER ERROR: " << err << "\n";
     return 3;
   }
 
-  const cueframe::nlp::HashedNgramEmbedder embedder(256U);
-  cueframe::nlp::HybridSlideMatcher matcher(embedder);
+  const deckavox::nlp::HashedNgramEmbedder embedder(256U);
+  deckavox::nlp::HybridSlideMatcher matcher(embedder);
   const auto& slide0 = deck.slides[0];
   matcher.index_slide(slide0.collect_target_specs());
   whisper.set_slide_hotwords(build_slide_contextual_hotwords(slide0));
@@ -1412,7 +1412,7 @@ int run_e2e_latency_benchmark(const cueframe::deck::Deck& deck,
 
   // Warmup Metal pipeline once so cold shader compilation does not skew steady-state talk latency.
   {
-    const auto warm = cueframe::audio::load_wav_mono_16khz(wav_paths.front());
+    const auto warm = deckavox::audio::load_wav_mono_16khz(wav_paths.front());
     if (warm.ok()) {
       for (std::size_t off = 0U; off < warm.samples_16khz.size(); off += kChunk) {
         const std::size_t n = std::min(kChunk, warm.samples_16khz.size() - off);
@@ -1428,11 +1428,11 @@ int run_e2e_latency_benchmark(const cueframe::deck::Deck& deck,
     }
   }
 
-  std::cout << "=== Cueframe End-to-End Voice Latency Benchmark (Whisper Metal GPU: "
+  std::cout << "=== Deckavox End-to-End Voice Latency Benchmark (Whisper Metal GPU: "
             << model_path.filename().string() << ") ===\n";
 
   for (const auto& wp : wav_paths) {
-    const auto loaded = cueframe::audio::load_wav_mono_16khz(wp);
+    const auto loaded = deckavox::audio::load_wav_mono_16khz(wp);
     if (!loaded.ok()) {
       std::cerr << "  [SKIP] " << wp.filename().string() << ": " << loaded.error_message << "\n";
       continue;
@@ -1448,8 +1448,8 @@ int run_e2e_latency_benchmark(const cueframe::deck::Deck& deck,
     }
 
     whisper.reset();
-    cueframe::asr::IncrementalTranscriptBuffer tbuf(8U, 20U);
-    cueframe::state::PresentationStateMachine fsm;
+    deckavox::asr::IncrementalTranscriptBuffer tbuf(8U, 20U);
+    deckavox::state::PresentationStateMachine fsm;
     fsm.load_slide_targets(slide0.collect_ordered_target_ids());
 
     const auto t_start = std::chrono::steady_clock::now();
@@ -1611,12 +1611,12 @@ int main(int argc, char** argv) {
     }
   }
 
-  const auto opened = cueframe::deck::open_cfm_or_json_deck(deck_path, deck_path.parent_path());
+  const auto opened = deckavox::deck::open_dvox_or_json_deck(deck_path, deck_path.parent_path());
   if (!opened.ok) {
     std::cerr << "DECK LOAD ERROR: " << opened.error << "\n";
     return 2;
   }
-  const auto loaded = cueframe::deck::load_deck_from_string(
+  const auto loaded = deckavox::deck::load_deck_from_string(
       opened.raw_deck_json, opened.asset_root_dir, /*require_assets_exist=*/true);
   if (!loaded.ok()) {
     std::cerr << "DECK LOAD ERROR: " << loaded.error_message << "\n";
@@ -1646,7 +1646,7 @@ int main(int argc, char** argv) {
   }
 #endif
 
-  std::cerr << "Usage: cueframe_cli [--preflight | --simulate | --interactive | --live] "
+  std::cerr << "Usage: deckavox_cli [--preflight | --simulate | --interactive | --live] "
                "[path/to/deck.json] [--asr auto|whisper|apple] [--model models/ggml-base.bin] "
                "[--lang en|it|auto|en-US|it-IT] [--port 9070]\n";
   return 1;

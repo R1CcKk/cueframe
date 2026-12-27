@@ -5,17 +5,17 @@
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>Cueframe</string>
+  <string>Deckavox</string>
   <key>CFBundleExecutable</key>
-  <string>Cueframe</string>
+  <string>Deckavox</string>
   <key>CFBundleIconFile</key>
-  <string>Cueframe</string>
+  <string>Deckavox</string>
   <key>CFBundleIdentifier</key>
-  <string>io.cueframe.studio</string>
+  <string>io.deckavox.studio</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Cueframe</string>
+  <string>Deckavox</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -27,11 +27,11 @@
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Cueframe listens locally on your Mac to trigger slide animations and charts in real time. Audio never leaves your device.</string>
+  <string>Deckavox listens locally on your Mac to trigger slide animations and charts in real time. Audio never leaves your device.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
-  <string>Cueframe uses on-device speech recognition to match your spoken cues with slide elements locally.</string>
+  <string>Deckavox uses on-device speech recognition to match your spoken cues with slide elements locally.</string>
   <key>NSAppleEventsUsageDescription</key>
-  <string>Cueframe optionally asks Keynote or PowerPoint to export .pptx presentations into high-fidelity vector PDFs locally.</string>
+  <string>Deckavox optionally asks Keynote or PowerPoint to export .pptx presentations into high-fidelity vector PDFs locally.</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsLocalNetworking</key>
@@ -41,16 +41,16 @@
   <array>
     <dict>
       <key>CFBundleTypeName</key>
-      <string>Cueframe Presentation Deck</string>
+      <string>Deckavox Presentation Deck</string>
       <key>CFBundleTypeIconFile</key>
-      <string>Cueframe</string>
+      <string>Deckavox</string>
       <key>CFBundleTypeRole</key>
       <string>Editor</string>
       <key>LSHandlerRank</key>
       <string>Owner</string>
       <key>LSItemContentTypes</key>
       <array>
-        <string>io.cueframe.deck</string>
+        <string>io.deckavox.deck</string>
       </array>
     </dict>
   </array>
@@ -58,9 +58,9 @@
   <array>
     <dict>
       <key>UTTypeIdentifier</key>
-      <string>io.cueframe.deck</string>
+      <string>io.deckavox.deck</string>
       <key>UTTypeDescription</key>
-      <string>Cueframe Presentation Deck</string>
+      <string>Deckavox Presentation Deck</string>
       <key>UTTypeConformsTo</key>
       <array>
         <string>public.json</string>
@@ -70,7 +70,7 @@
       <dict>
         <key>public.filename-extension</key>
         <array>
-          <string>cfm</string>
+          <string>dvox</string>
         </array>
       </dict>
     </dict>

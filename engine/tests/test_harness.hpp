@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace cueframe::test {
+namespace deckavox::test {
 
 struct TestCase {
   std::string name;
@@ -35,17 +35,17 @@ inline void fail(const char* expr, const char* file, int line, const std::string
   throw std::runtime_error(oss.str());
 }
 
-} // namespace cueframe::test
+} // namespace deckavox::test
 
-#define CUEFRAME_TEST(test_name)                                                                   \
+#define DECKAVOX_TEST(test_name)                                                                   \
   static void test_fn_##test_name();                                                               \
-  static ::cueframe::test::Registrar registrar_##test_name(#test_name, test_fn_##test_name);       \
+  static ::deckavox::test::Registrar registrar_##test_name(#test_name, test_fn_##test_name);       \
   static void test_fn_##test_name()
 
 #define CF_REQUIRE(cond)                                                                           \
   do {                                                                                             \
     if (!(cond)) {                                                                                 \
-      ::cueframe::test::fail(#cond, __FILE__, __LINE__);                                           \
+      ::deckavox::test::fail(#cond, __FILE__, __LINE__);                                           \
     }                                                                                              \
   } while (false)
 
@@ -56,7 +56,7 @@ inline void fail(const char* expr, const char* file, int line, const std::string
     if (!(lhs_v == rhs_v)) {                                                                       \
       std::ostringstream detail_oss;                                                               \
       detail_oss << "lhs != rhs";                                                                  \
-      ::cueframe::test::fail(#lhs " == " #rhs, __FILE__, __LINE__, detail_oss.str());              \
+      ::deckavox::test::fail(#lhs " == " #rhs, __FILE__, __LINE__, detail_oss.str());              \
     }                                                                                              \
   } while (false)
 
@@ -64,6 +64,6 @@ inline void fail(const char* expr, const char* file, int line, const std::string
   do {                                                                                             \
     const double d = std::fabs(static_cast<double>(lhs) - static_cast<double>(rhs));               \
     if (d > static_cast<double>(eps)) {                                                            \
-      ::cueframe::test::fail(#lhs " ~= " #rhs, __FILE__, __LINE__);                                \
+      ::deckavox::test::fail(#lhs " ~= " #rhs, __FILE__, __LINE__);                                \
     }                                                                                              \
   } while (false)

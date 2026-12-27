@@ -1,7 +1,7 @@
-#include "cueframe/ipc/local_bridge_server.hpp"
+#include "deckavox/ipc/local_bridge_server.hpp"
 
-#include "cueframe/import/pdf_vision_analyzer.hpp"
-#include "cueframe/security/security.hpp"
+#include "deckavox/import/pdf_vision_analyzer.hpp"
+#include "deckavox/security/security.hpp"
 
 #include <algorithm>
 #include <array>
@@ -20,7 +20,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace cueframe::ipc {
+namespace deckavox::ipc {
 
 namespace {
 
@@ -381,9 +381,9 @@ struct LocalBridgeServer::Impl {
           ws_key_hdr = val;
         } else if (name == "origin") {
           origin_hdr = val;
-        } else if (name == "x-cueframe-token") {
+        } else if (name == "x-deckavox-token") {
           token_hdr = val;
-        } else if (name == "x-cueframe-filename") {
+        } else if (name == "x-deckavox-filename") {
           filename_hdr = val;
         } else if (name == "content-length") {
           try {
@@ -429,7 +429,7 @@ struct LocalBridgeServer::Impl {
       }
       if (!security::verify_token_constant_time(session_token, token_hdr)) {
         queue_http_response(c, "403 Forbidden", "application/json",
-                            "{\"error\":\"Invalid X-Cueframe-Token\"}");
+                            "{\"error\":\"Invalid X-Deckavox-Token\"}");
         return;
       }
       constexpr std::size_t kMaxPostBodyBytes = 32U * 1024U * 1024U; // 32 MB cap
@@ -1052,4 +1052,4 @@ std::size_t LocalBridgeServer::authenticated_client_count() const noexcept {
   return n;
 }
 
-} // namespace cueframe::ipc
+} // namespace deckavox::ipc

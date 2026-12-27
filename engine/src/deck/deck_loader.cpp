@@ -1,13 +1,13 @@
-#include "cueframe/deck/deck_loader.hpp"
+#include "deckavox/deck/deck_loader.hpp"
 
-#include "cueframe/security/security.hpp"
+#include "deckavox/security/security.hpp"
 
 #include <fstream>
 #include <simdjson.h>
 #include <sstream>
 #include <unordered_set>
 
-namespace cueframe::deck {
+namespace deckavox::deck {
 
 namespace {
 
@@ -692,4 +692,4 @@ std::string_view to_string(ElementType type) noexcept {
   return "code";
 }
 
-} // namespace cueframe::deck
+} // namespace deckavox::deck

@@ -13,8 +13,8 @@ function loadBrowserModule(relPath, globalKey) {
   return ctx[globalKey];
 }
 
-const UpdateDeck = loadBrowserModule("ui/src/update_deck.js", "CueframeUpdateDeck");
-const Rehearsal = loadBrowserModule("ui/src/rehearsal.js", "CueframeRehearsal");
+const UpdateDeck = loadBrowserModule("ui/src/update_deck.js", "DeckavoxUpdateDeck");
+const Rehearsal = loadBrowserModule("ui/src/rehearsal.js", "DeckavoxRehearsal");
 
 test("UpdateDeck matches exact, moved, added, and removed slides while preserving cues & multi-charts", () => {
   const oldDeck = {

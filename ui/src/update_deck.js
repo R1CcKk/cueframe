@@ -1,5 +1,5 @@
-// Cueframe Update Deck (Keep Cues) pure slide-matching planner & multi-chart preservation.
-// Dual-mode: attaches to window.CueframeUpdateDeck in browser and exports for Node unit tests.
+// Deckavox Update Deck (Keep Cues) pure slide-matching planner & multi-chart preservation.
+// Dual-mode: attaches to window.DeckavoxUpdateDeck in browser and exports for Node unit tests.
 (function (root) {
   function normalizeSlideText(str) {
     return String(str || "")
@@ -275,6 +275,6 @@
     module.exports = api;
   }
   if (root) {
-    root.CueframeUpdateDeck = api;
+    root.DeckavoxUpdateDeck = api;
   }
 })(typeof window !== "undefined" ? window : globalThis);

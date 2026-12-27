@@ -1,4 +1,4 @@
-#include "cueframe/audio/wav_reader.hpp"
+#include "deckavox/audio/wav_reader.hpp"
 
 #include <algorithm>
 #include <array>
@@ -6,7 +6,7 @@
 #include <cstring>
 #include <fstream>
 
-namespace cueframe::audio {
+namespace deckavox::audio {
 
 namespace {
 
@@ -141,4 +141,4 @@ bool write_wav_mono_16khz(const std::filesystem::path& wav_path, std::span<const
   return out.good();
 }
 
-} // namespace cueframe::audio
+} // namespace deckavox::audio

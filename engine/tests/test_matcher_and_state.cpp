@@ -1,6 +1,6 @@
-#include "cueframe/nlp/matcher.hpp"
-#include "cueframe/state/slide_navigator.hpp"
-#include "cueframe/state/state_machine.hpp"
+#include "deckavox/nlp/matcher.hpp"
+#include "deckavox/state/slide_navigator.hpp"
+#include "deckavox/state/state_machine.hpp"
 #include "test_harness.hpp"
 
 #include <string>
@@ -8,23 +8,23 @@
 
 namespace {
 
-std::vector<cueframe::nlp::SlideTargetSpec> make_targets() {
+std::vector<deckavox::nlp::SlideTargetSpec> make_targets() {
   return {
-      cueframe::nlp::SlideTargetSpec{
+      deckavox::nlp::SlideTargetSpec{
           .id = "code-sync-barrier",
           .label = "Thread Synchronization Barrier",
           .triggers = {"syncthreads", "thread barrier"},
           .paraphrases = {"every thread pauses and waits until the block finishes writing"},
           .negative_triggers = {"cpu mutex lock"},
       },
-      cueframe::nlp::SlideTargetSpec{
+      deckavox::nlp::SlideTargetSpec{
           .id = "chart-a100-spike",
           .label = "A100 Latency Spike",
           .triggers = {"a100 spike", "tail latency"},
           .paraphrases = {"sharp tail latency jump on the gpu benchmark curve"},
           .negative_triggers = {},
       },
-      cueframe::nlp::SlideTargetSpec{
+      deckavox::nlp::SlideTargetSpec{
           .id = "person-marco",
           .label = "Marco Rossi Firmware Lead",
           .triggers = {"marco rossi", "firmware lead"},
@@ -36,15 +36,15 @@ std::vector<cueframe::nlp::SlideTargetSpec> make_targets() {
 
 } // namespace
 
-CUEFRAME_TEST(matcher_lexical_fuzzy_paraphrase_and_background_rejection) {
-  const cueframe::nlp::HashedNgramEmbedder embedder(256U);
-  cueframe::nlp::HybridSlideMatcher matcher(embedder);
+DECKAVOX_TEST(matcher_lexical_fuzzy_paraphrase_and_background_rejection) {
+  const deckavox::nlp::HashedNgramEmbedder embedder(256U);
+  deckavox::nlp::HybridSlideMatcher matcher(embedder);
   matcher.index_slide(make_targets());
 
   // 1. Exact lexical fast-path.
   const auto exact = matcher.evaluate("now look at syncthreads", "");
   CF_REQUIRE_EQ(exact.target_id, std::string("code-sync-barrier"));
-  CF_REQUIRE(exact.source == cueframe::nlp::MatchSource::kLexical);
+  CF_REQUIRE(exact.source == deckavox::nlp::MatchSource::kLexical);
   CF_REQUIRE(exact.confidence > 0.95F);
 
   // 2. Minor ASR spelling distortion recovered via fuzzy edit similarity.
@@ -86,7 +86,7 @@ CUEFRAME_TEST(matcher_lexical_fuzzy_paraphrase_and_background_rejection) {
   // instead of tying 1.00 vs 1.00 against the older cue.
   const auto back_to_back = matcher.evaluate("syncthreads tail latency", "syncthreads tail latency");
   CF_REQUIRE_EQ(back_to_back.target_id, std::string("chart-a100-spike"));
-  CF_REQUIRE(back_to_back.source == cueframe::nlp::MatchSource::kLexical);
+  CF_REQUIRE(back_to_back.source == deckavox::nlp::MatchSource::kLexical);
   CF_REQUIRE(back_to_back.confidence >= 0.99F);
   CF_REQUIRE(back_to_back.margin_over_runner_up >= 0.50F);
 
@@ -96,39 +96,39 @@ CUEFRAME_TEST(matcher_lexical_fuzzy_paraphrase_and_background_rejection) {
   CF_REQUIRE(same_sentence.confidence >= 0.99F);
 }
 
-CUEFRAME_TEST(state_machine_hysteresis_cooldown_freeze_and_manual_override) {
-  cueframe::state::PresentationStateMachine fsm;
+DECKAVOX_TEST(state_machine_hysteresis_cooldown_freeze_and_manual_override) {
+  deckavox::state::PresentationStateMachine fsm;
   const std::vector<std::string> order = {"code-sync-barrier", "chart-a100-spike", "person-marco"};
   fsm.load_slide_targets(order);
 
   // High confidence instant switch.
-  const cueframe::nlp::MatchDecision m1{
+  const deckavox::nlp::MatchDecision m1{
       .target_id = "code-sync-barrier",
       .confidence = 0.95F,
       .margin_over_runner_up = 0.4F,
-      .source = cueframe::nlp::MatchSource::kLexical,
+      .source = deckavox::nlp::MatchSource::kLexical,
   };
   const auto u1 = fsm.on_voice_match(m1, 1000);
   CF_REQUIRE(u1.changed);
   CF_REQUIRE_EQ(u1.active_target_id, std::string("code-sync-barrier"));
 
   // Cooldown blocks immediate bounce 150 ms later.
-  const cueframe::nlp::MatchDecision m_bounce{
+  const deckavox::nlp::MatchDecision m_bounce{
       .target_id = "person-marco",
       .confidence = 0.96F,
       .margin_over_runner_up = 0.4F,
-      .source = cueframe::nlp::MatchSource::kLexical,
+      .source = deckavox::nlp::MatchSource::kLexical,
   };
   const auto u_blocked = fsm.on_voice_match(m_bounce, 1150);
   CF_REQUIRE(!u_blocked.changed);
   CF_REQUIRE_EQ(fsm.active_target_id(), std::string("code-sync-barrier"));
 
   // Medium confidence unstable partial requires 2 consecutive frames (Schmitt trigger hysteresis).
-  const cueframe::nlp::MatchDecision m_med{
+  const deckavox::nlp::MatchDecision m_med{
       .target_id = "person-marco",
       .confidence = 0.70F,
       .margin_over_runner_up = 0.15F,
-      .source = cueframe::nlp::MatchSource::kSemantic,
+      .source = deckavox::nlp::MatchSource::kSemantic,
   };
   const auto u_p1 = fsm.on_voice_match(m_med, 1600, /*is_stable_utterance=*/false);
   CF_REQUIRE(!u_p1.changed);
@@ -148,11 +148,11 @@ CUEFRAME_TEST(state_machine_hysteresis_cooldown_freeze_and_manual_override) {
 
   // A finalized (stable) utterance above confirm_switch_threshold fires immediately on the 1st say.
   fsm.set_frozen(false);
-  const cueframe::nlp::MatchDecision m_final{
+  const deckavox::nlp::MatchDecision m_final{
       .target_id = "code-sync-barrier",
       .confidence = 0.74F,
       .margin_over_runner_up = 0.18F,
-      .source = cueframe::nlp::MatchSource::kLexical,
+      .source = deckavox::nlp::MatchSource::kLexical,
   };
   const auto u_final = fsm.on_voice_match(m_final, 3600, /*is_stable_utterance=*/true);
   CF_REQUIRE(u_final.changed);
@@ -160,11 +160,11 @@ CUEFRAME_TEST(state_machine_hysteresis_cooldown_freeze_and_manual_override) {
 }
 
 
-CUEFRAME_TEST(matcher_canonicalizes_spoken_numbers_and_digits_bilingually) {
-  const cueframe::nlp::HashedNgramEmbedder embedder(256U);
-  cueframe::nlp::HybridSlideMatcher matcher(embedder);
+DECKAVOX_TEST(matcher_canonicalizes_spoken_numbers_and_digits_bilingually) {
+  const deckavox::nlp::HashedNgramEmbedder embedder(256U);
+  deckavox::nlp::HybridSlideMatcher matcher(embedder);
 
-  const std::vector<cueframe::nlp::SlideTargetSpec> specs = {
+  const std::vector<deckavox::nlp::SlideTargetSpec> specs = {
       {
           .id = "chart-linear-16",
           .label = "1->16 Linear Flow",
@@ -200,18 +200,18 @@ CUEFRAME_TEST(matcher_canonicalizes_spoken_numbers_and_digits_bilingually) {
 }
 
 
-CUEFRAME_TEST(matcher_phonetic_accent_homophones_and_live_calibration) {
-  const cueframe::nlp::HashedNgramEmbedder embedder(256U);
-  cueframe::nlp::HybridSlideMatcher matcher(embedder);
+DECKAVOX_TEST(matcher_phonetic_accent_homophones_and_live_calibration) {
+  const deckavox::nlp::HashedNgramEmbedder embedder(256U);
+  deckavox::nlp::HybridSlideMatcher matcher(embedder);
 
-  CF_REQUIRE_EQ(cueframe::nlp::encode_technical_phonetic("throughput"),
-                cueframe::nlp::encode_technical_phonetic("true put"));
-  CF_REQUIRE_EQ(cueframe::nlp::encode_technical_phonetic("gemm"),
-                cueframe::nlp::encode_technical_phonetic("jam"));
-  CF_REQUIRE_EQ(cueframe::nlp::encode_technical_phonetic("nvlink"),
-                cueframe::nlp::encode_technical_phonetic("envy link"));
+  CF_REQUIRE_EQ(deckavox::nlp::encode_technical_phonetic("throughput"),
+                deckavox::nlp::encode_technical_phonetic("true put"));
+  CF_REQUIRE_EQ(deckavox::nlp::encode_technical_phonetic("gemm"),
+                deckavox::nlp::encode_technical_phonetic("jam"));
+  CF_REQUIRE_EQ(deckavox::nlp::encode_technical_phonetic("nvlink"),
+                deckavox::nlp::encode_technical_phonetic("envy link"));
 
-  const std::vector<cueframe::nlp::SlideTargetSpec> specs = {
+  const std::vector<deckavox::nlp::SlideTargetSpec> specs = {
       {.id = "t-throughput", .label = "Throughput", .triggers = {"throughput"}},
       {.id = "t-gemm", .label = "GEMM", .triggers = {"gemm"}},
       {.id = "t-nvlink", .label = "NVLink", .triggers = {"nvlink"}},
@@ -235,11 +235,11 @@ CUEFRAME_TEST(matcher_phonetic_accent_homophones_and_live_calibration) {
                 std::string("t-nvlink"));
 }
 
-CUEFRAME_TEST(matcher_strict_numeric_integrity_prevents_8_vs_28_false_matches) {
-  const cueframe::nlp::HashedNgramEmbedder embedder(256U);
-  cueframe::nlp::HybridSlideMatcher matcher(embedder);
+DECKAVOX_TEST(matcher_strict_numeric_integrity_prevents_8_vs_28_false_matches) {
+  const deckavox::nlp::HashedNgramEmbedder embedder(256U);
+  deckavox::nlp::HybridSlideMatcher matcher(embedder);
 
-  const std::vector<cueframe::nlp::SlideTargetSpec> specs = {
+  const std::vector<deckavox::nlp::SlideTargetSpec> specs = {
       {.id = "climb-8", .label = "Rise 1->8", .triggers = {"1 to 8", "8 threads", "initial scaling"}},
       {.id = "peak-28", .label = "Peak 28", .triggers = {"28 threads", "speedup", "maximum"}},
       {.id = "l2-cache", .label = "L2 Cache", .triggers = {"l2 cache"}},
@@ -256,10 +256,10 @@ CUEFRAME_TEST(matcher_strict_numeric_integrity_prevents_8_vs_28_false_matches) {
   CF_REQUIRE(matcher.evaluate("running on 4 threads", "").target_id.empty());
 }
 
-CUEFRAME_TEST(slide_navigator_digression_safety_time_crunch_and_qa_jump) {
-  cueframe::state::SlideNavigator nav(
+DECKAVOX_TEST(slide_navigator_digression_safety_time_crunch_and_qa_jump) {
+  deckavox::state::SlideNavigator nav(
       {.cooldown_ms = 2000, .zero_target_dwell_ms = 2500});
-  const std::vector<cueframe::state::SlideNavSummary> deck = {
+  const std::vector<deckavox::state::SlideNavSummary> deck = {
       {.id = "s1",
        .title = "Introduction & Problem Statement",
        .keywords = {"motivation", "team creation"},
@@ -287,86 +287,86 @@ CUEFRAME_TEST(slide_navigator_digression_safety_time_crunch_and_qa_jump) {
   // Beta default safety: voice auto-advance MUST start disabled until explicitly enabled!
   CF_REQUIRE(!nav.auto_advance_enabled());
   CF_REQUIRE(nav.evaluate_utterance("next slide", true, 1500).kind ==
-             cueframe::state::NavigationKind::kNone);
+             deckavox::state::NavigationKind::kNone);
   nav.set_auto_advance_enabled(true);
 
   // 1) Before visiting final target, natural bridge MUST NOT advance (still explaining slide 1!)
   CF_REQUIRE(!nav.is_armed_for_next(2000));
   CF_REQUIRE(nav.evaluate_utterance("ora vediamo i dettagli", true, 2000).kind ==
-             cueframe::state::NavigationKind::kNone);
+             deckavox::state::NavigationKind::kNone);
 
   // 2) Mentioning a future slide topic WITHOUT a navigation prefix MUST NOT jump!
   CF_REQUIRE(nav.evaluate_utterance("later we will discuss the gini index distribution", true, 2500)
-                 .kind == cueframe::state::NavigationKind::kNone);
+                 .kind == deckavox::state::NavigationKind::kNone);
 
   // 3) Visiting the final target arms ARMED_FOR_NEXT, yet free digressions STILL stay on slide 1!
   nav.on_target_visited("t-intro-2");
   CF_REQUIRE(nav.is_armed_for_next(3000));
   CF_REQUIRE(nav.evaluate_utterance("by the way in real university teams people often struggle", true,
                                     3500)
-                 .kind == cueframe::state::NavigationKind::kNone);
+                 .kind == deckavox::state::NavigationKind::kNone);
 
   // 4) Natural bridge phrase while ARMED_FOR_NEXT advances smoothly to Slide 2!
   const auto d_next = nav.evaluate_utterance("ok detto questo vediamo il prossimo passo", true, 4000);
-  CF_REQUIRE(d_next.kind == cueframe::state::NavigationKind::kNext);
+  CF_REQUIRE(d_next.kind == deckavox::state::NavigationKind::kNext);
   CF_REQUIRE_EQ(d_next.target_slide_index, std::size_t{1U});
   nav.on_slide_entered(d_next.target_slide_index, 4000);
 
   // 5) Anti-double-skip cooldown (2.0 s) blocks immediate repeat from the same utterance tail!
   CF_REQUIRE(nav.evaluate_utterance("next slide", true, 5200).kind ==
-             cueframe::state::NavigationKind::kNone);
+             deckavox::state::NavigationKind::kNone);
 
   // 6) Time-crunch bypass advances BEFORE targets on Slide 2 are finished!
   const auto d_skip = nav.evaluate_utterance("saltiamo questa", true, 6500);
-  CF_REQUIRE(d_skip.kind == cueframe::state::NavigationKind::kNext);
+  CF_REQUIRE(d_skip.kind == deckavox::state::NavigationKind::kNext);
   CF_REQUIRE_EQ(d_skip.target_slide_index, std::size_t{2U});
   nav.on_slide_entered(d_skip.target_slide_index, 6500);
 
   // 7) Q&A Voice Jump by topic ("torniamo al scaling" or "andiamo alle conclusioni")
   const auto d_conc = nav.evaluate_utterance("andiamo alle conclusioni", true, 9000);
-  CF_REQUIRE(d_conc.kind == cueframe::state::NavigationKind::kJumpToSlide);
+  CF_REQUIRE(d_conc.kind == deckavox::state::NavigationKind::kJumpToSlide);
   CF_REQUIRE_EQ(d_conc.target_slide_index, std::size_t{3U});
   nav.on_slide_entered(d_conc.target_slide_index, 9000);
 
   // 8) Q&A Voice Jump by number ("vai alla slide due" / "go to page 4" / Whisper "go to page for")
   const auto d_num = nav.evaluate_utterance("vai alla slide due", true, 12000);
-  CF_REQUIRE(d_num.kind == cueframe::state::NavigationKind::kJumpToSlide);
+  CF_REQUIRE(d_num.kind == deckavox::state::NavigationKind::kJumpToSlide);
   CF_REQUIRE_EQ(d_num.target_slide_index, std::size_t{1U});
   nav.on_slide_entered(d_num.target_slide_index, 12000);
 
   const auto d_page4 = nav.evaluate_utterance("go to page 4", true, 15000);
-  CF_REQUIRE(d_page4.kind == cueframe::state::NavigationKind::kJumpToSlide);
+  CF_REQUIRE(d_page4.kind == deckavox::state::NavigationKind::kJumpToSlide);
   CF_REQUIRE_EQ(d_page4.target_slide_index, std::size_t{3U});
   nav.on_slide_entered(d_page4.target_slide_index, 15000);
 
   // Whisper homophone ("go to page for" -> 4) & out-of-bounds number must NEVER fall back to Slide 1!
   nav.on_slide_entered(1U, 17500);
   const auto d_hom = nav.evaluate_utterance("go to page for", true, 18000);
-  CF_REQUIRE(d_hom.kind == cueframe::state::NavigationKind::kJumpToSlide);
+  CF_REQUIRE(d_hom.kind == deckavox::state::NavigationKind::kJumpToSlide);
   CF_REQUIRE_EQ(d_hom.target_slide_index, std::size_t{3U});
   nav.on_slide_entered(d_hom.target_slide_index, 18000);
 
   CF_REQUIRE(nav.evaluate_utterance("go to page 99", true, 21000).kind ==
-             cueframe::state::NavigationKind::kNone);
+             deckavox::state::NavigationKind::kNone);
 
   // Bare "on this page we see gini" without a number must NOT trigger a topic jump!
   CF_REQUIRE(nav.evaluate_utterance("on this page we see gini index", true, 24000).kind ==
-             cueframe::state::NavigationKind::kNone);
+             deckavox::state::NavigationKind::kNone);
 
   // 9) Voice undo ("torna indietro") goes back to Slide 3 (idx 2)
   const auto d_back = nav.evaluate_utterance("torna indietro", true, 27000);
-  CF_REQUIRE(d_back.kind == cueframe::state::NavigationKind::kPrevious);
+  CF_REQUIRE(d_back.kind == deckavox::state::NavigationKind::kPrevious);
   CF_REQUIRE_EQ(d_back.target_slide_index, std::size_t{2U});
   nav.on_slide_entered(d_back.target_slide_index, 27000);
 
   // 10) Streaming partial confirmation (noisy mic / AppleSpeechAsr where is_stable stays false):
   //     must NOT fire on first partial ("slide 1" -> "slide 4"), fires via poll_pending once steady >= 320 ms!
   CF_REQUIRE(nav.evaluate_utterance("go to slide 1", false, 30000).kind ==
-             cueframe::state::NavigationKind::kNone);
+             deckavox::state::NavigationKind::kNone);
   CF_REQUIRE(nav.evaluate_utterance("go to slide 4", false, 30200).kind ==
-             cueframe::state::NavigationKind::kNone);
-  CF_REQUIRE(nav.poll_pending(30400).kind == cueframe::state::NavigationKind::kNone);
+             deckavox::state::NavigationKind::kNone);
+  CF_REQUIRE(nav.poll_pending(30400).kind == deckavox::state::NavigationKind::kNone);
   const auto d_part = nav.poll_pending(30550);
-  CF_REQUIRE(d_part.kind == cueframe::state::NavigationKind::kJumpToSlide);
+  CF_REQUIRE(d_part.kind == deckavox::state::NavigationKind::kJumpToSlide);
   CF_REQUIRE_EQ(d_part.target_slide_index, std::size_t{3U});
 }
