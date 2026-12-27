@@ -258,13 +258,15 @@ std::vector<deckavox::state::SlideNavSummary> build_slide_nav_summaries(
 
 std::string build_transcript_json(std::string_view text, std::string_view match_id, float conf,
                                   std::int64_t match_us, bool is_final, std::int64_t ts_ms,
-                                  float margin = 1.0F, std::int64_t e2e_ms = -1) {
+                                  float margin = 1.0F, std::int64_t e2e_ms = -1,
+                                  bool negated = false) {
   std::ostringstream oss;
   oss << "{\"v\":1,\"type\":\"transcript_partial\",\"ts_ms\":" << ts_ms << ",\"text\":\""
       << deckavox::ipc::json_escape(text) << "\",\"target_id\":\""
       << deckavox::ipc::json_escape(match_id) << "\",\"confidence\":" << std::fixed
       << std::setprecision(3) << conf << ",\"margin\":" << margin << ",\"latency_us\":" << match_us
-      << ",\"e2e_ms\":" << e2e_ms << ",\"is_final\":" << (is_final ? "true" : "false") << "}";
+      << ",\"e2e_ms\":" << e2e_ms << ",\"is_final\":" << (is_final ? "true" : "false")
+      << ",\"negated\":" << (negated ? "true" : "false") << "}";
   return oss.str();
 }
 
@@ -1244,13 +1246,14 @@ int run_live_microphone_on_deck(deckavox::deck::Deck deck,
 
       const auto m0 = std::chrono::steady_clock::now();
       // Match the current utterance first so stale words from a previously triggered cue never
-      // tie against the new trigger; fall back to the rolling buffer for cross-utterance paraphrases.
+      // tie against the new trigger; fall back to the rolling buffer for cross-utterance paraphrases
+      // unless the current utterance explicitly negated/deferred a cue.
       auto decision = matcher.evaluate(tail_words(tok.text, 8U), tok.text);
-      if (decision.target_id.empty()) {
+      if (decision.target_id.empty() && !decision.negated) {
         decision = matcher.evaluate(short_win, med_win);
       }
-      // N-best rescue: if the top-1 transcript is rejected, try Apple's alternative hypotheses.
-      if (decision.target_id.empty()) {
+      // N-best rescue: if the top-1 transcript is rejected (and not negated), try alternative hypotheses.
+      if (decision.target_id.empty() && !decision.negated) {
         for (const std::string& alt : tok.alternatives) {
           auto alt_dec = matcher.evaluate(tail_words(alt, 8U), "");
           if (!alt_dec.target_id.empty() && alt_dec.confidence * 0.95F > decision.confidence) {
@@ -1268,12 +1271,15 @@ int run_live_microphone_on_deck(deckavox::deck::Deck deck,
               ? (now_ms - last_voice_active_ms)
               : -1;
 
-      latest_match_label = decision.target_id.empty() ? "background" : decision.target_id;
+      latest_match_label = decision.target_id.empty()
+                               ? (decision.negated ? "ignored(negated)" : "background")
+                               : decision.target_id;
       latest_match_conf = decision.confidence;
 
       bridge.broadcast_json(build_transcript_json(short_win, decision.target_id,
                                                   decision.confidence, match_us, tok.is_stable,
-                                                  now_ms, decision.margin_over_runner_up, e2e_ms));
+                                                  now_ms, decision.margin_over_runner_up, e2e_ms,
+                                                  decision.negated));
 
       if (update.changed) {
         transcript_buf.clear();

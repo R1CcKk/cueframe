@@ -1379,7 +1379,9 @@ function initLiveBridge() {
       }
 
       if (msg.type === "transcript_partial") {
-        inspTranscriptEl.textContent = msg.text ? `"${msg.text}"` : "Listening...";
+        inspTranscriptEl.textContent = msg.text
+          ? (msg.negated ? `"${msg.text}"  ⊘ ignored` : `"${msg.text}"`)
+          : "Listening...";
         if (typeof msg.latency_us === "number") {
           latencyLabelEl.textContent = `${msg.latency_us} us`;
         }

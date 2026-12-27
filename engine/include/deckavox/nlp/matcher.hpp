@@ -27,6 +27,7 @@ struct MatchDecision {
   float confidence{0.0F};
   float margin_over_runner_up{0.0F};
   MatchSource source{MatchSource::kNone};
+  bool negated{false}; // True when a cue was intentionally suppressed by a negation/deferral phrase
 };
 
 struct MatcherConfig {

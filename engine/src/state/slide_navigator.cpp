@@ -10,12 +10,32 @@ namespace deckavox::state {
 
 namespace {
 
+char fold_latin1_utf8(unsigned char b1) noexcept {
+  if ((b1 >= 0x80U && b1 <= 0x85U) || (b1 >= 0xA0U && b1 <= 0xA5U)) return 'a';
+  if ((b1 >= 0x88U && b1 <= 0x8BU) || (b1 >= 0xA8U && b1 <= 0xABU)) return 'e';
+  if ((b1 >= 0x8CU && b1 <= 0x8FU) || (b1 >= 0xACU && b1 <= 0xAFU)) return 'i';
+  if ((b1 >= 0x92U && b1 <= 0x96U) || (b1 >= 0xB2U && b1 <= 0xB6U)) return 'o';
+  if ((b1 >= 0x99U && b1 <= 0x9CU) || (b1 >= 0xB9U && b1 <= 0xBCU)) return 'u';
+  if (b1 == 0x87U || b1 == 0xA7U) return 'c';
+  if (b1 == 0x91U || b1 == 0xB1U) return 'n';
+  return '\0';
+}
+
 std::string normalize_ascii_lower(std::string_view raw) {
   std::string out;
   out.reserve(raw.size());
   bool prev_space = true;
   for (std::size_t i = 0U; i < raw.size(); ++i) {
     const unsigned char c = static_cast<unsigned char>(raw[i]);
+    if (c == 0xC3U && (i + 1U) < raw.size()) {
+      const char folded = fold_latin1_utf8(static_cast<unsigned char>(raw[i + 1U]));
+      if (folded != '\0') {
+        out.push_back(folded);
+        prev_space = false;
+        ++i;
+        continue;
+      }
+    }
     if (std::isalnum(c) != 0) {
       out.push_back(static_cast<char>(std::tolower(c)));
       prev_space = false;
@@ -334,6 +354,44 @@ NavigationDecision SlideNavigator::evaluate_utterance(std::string_view utterance
   }
   // Inspect the tail 10 words so continuous speech / Apple Speech session transcripts stay responsive.
   const std::string norm = keep_tail_words(full_norm, 10U);
+
+  // Negation / deferral guard for slide navigation (e.g. "don't go to the next slide yet",
+  // "non andiamo ancora alla prossima slide", "prima di passare alla prossima slide").
+  // Stops at adversative pivots ("ma", "pero", "invece", "but", "instead") so
+  // "non guardate questo ma andiamo alla prossima slide" still advances cleanly!
+  {
+    const auto nav_words = split_words(norm);
+    std::size_t clause_start = nav_words.size();
+    while (clause_start > 0U) {
+      const std::string_view w = nav_words[clause_start - 1U];
+      if (w == "ma" || w == "pero" || w == "invece" || w == "but" || w == "however" ||
+          w == "instead") {
+        break;
+      }
+      --clause_start;
+    }
+    std::string active_clause;
+    for (std::size_t wi = clause_start; wi < nav_words.size(); ++wi) {
+      if (!active_clause.empty()) {
+        active_clause.push_back(' ');
+      }
+      active_clause += nav_words[wi];
+    }
+    static constexpr std::array<std::string_view, 27> kNavNegations = {
+        "non andiamo",   "non passare",   "non passiamo",   "non saltiamo",  "non torniamo",
+        "non ancora",    "non ora",       "non adesso",     "prima di andare","prima di passare",
+        "don t skip",    "dont skip",     "do not skip",    "don t go",      "dont go",
+        "do not go",     "don t move",    "dont move",      "do not move",   "don t jump",
+        "dont jump",     "do not jump",   "not yet",        "not now",       "before going",
+        "before moving", "before jumping",
+    };
+    for (const std::string_view neg : kNavNegations) {
+      if (contains_whole_phrase(active_clause, neg)) {
+        pending_kind_ = NavigationKind::kNone;
+        return {};
+      }
+    }
+  }
 
   auto commit_or_hold = [&](NavigationDecision cand) -> NavigationDecision {
     if (cand.kind == NavigationKind::kNone) {

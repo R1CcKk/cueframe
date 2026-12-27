@@ -1,6 +1,7 @@
 #include "deckavox/nlp/matcher.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -129,12 +130,46 @@ std::string canonicalize_spoken_numbers(std::string_view basic_norm) {
   return out;
 }
 
+char fold_latin1_utf8(unsigned char b1) noexcept {
+  if ((b1 >= 0x80U && b1 <= 0x85U) || (b1 >= 0xA0U && b1 <= 0xA5U)) {
+    return 'a';
+  }
+  if ((b1 >= 0x88U && b1 <= 0x8BU) || (b1 >= 0xA8U && b1 <= 0xABU)) {
+    return 'e';
+  }
+  if ((b1 >= 0x8CU && b1 <= 0x8FU) || (b1 >= 0xACU && b1 <= 0xAFU)) {
+    return 'i';
+  }
+  if ((b1 >= 0x92U && b1 <= 0x96U) || (b1 >= 0xB2U && b1 <= 0xB6U)) {
+    return 'o';
+  }
+  if ((b1 >= 0x99U && b1 <= 0x9CU) || (b1 >= 0xB9U && b1 <= 0xBCU)) {
+    return 'u';
+  }
+  if (b1 == 0x87U || b1 == 0xA7U) {
+    return 'c';
+  }
+  if (b1 == 0x91U || b1 == 0xB1U) {
+    return 'n';
+  }
+  return '\0';
+}
+
 std::string normalize_text(std::string_view raw) {
   std::string out;
   out.reserve(raw.size());
   bool prev_space = true;
-  for (const char ch : raw) {
-    const auto uch = static_cast<unsigned char>(ch);
+  for (std::size_t i = 0U; i < raw.size(); ++i) {
+    const auto uch = static_cast<unsigned char>(raw[i]);
+    if (uch == 0xC3U && (i + 1U) < raw.size()) {
+      const char folded = fold_latin1_utf8(static_cast<unsigned char>(raw[i + 1U]));
+      if (folded != '\0') {
+        out.push_back(folded);
+        prev_space = false;
+        ++i;
+        continue;
+      }
+    }
     if (std::isalnum(uch) != 0) {
       out.push_back(static_cast<char>(std::tolower(uch)));
       prev_space = false;
@@ -147,6 +182,148 @@ std::string normalize_text(std::string_view raw) {
     out.pop_back();
   }
   return canonicalize_spoken_numbers(out);
+}
+
+bool is_clause_pivot_word(std::string_view w) noexcept {
+  static constexpr std::array<std::string_view, 10> kPivots = {
+      "ma", "pero", "invece", "bensi", "piuttosto", "but", "however", "instead", "rather", "actually",
+  };
+  for (const std::string_view p : kPivots) {
+    if (w == p) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool contains_whole_phrase(std::string_view haystack, std::string_view needle) noexcept {
+  if (needle.empty() || haystack.size() < needle.size()) {
+    return false;
+  }
+  std::size_t pos = haystack.find(needle);
+  while (pos != std::string_view::npos) {
+    const bool left_ok = (pos == 0U) || (haystack[pos - 1U] == ' ');
+    const std::size_t end = pos + needle.size();
+    const bool right_ok = (end == haystack.size()) || (haystack[end] == ' ');
+    if (left_ok && right_ok) {
+      return true;
+    }
+    pos = haystack.find(needle, pos + 1U);
+  }
+  return false;
+}
+
+std::string join_word_range(const std::vector<std::string>& words, std::size_t begin,
+                            std::size_t end) {
+  std::string out;
+  for (std::size_t i = begin; i < end && i < words.size(); ++i) {
+    if (!out.empty()) {
+      out.push_back(' ');
+    }
+    out += words[i];
+  }
+  return out;
+}
+
+bool has_pre_negation_or_deferral(std::string_view pre_clause) noexcept {
+  if (pre_clause.empty()) {
+    return false;
+  }
+  static constexpr std::array<std::string_view, 77> kPreCues = {
+      // Italian negation & deferral
+      "non guardate",    "non guardare",     "non guardiamo",    "non focalizzatevi",
+      "non focalizziamoci", "non soffermatevi", "non soffermiamoci", "non parliamo",
+      "non vediamo",     "non considerate",  "non considerare",  "non ancora",
+      "non ora",         "non adesso",       "non subito",       "ignorate",
+      "ignora",          "ignoriamo",        "lasciate stare",   "lascia stare",
+      "lasciamo stare",  "lasciamo perdere", "lasciate perdere", "tralasciamo",
+      "tralasciate",     "saltiamo",         "salta",            "saltate",
+      "vedremo dopo",    "vedremo tra poco", "vedremo piu tardi","dopo vediamo",
+      "tra poco vediamo","piu tardi vediamo","ci torniamo dopo", "ne parliamo dopo",
+      "prima di",        "senza guardare",   "a parte",
+      // English negation & deferral
+      "don t look",      "dont look",        "do not look",      "don t focus",
+      "dont focus",      "do not focus",     "don t worry",      "dont worry",
+      "do not worry",    "don t mind",       "dont mind",        "don t read",
+      "dont read",       "don t jump",       "dont jump",        "don t go",
+      "dont go",         "don t zoom",       "dont zoom",        "not yet",
+      "not now",         "not right now",    "ignore",           "ignoring",
+      "skip",            "skipping",         "leave aside",      "leave out",
+      "forget about",    "set aside",        "hold off",         "aside from",
+      "apart from",      "without looking",  "before we look",   "before looking",
+      "later",           "come back to",
+  };
+  for (const std::string_view cue : kPreCues) {
+    if (contains_whole_phrase(pre_clause, cue)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool has_post_negation_or_deferral(std::string_view post_clause) noexcept {
+  if (post_clause.empty()) {
+    return false;
+  }
+  static constexpr std::array<std::string_view, 18> kPostCues = {
+      // Italian
+      "dopo", "piu tardi", "tra poco", "fra poco", "non ancora", "non ora", "non adesso",
+      "per ora no", "lo saltiamo", "la saltiamo",
+      // English
+      "later", "not yet", "not now", "in a moment", "in a second", "in a minute", "afterwards",
+      "yet",
+  };
+  for (const std::string_view cue : kPostCues) {
+    if (contains_whole_phrase(post_clause, cue)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Clause-aware negation & deferral guard around a matched lexical span [start_word, end_word).
+// Respects adversative pivots ("ma", "però", "invece", "but", "instead") so
+// "non guardate CoreAudio, ma guardate Metal GPU" blocks CoreAudio while triggering Metal GPU!
+bool is_span_negated_or_deferred(const std::vector<std::string>& words, std::size_t start_word,
+                                 std::size_t end_word) {
+  const std::size_t pre_limit = (start_word > 6U) ? (start_word - 6U) : 0U;
+  std::size_t clause_start = start_word;
+  while (clause_start > pre_limit) {
+    if (is_clause_pivot_word(words[clause_start - 1U])) {
+      break;
+    }
+    --clause_start;
+  }
+  const std::string pre = join_word_range(words, clause_start, start_word);
+  if (has_pre_negation_or_deferral(pre)) {
+    return true;
+  }
+
+  const std::size_t post_limit = std::min(words.size(), end_word + 4U);
+  std::size_t clause_end = end_word;
+  while (clause_end < post_limit) {
+    if (is_clause_pivot_word(words[clause_end])) {
+      break;
+    }
+    ++clause_end;
+  }
+  const std::string post = join_word_range(words, end_word, clause_end);
+  return has_post_negation_or_deferral(post);
+}
+
+bool is_trailing_clause_negated(const std::vector<std::string>& words) {
+  if (words.empty()) {
+    return false;
+  }
+  std::size_t clause_start = words.size();
+  while (clause_start > 0U) {
+    if (is_clause_pivot_word(words[clause_start - 1U])) {
+      break;
+    }
+    --clause_start;
+  }
+  const std::string tail = join_word_range(words, clause_start, words.size());
+  return has_pre_negation_or_deferral(tail) || has_post_negation_or_deferral(tail);
 }
 
 std::uint64_t fnv1a_64(std::string_view token) noexcept {
@@ -531,10 +708,12 @@ MatchDecision HybridSlideMatcher::evaluate(std::string_view short_window,
   const std::string norm_short = normalize_text(short_window);
   const std::vector<std::string> short_words = split_words(norm_short);
 
-  // Level 1: Lexical & fuzzy fast path (< 0.5 ms), recency-aware for sequential cues.
+  // Level 1: Lexical & fuzzy fast path (< 0.5 ms), recency-aware & negation-guarded.
   std::vector<LexicalMatch> lex_matches(indexed_.size());
+  std::vector<bool> lex_negated(indexed_.size(), false);
   std::size_t latest_strong_start = 0U;
   bool any_strong = false;
+  bool any_negated_strong = false;
 
   for (std::size_t idx = 0U; idx < indexed_.size(); ++idx) {
     LexicalMatch best_for_target;
@@ -552,6 +731,12 @@ MatchDecision HybridSlideMatcher::evaluate(std::string_view short_window,
     }
     lex_matches[idx] = best_for_target;
     if (best_for_target.score >= config_.lexical_min_score) {
+      if (is_span_negated_or_deferred(short_words, best_for_target.start_word,
+                                      best_for_target.end_word)) {
+        lex_negated[idx] = true;
+        any_negated_strong = true;
+        continue;
+      }
       if (!any_strong || best_for_target.start_word > latest_strong_start) {
         latest_strong_start = best_for_target.start_word;
       }
@@ -567,7 +752,7 @@ MatchDecision HybridSlideMatcher::evaluate(std::string_view short_window,
     std::size_t best_lex_end = 0U;
     for (std::size_t idx = 0U; idx < lex_matches.size(); ++idx) {
       const LexicalMatch& m = lex_matches[idx];
-      if (m.score < config_.lexical_min_score) {
+      if (lex_negated[idx] || m.score < config_.lexical_min_score) {
         continue;
       }
       if (m.end_word <= latest_strong_start) {
@@ -584,7 +769,7 @@ MatchDecision HybridSlideMatcher::evaluate(std::string_view short_window,
     float second_lex = 0.0F;
     const std::size_t win_start = lex_matches[best_lex_idx].start_word;
     for (std::size_t idx = 0U; idx < lex_matches.size(); ++idx) {
-      if (idx == best_lex_idx) {
+      if (idx == best_lex_idx || lex_negated[idx]) {
         continue;
       }
       // Ignore strictly earlier, non-overlapping cues so moving from Cue 1 -> Cue 2 never ties.
@@ -602,8 +787,17 @@ MatchDecision HybridSlideMatcher::evaluate(std::string_view short_window,
           .confidence = best_lex,
           .margin_over_runner_up = lex_margin,
           .source = MatchSource::kLexical,
+          .negated = false,
       };
     }
+  } else if (any_negated_strong) {
+    // Speaker explicitly negated/deferred the matched cue: suppress without semantic fallthrough.
+    return MatchDecision{.negated = true};
+  }
+
+  // Guard Level 2 semantic matching as well when the active trailing clause is explicitly negated.
+  if (is_trailing_clause_negated(short_words)) {
+    return MatchDecision{.negated = true};
   }
 
   // Level 2: Multi-prototype semantic matching + Hard Negative penalty + Open-Set rejection.

@@ -369,4 +369,83 @@ DECKAVOX_TEST(slide_navigator_digression_safety_time_crunch_and_qa_jump) {
   const auto d_part = nav.poll_pending(30550);
   CF_REQUIRE(d_part.kind == deckavox::state::NavigationKind::kJumpToSlide);
   CF_REQUIRE_EQ(d_part.target_slide_index, std::size_t{3U});
+
+  // 11) Negated/deferred navigation phrases MUST NOT advance or jump slides, while adversative
+  //     pivots ("non guardate questo ma andiamo alla prossima slide") still work cleanly!
+  nav.on_slide_entered(1U, 33000);
+  CF_REQUIRE(nav.evaluate_utterance("don't go to the next slide yet", true, 36000).kind ==
+             deckavox::state::NavigationKind::kNone);
+  CF_REQUIRE(nav.evaluate_utterance("non andiamo ancora alla prossima slide", true, 39000).kind ==
+             deckavox::state::NavigationKind::kNone);
+  CF_REQUIRE(nav.evaluate_utterance("prima di passare alla prossima slide", true, 42000).kind ==
+             deckavox::state::NavigationKind::kNone);
+  const auto d_pivot_nav =
+      nav.evaluate_utterance("non guardate questo ma prossima slide", true, 45000);
+  CF_REQUIRE(d_pivot_nav.kind == deckavox::state::NavigationKind::kNext);
+  CF_REQUIRE_EQ(d_pivot_nav.target_slide_index, std::size_t{2U});
+}
+
+DECKAVOX_TEST(matcher_negation_deferral_guard_and_utf8_diacritics) {
+  const deckavox::nlp::HashedNgramEmbedder embedder(256U);
+  deckavox::nlp::HybridSlideMatcher matcher(embedder);
+  const std::vector<deckavox::nlp::SlideTargetSpec> targets = {
+      deckavox::nlp::SlideTargetSpec{
+          .id = "t-coreaudio",
+          .label = "CoreAudio Capture",
+          .triggers = {"coreaudio", "velocità"},
+          .paraphrases = {"raw microphone capture"},
+          .negative_triggers = {},
+      },
+      deckavox::nlp::SlideTargetSpec{
+          .id = "t-metal",
+          .label = "Metal GPU",
+          .triggers = {"metal gpu"},
+          .paraphrases = {"gpu neural inference"},
+          .negative_triggers = {},
+      },
+  };
+  matcher.index_slide(targets);
+
+  // 1. Pre-trigger negations & deferrals (IT + EN) MUST suppress the trigger!
+  const auto it_neg = matcher.evaluate("non guardate ancora il metal gpu", "");
+  CF_REQUIRE(it_neg.target_id.empty());
+  CF_REQUIRE(it_neg.negated);
+
+  const auto en_neg = matcher.evaluate("don't look at coreaudio yet", "");
+  CF_REQUIRE(en_neg.target_id.empty());
+  CF_REQUIRE(en_neg.negated);
+
+  const auto en_skip = matcher.evaluate("ignore metal gpu for a second", "");
+  CF_REQUIRE(en_skip.target_id.empty());
+  CF_REQUIRE(en_skip.negated);
+
+  const auto post_defer = matcher.evaluate("metal gpu lo vediamo dopo", "");
+  CF_REQUIRE(post_defer.target_id.empty());
+  CF_REQUIRE(post_defer.negated);
+
+  const auto en_later = matcher.evaluate("we'll come back to coreaudio later", "");
+  CF_REQUIRE(en_later.target_id.empty());
+  CF_REQUIRE(en_later.negated);
+
+  // 2. Adversative clause pivot ("ma" / "but" / "instead") resets negation cleanly!
+  const auto it_pivot =
+      matcher.evaluate("non guardate coreaudio ma guardate metal gpu", "");
+  CF_REQUIRE_EQ(it_pivot.target_id, std::string("t-metal"));
+  CF_REQUIRE(!it_pivot.negated);
+
+  const auto en_pivot =
+      matcher.evaluate("don't look at coreaudio but look at metal gpu", "");
+  CF_REQUIRE_EQ(en_pivot.target_id, std::string("t-metal"));
+  CF_REQUIRE(!en_pivot.negated);
+
+  // 3. Positive mention followed by a negated second clause MUST still trigger the first!
+  const auto first_pos_second_neg =
+      matcher.evaluate("guardiamo coreaudio ma metal gpu dopo", "");
+  CF_REQUIRE_EQ(first_pos_second_neg.target_id, std::string("t-coreaudio"));
+  CF_REQUIRE(!first_pos_second_neg.negated);
+
+  // 4. UTF-8 Italian accents fold cleanly ("velocità" == "velocita").
+  const auto accent_hit = matcher.evaluate("qui vediamo la velocità del sistema", "");
+  CF_REQUIRE_EQ(accent_hit.target_id, std::string("t-coreaudio"));
+  CF_REQUIRE(!accent_hit.negated);
 }
