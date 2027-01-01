@@ -120,6 +120,31 @@
                   <option value="">macOS Default Input</option>
                 </select>
               </div>
+              <div class="audio-device-box">
+                <span class="audio-field-lbl">Voice Language</span>
+                <div class="lang-segmented" role="group" aria-label="Voice Language">
+                  <button class="lang-seg-btn is-active" id="audio-lang-en" data-lang-choice="en" type="button">
+                    English
+                  </button>
+                  <button class="lang-seg-btn" id="audio-lang-it" data-lang-choice="it" type="button">
+                    Italiano
+                  </button>
+                </div>
+                <div class="it-model-box is-hidden" id="audio-it-model-box">
+                  <div class="it-model-status" id="audio-it-model-status">
+                    Italian uses Whisper Small Q5 (~190 MB, one-time download).
+                  </div>
+                  <progress class="model-progress is-hidden" id="audio-it-model-progress" max="100" value="0"></progress>
+                  <div class="it-model-actions">
+                    <button class="studio-btn is-primary is-compact" id="btn-audio-it-download" type="button">
+                      Download (~190 MB)
+                    </button>
+                    <button class="studio-btn is-subtle is-compact is-hidden" id="btn-audio-it-cancel" type="button">
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              </div>
               <div class="popover-sep"></div>
               <div class="audio-pop-controls">
                 <button class="audio-ctrl-btn" id="btn-voice-rehearsal" type="button">
@@ -143,7 +168,7 @@
                   <span class="audio-ctrl-state mono" id="speaker-lock-state">SETUP</span>
                 </button>
               </div>
-              <div class="audio-pop-hint">
+              <div class="audio-pop-hint" id="audio-pop-hint">
                 Voice (EN): <strong>"go to page N"</strong> · <strong>"next slide"</strong> · <strong>"moving on"</strong> · <strong>"go back"</strong> · Keys: <strong>G + N + Enter</strong>
               </div>
             </div>
@@ -816,6 +841,28 @@
               </div>
 
               <div class="hub-status-bar is-hidden" id="hub-status-bar"></div>
+              <div class="hub-it-pack-banner is-hidden" id="hub-it-pack-banner" role="region" aria-label="Italian Voice Pack">
+                <div class="hub-it-pack-copy">
+                  <div class="hub-it-pack-title" id="hub-it-pack-title">
+                    Voice Language: English (default) — Need Italian?
+                  </div>
+                  <div class="hub-it-pack-sub" id="hub-it-pack-sub">
+                    Download the local Italian Whisper Small Q5 pack (~190 MB, SHA-256 verified) to present and test in Italian offline.
+                  </div>
+                  <progress class="model-progress is-hidden" id="hub-it-pack-progress" max="100" value="0"></progress>
+                </div>
+                <div class="hub-it-pack-actions">
+                  <button class="hub-btn is-primary" id="btn-hub-it-download" type="button">
+                    Download Italian (~190 MB)
+                  </button>
+                  <button class="hub-btn is-secondary is-hidden" id="btn-hub-it-cancel" type="button">
+                    Cancel
+                  </button>
+                  <button class="hub-it-dismiss-btn" id="btn-hub-it-dismiss" type="button" title="Dismiss (you can download Italian anytime in Settings)">
+                    ×
+                  </button>
+                </div>
+              </div>
               <div class="hub-grid" id="hub-projects-grid"></div>
             </div>
 
@@ -851,7 +898,39 @@
 
                 <div class="settings-card">
                   <h2 class="settings-card-title">Presentation &amp; Voice</h2>
-                  <p class="settings-card-desc">Control hands-free voice slide progression and default stage theme.</p>
+                  <p class="settings-card-desc">Choose voice recognition language, hands-free slide progression, and default stage theme.</p>
+                  <div class="settings-row">
+                    <div class="settings-label-stack">
+                      <span class="settings-label">Voice Language</span>
+                      <span class="settings-hint">English uses bundled Base; Italiano uses Small Q5 (~190 MB)</span>
+                    </div>
+                    <div class="lang-segmented settings-lang-segmented" role="group" aria-label="Voice Language">
+                      <button class="lang-seg-btn is-active" id="settings-lang-en" data-lang-choice="en" type="button">
+                        English
+                      </button>
+                      <button class="lang-seg-btn" id="settings-lang-it" data-lang-choice="it" type="button">
+                        Italiano
+                      </button>
+                    </div>
+                  </div>
+                  <div class="settings-row settings-it-pack-row" id="settings-it-pack-row">
+                    <div class="settings-label-stack settings-it-pack-stack">
+                      <span class="settings-label">Italian Voice Pack (ggml-small-q5_1.bin)</span>
+                      <span class="settings-hint mono" id="settings-it-model-status">Not installed · ~190 MB one-time download</span>
+                      <progress class="model-progress is-hidden" id="settings-it-model-progress" max="100" value="0"></progress>
+                    </div>
+                    <div class="settings-it-pack-actions">
+                      <button class="hub-btn is-primary" id="btn-settings-it-download" type="button">
+                        Download (~190 MB)
+                      </button>
+                      <button class="hub-btn is-secondary is-hidden" id="btn-settings-it-cancel" type="button">
+                        Cancel
+                      </button>
+                      <button class="hub-btn is-secondary is-hidden" id="btn-settings-it-remove" type="button">
+                        Remove
+                      </button>
+                    </div>
+                  </div>
                   <div class="settings-row">
                     <div class="settings-label-stack">
                       <span class="settings-label">Hands-Free Auto-Slide</span>
@@ -930,7 +1009,7 @@
               <div class="hub-header">
                 <div class="hub-title-block">
                   <h1 class="hub-title">Voice &amp; Shortcuts</h1>
-                  <span class="hub-subtitle">Hands-free presentation commands (English) and presenter keys</span>
+                  <span class="hub-subtitle" id="guide-subtitle">Hands-free presentation commands (English) and presenter keys</span>
                 </div>
                 <div class="hub-actions">
                   <button class="hub-btn is-primary" id="btn-guide-tour" type="button">
@@ -941,8 +1020,8 @@
 
               <div class="settings-grid">
                 <div class="settings-card">
-                  <h2 class="settings-card-title">Hands-Free Voice Commands</h2>
-                  <div class="guide-list">
+                  <h2 class="settings-card-title" id="guide-voice-card-title">Hands-Free Voice Commands (English)</h2>
+                  <div class="guide-list" id="guide-voice-commands-list">
                     <div class="guide-row">
                       <span class="guide-cmd mono">"go to page 4" / "slide 4"</span>
                       <span class="guide-desc">Jump directly to any slide number</span>

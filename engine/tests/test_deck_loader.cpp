@@ -265,3 +265,31 @@ DECKAVOX_TEST(dvox_archive_portable_roundtrip_and_asset_extraction) {
 
   std::filesystem::remove_all(tmp_root, ec);
 }
+
+DECKAVOX_TEST(deck_loader_loads_italian_showcase_demo_with_100_readiness) {
+  const std::filesystem::path repo_root(DECKAVOX_SOURCE_DIR);
+  const auto res = deckavox::deck::load_deck_from_file(
+      repo_root / "examples" / "deckavox_showcase_demo_it.deck.json",
+      /*require_assets_exist=*/true);
+
+  CF_REQUIRE(res.ok());
+  const auto& deck = *res.deck;
+  CF_REQUIRE_EQ(deck.id, std::string("deckavox-showcase-demo-it"));
+  CF_REQUIRE(deck.language == deckavox::deck::DeckLanguage::kItalian);
+  CF_REQUIRE_EQ(deck.slides.size(), std::size_t{6U});
+
+  const deckavox::nlp::HashedNgramEmbedder embedder(256U);
+  const deckavox::nlp::SlidePreAnalyzer analyzer(embedder);
+  for (const auto& slide : deck.slides) {
+    const auto specs = slide.collect_target_specs();
+    CF_REQUIRE(!specs.empty());
+    const auto preflight = analyzer.analyze(specs);
+    CF_REQUIRE_EQ(preflight.readiness_score, 100);
+  }
+
+  // Verify Italian diacritic folding + lexical trigger matching on Slide 4 (Roofline IT)
+  deckavox::nlp::HybridSlideMatcher matcher(embedder);
+  matcher.index_slide(deck.slides[3].collect_target_specs());
+  const auto m = matcher.evaluate("qui vediamo intensità aritmetica", "");
+  CF_REQUIRE_EQ(m.target_id, std::string("roof-term-bw-it"));
+}

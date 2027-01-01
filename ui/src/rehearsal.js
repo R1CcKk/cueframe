@@ -156,7 +156,7 @@
             : "Start 60s Check";
       }
       if (langLabelEl) {
-        langLabelEl.textContent = `LANG: ${ctx.getActiveLanguage()}`;
+        langLabelEl.textContent = `LANG: ${String(ctx.getActiveLanguage() || "en").toUpperCase()}`;
       }
       const matched = items.filter((x) => x.status === "matched").length;
       const ambiguous = items.filter((x) => x.status === "ambiguous").length;
@@ -329,7 +329,14 @@
       open,
       close,
       setLanguageLabel(lang) {
-        if (langLabelEl) langLabelEl.textContent = `LANG: ${lang}`;
+        if (langLabelEl) {
+          langLabelEl.textContent = `LANG: ${String(lang || "en").toUpperCase()}`;
+        }
+        if (modalEl && !modalEl.classList.contains("is-hidden") && !active) {
+          items = rebuildItems();
+          currentIdx = 0;
+          render();
+        }
       },
       onVu(vuStr) {
         if (micLabelEl && modalEl && !modalEl.classList.contains("is-hidden")) {

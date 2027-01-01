@@ -138,11 +138,15 @@ std::vector<std::string> build_slide_contextual_hotwords(const deckavox::deck::S
   return hw;
 }
 
-std::string default_locale_for_deck(const deckavox::deck::Deck& /*deck*/) {
-  return "en-US";
+std::string normalize_ui_language(std::string_view lang_or_locale) {
+  if (lang_or_locale.size() >= 2U && (lang_or_locale[0] == 'i' || lang_or_locale[0] == 'I') &&
+      (lang_or_locale[1] == 't' || lang_or_locale[1] == 'T')) {
+    return "it";
+  }
+  return "en";
 }
 
-std::filesystem::path resolve_whisper_model_path(const std::filesystem::path& override_path) {
+std::filesystem::path resolve_whisper_base_model_path(const std::filesystem::path& override_path) {
   if (!override_path.empty()) {
     return override_path;
   }
@@ -164,6 +168,46 @@ std::filesystem::path resolve_whisper_model_path(const std::filesystem::path& ov
     return std::filesystem::current_path() / "models/ggml-base.en.bin";
   }
   return std::filesystem::path(DECKAVOX_DEFAULT_WHISPER_MODEL);
+}
+
+std::filesystem::path resolve_whisper_italian_model_path() {
+  if (const char* env_m = std::getenv("DECKAVOX_WHISPER_MODEL_IT");
+      env_m != nullptr && env_m[0] != '\0' && std::filesystem::exists(env_m)) {
+    return std::filesystem::path(env_m);
+  }
+  if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
+    const std::filesystem::path app_sup =
+        std::filesystem::path(home) /
+        "Library/Application Support/Deckavox/models/ggml-small-q5_1.bin";
+    if (std::filesystem::exists(app_sup)) {
+      return app_sup;
+    }
+  }
+  if (std::filesystem::exists("models/ggml-small-q5_1.bin")) {
+    return std::filesystem::current_path() / "models/ggml-small-q5_1.bin";
+  }
+  return {};
+}
+
+bool is_italian_model_installed() {
+  const std::filesystem::path p = resolve_whisper_italian_model_path();
+  if (p.empty()) {
+    return false;
+  }
+  std::error_code ec;
+  const auto sz = std::filesystem::file_size(p, ec);
+  return !ec && sz >= 50U * 1024U * 1024U;
+}
+
+std::filesystem::path resolve_whisper_model_path(const std::filesystem::path& override_path,
+                                                 std::string_view lang = "en") {
+  if (!override_path.empty()) {
+    return override_path;
+  }
+  if (normalize_ui_language(lang) == "it" && is_italian_model_installed()) {
+    return resolve_whisper_italian_model_path();
+  }
+  return resolve_whisper_base_model_path({});
 }
 
 std::string serialize_diagnostics_json(
@@ -662,7 +706,25 @@ int run_live_microphone_on_deck(deckavox::deck::Deck deck,
   deckavox::state::PresentationStateMachine fsm;
   deckavox::asr::IncrementalTranscriptBuffer transcript_buf(8U, 20U);
 
-  const std::filesystem::path whisper_model = resolve_whisper_model_path(whisper_model_override);
+  // Load persistent VoiceProfile BEFORE initializing Whisper so we boot directly into the
+  // user's preferred language model without ever loading two Whisper models into RAM.
+  const std::filesystem::path voice_profile_path =
+      deckavox::nlp::VoiceProfile::default_profile_path();
+  deckavox::nlp::VoiceProfile voice_profile;
+  (void)voice_profile.load(voice_profile_path);
+
+  std::string requested_lang =
+      locale_id.empty() ? voice_profile.preferred_language() : normalize_ui_language(locale_id);
+  if (requested_lang == "it" && whisper_model_override.empty() && !is_italian_model_installed()) {
+    if (!locale_id.empty()) {
+      std::cerr << "WHISPER WARNING: ggml-small-q5_1.bin not found; falling back to English "
+                   "(ggml-base.bin). Run scripts/setup_whisper_m2.sh --with-it or download in-app.\n";
+    }
+    requested_lang = "en";
+  }
+
+  const std::filesystem::path whisper_model =
+      resolve_whisper_model_path(whisper_model_override, requested_lang);
   const bool want_whisper =
       (asr_choice == "whisper") ||
       (asr_choice == "auto" && deckavox::asr::WhisperStreamingAsr::is_backend_compiled() &&
@@ -675,11 +737,13 @@ int run_live_microphone_on_deck(deckavox::deck::Deck deck,
   std::string asr_short_label;
   std::string asr_backend = "none";
   std::string asr_error;
+  std::string active_model_name;
 
   if (want_whisper) {
     std::cout << "Loading Whisper GGML model onto Apple Silicon Metal GPU ("
-              << whisper_model.filename().string() << ")..." << std::flush;
-    whisper_asr = std::make_unique<deckavox::asr::WhisperStreamingAsr>(whisper_model, locale_id,
+              << whisper_model.filename().string() << ", lang=" << requested_lang << ")..."
+              << std::flush;
+    whisper_asr = std::make_unique<deckavox::asr::WhisperStreamingAsr>(whisper_model, requested_lang,
                                                                        /*use_gpu=*/true);
     const std::string w_err = whisper_asr->start();
     if (!w_err.empty()) {
@@ -692,15 +756,16 @@ int run_live_microphone_on_deck(deckavox::deck::Deck deck,
       std::cout << " ready.\n";
       asr = whisper_asr.get();
       asr_backend = "whisper";
-      asr_banner = "WHISPER METAL GPU | " + whisper_asr->language() + " | " +
-                   whisper_model.filename().string();
+      active_model_name = whisper_model.filename().string();
+      asr_banner = "WHISPER METAL GPU | " + whisper_asr->language() + " | " + active_model_name;
       asr_short_label = "WHISPER METAL";
     }
   }
 
   if (asr == nullptr && (asr_choice == "apple" || asr_choice == "auto")) {
+    const std::string apple_loc = (requested_lang == "it") ? "it-IT" : "en-US";
     apple_asr =
-        std::make_unique<deckavox::asr::AppleSpeechAsr>(locale_id, /*require_on_device=*/true);
+        std::make_unique<deckavox::asr::AppleSpeechAsr>(apple_loc, /*require_on_device=*/true);
     const std::string a_err = apple_asr->start();
     if (!a_err.empty()) {
       std::cerr << "ASR WARNING: " << a_err
@@ -731,11 +796,6 @@ int run_live_microphone_on_deck(deckavox::deck::Deck deck,
       apple_asr->stop();
     }
   };
-
-  // Persistent cross-deck personal pronunciation profile + acoustic Voiceprint Speaker Lock.
-  const std::filesystem::path voice_profile_path = deckavox::nlp::VoiceProfile::default_profile_path();
-  deckavox::nlp::VoiceProfile voice_profile;
-  (void)voice_profile.load(voice_profile_path);
 
   deckavox::audio::SpeakerVerifier speaker_verifier;
   if (voice_profile.has_voiceprint()) {
@@ -874,16 +934,18 @@ int run_live_microphone_on_deck(deckavox::deck::Deck deck,
   std::size_t noise_rms_samples = 0U;
   float noise_rms_peak = 0.0F;
 
-  std::string active_language = whisper_asr
-                                    ? whisper_asr->language()
-                                    : (apple_asr ? apple_asr->locale_id() : std::string("off"));
+  std::string active_language =
+      whisper_asr ? normalize_ui_language(whisper_asr->language())
+                  : (apple_asr ? normalize_ui_language(apple_asr->locale_id()) : std::string("off"));
   std::string language_error;
+  bool is_switching_model = false;
 
   auto build_audio_devices_payload = [&](bool as_ws_event) -> std::string {
     const auto devs = deckavox::audio::CoreAudioCapture::list_input_devices();
     const float gate_rms =
         whisper_asr ? whisper_asr->voice_rms_threshold() : vad.rms_threshold();
     const bool lang_switch_ok = (whisper_asr != nullptr || apple_asr != nullptr);
+    const bool it_installed = is_italian_model_installed();
     std::ostringstream oss;
     oss << "{\"v\":1,\"ok\":true";
     if (as_ws_event) {
@@ -894,8 +956,11 @@ int run_live_microphone_on_deck(deckavox::deck::Deck deck,
         << "\",\"asr_available\":" << (asr != nullptr ? "true" : "false") << ",\"asr_backend\":\""
         << deckavox::ipc::json_escape(asr_backend) << "\",\"asr_label\":\""
         << deckavox::ipc::json_escape(asr_short_label) << "\",\"asr_error\":\""
-        << deckavox::ipc::json_escape(asr_error)
-        << "\",\"language_switch_supported\":" << (lang_switch_ok ? "true" : "false")
+        << deckavox::ipc::json_escape(asr_error) << "\",\"active_model\":\""
+        << deckavox::ipc::json_escape(active_model_name)
+        << "\",\"italian_model_installed\":" << (it_installed ? "true" : "false")
+        << ",\"is_switching_model\":" << (is_switching_model ? "true" : "false")
+        << ",\"language_switch_supported\":" << (lang_switch_ok ? "true" : "false")
         << ",\"language_error\":\"" << deckavox::ipc::json_escape(language_error)
         << "\",\"active_language\":\"" << deckavox::ipc::json_escape(active_language)
         << "\",\"active_uid\":\"" << deckavox::ipc::json_escape(mic.active_device_uid())
@@ -976,21 +1041,47 @@ int run_live_microphone_on_deck(deckavox::deck::Deck deck,
                                               navigator.is_armed_for_next(now_ms)));
     } else if (cmd.type == "set_language") {
       language_error.clear();
+      const std::string target_lang = normalize_ui_language(cmd.language);
       if (whisper_asr) {
-        whisper_asr->set_language(cmd.language);
-        active_language = whisper_asr->language();
-        asr->reset();
-        transcript_buf.clear();
+        if (target_lang == "it" && whisper_model_override.empty() &&
+            !is_italian_model_installed()) {
+          language_error =
+              "Italian model (ggml-small-q5_1.bin) is not installed yet. Download it first.";
+        } else {
+          const std::filesystem::path target_model =
+              resolve_whisper_model_path(whisper_model_override, target_lang);
+          is_switching_model = true;
+          bridge.broadcast_json(build_audio_devices_payload(true));
+          bridge.poll_once(0);
+
+          const std::string swap_err = whisper_asr->reload_model(target_model, target_lang);
+          is_switching_model = false;
+          active_language = normalize_ui_language(whisper_asr->language());
+          active_model_name = whisper_asr->model_path().filename().string();
+          if (!swap_err.empty()) {
+            language_error = swap_err;
+          } else {
+            whisper_asr->set_slide_hotwords(build_slide_contextual_hotwords(deck.slides[slide_idx]));
+            transcript_buf.clear();
+            voice_profile.set_preferred_language(active_language);
+            (void)voice_profile.save(voice_profile_path);
+          }
+        }
       } else if (apple_asr) {
-        language_error = apple_asr->set_language(cmd.language);
-        active_language = apple_asr->locale_id();
+        language_error = apple_asr->set_language(target_lang == "it" ? "it-IT" : "en-US");
+        active_language = normalize_ui_language(apple_asr->locale_id());
         transcript_buf.clear();
+        if (language_error.empty()) {
+          voice_profile.set_preferred_language(active_language);
+          (void)voice_profile.save(voice_profile_path);
+        }
       } else {
         language_error = "Speech engine is offline (manual keyboard mode).";
       }
       bridge.broadcast_json(build_audio_devices_payload(true));
       std::cout << "\r                                                                              \r"
                 << "[ASR LANGUAGE] Active: " << active_language
+                << (active_model_name.empty() ? "" : (" (" + active_model_name + ")"))
                 << (language_error.empty() ? "" : (" (warn: " + language_error + ")")) << "\n"
                 << std::flush;
     } else if (cmd.type == "select_audio_device") {
@@ -1397,7 +1488,8 @@ int run_e2e_latency_benchmark(const deckavox::deck::Deck& deck,
     std::cerr << "BENCH ERROR: pass one or more 16 kHz mono WAV utterance files.\n";
     return 2;
   }
-  const std::filesystem::path model_path = resolve_whisper_model_path(whisper_model_override);
+  const std::filesystem::path model_path =
+      resolve_whisper_model_path(whisper_model_override, locale_id);
   deckavox::asr::WhisperStreamingAsr whisper(model_path, locale_id, /*use_gpu=*/true);
   const std::string err = whisper.start();
   if (!err.empty()) {
@@ -1640,14 +1732,12 @@ int main(int argc, char** argv) {
   }
 #ifdef __APPLE__
   if (mode == "--live") {
-    const std::string loc =
-        locale_override.empty() ? default_locale_for_deck(*loaded.deck) : locale_override;
-    return run_live_microphone_on_deck(*loaded.deck, deck_path, loc, port, asr_choice,
+    return run_live_microphone_on_deck(*loaded.deck, deck_path, locale_override, port, asr_choice,
                                        whisper_model_override, initial_slide_id);
   }
   if (mode == "--bench-e2e") {
     const std::string loc =
-        locale_override.empty() ? default_locale_for_deck(*loaded.deck) : locale_override;
+        locale_override.empty() ? std::string("en") : normalize_ui_language(locale_override);
     return run_e2e_latency_benchmark(*loaded.deck, bench_wavs, loc, whisper_model_override);
   }
 #endif

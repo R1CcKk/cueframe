@@ -126,14 +126,35 @@ std::string sanitize_whisper_text(std::string_view raw) {
   return out;
 }
 
-// Filters Whisper's well-known YouTube-outro silence hallucinations ("Thank you.", "Thanks for
-// watching.", "You", "Bye.", "Grazie.") when they constitute the entire decoded utterance.
+char fold_latin1_utf8(unsigned char b1) noexcept {
+  if ((b1 >= 0x80U && b1 <= 0x85U) || (b1 >= 0xA0U && b1 <= 0xA5U)) return 'a';
+  if ((b1 >= 0x88U && b1 <= 0x8BU) || (b1 >= 0xA8U && b1 <= 0xABU)) return 'e';
+  if ((b1 >= 0x8CU && b1 <= 0x8FU) || (b1 >= 0xACU && b1 <= 0xAFU)) return 'i';
+  if ((b1 >= 0x92U && b1 <= 0x96U) || (b1 >= 0xB2U && b1 <= 0xB6U)) return 'o';
+  if ((b1 >= 0x99U && b1 <= 0x9CU) || (b1 >= 0xB9U && b1 <= 0xBCU)) return 'u';
+  if (b1 == 0x87U || b1 == 0xA7U) return 'c';
+  if (b1 == 0x91U || b1 == 0xB1U) return 'n';
+  return '\0';
+}
+
+// Filters Whisper's well-known EN/IT YouTube-outro silence hallucinations ("Thank you.",
+// "Thanks for watching.", "Grazie per la visione.", "Sottotitoli...") when they constitute
+// the entire decoded utterance.
 bool is_whisper_silence_hallucination(std::string_view text) {
   std::string norm;
   norm.reserve(text.size());
   bool prev_space = true;
-  for (const char c : text) {
-    const auto uc = static_cast<unsigned char>(c);
+  for (std::size_t i = 0U; i < text.size(); ++i) {
+    const auto uc = static_cast<unsigned char>(text[i]);
+    if (uc == 0xC3U && (i + 1U) < text.size()) {
+      const char folded = fold_latin1_utf8(static_cast<unsigned char>(text[i + 1U]));
+      if (folded != '\0') {
+        norm.push_back(folded);
+        prev_space = false;
+        ++i;
+        continue;
+      }
+    }
     if (std::isalnum(uc) != 0) {
       norm.push_back(static_cast<char>(std::tolower(uc)));
       prev_space = false;
@@ -168,7 +189,25 @@ bool is_whisper_silence_hallucination(std::string_view text) {
       "grazie mille",
       "grazie a tutti",
       "grazie per la visione",
+      "grazie per aver guardato",
+      "grazie per averci seguito",
+      "grazie per l ascolto",
+      "grazie dell ascolto",
+      "grazie per l attenzione",
+      "grazie dell attenzione",
       "arrivederci",
+      "a presto",
+      "alla prossima",
+      "ci vediamo al prossimo video",
+      "ci vediamo presto",
+      "buona giornata",
+      "iscriviti",
+      "iscriviti al canale",
+      "iscrivetevi",
+      "iscrivetevi al canale",
+      "metti mi piace",
+      "musica",
+      "applausi",
   };
   for (const std::string_view h : kHallucinations) {
     if (norm == h) {
@@ -250,6 +289,8 @@ struct WhisperStreamingAsr::Impl {
     if (!prompt.empty()) {
       if (lang == "en") {
         effective_prompt = "Engineering presentation terms: " + prompt;
+      } else if (lang == "it") {
+        effective_prompt = "Termini della presentazione: " + prompt;
       } else {
         effective_prompt = prompt;
       }
@@ -613,6 +654,57 @@ std::string WhisperStreamingAsr::transcribe_buffer_sync(std::span<const float> p
   }
   return impl_->run_whisper_decode(pcm_16khz, prompt_copy, lang_copy);
 #endif
+}
+
+bool WhisperStreamingAsr::is_silence_hallucination(std::string_view text) {
+  return is_whisper_silence_hallucination(text);
+}
+
+std::string WhisperStreamingAsr::reload_model(std::filesystem::path new_model_path,
+                                              std::string_view new_language) {
+  const std::string norm_lang = normalize_whisper_lang(new_language);
+  std::error_code ec;
+  if (!std::filesystem::exists(new_model_path, ec)) {
+    return "Whisper model file not found: " + new_model_path.string();
+  }
+
+  const bool was_running = is_running();
+  if (was_running && new_model_path == impl_->model_path) {
+    set_language(norm_lang);
+    reset();
+    return {};
+  }
+
+  const std::filesystem::path prev_path = impl_->model_path;
+  const std::string prev_lang = impl_->language;
+
+  // Strictly unload the active GGML model (whisper_free) BEFORE initializing the replacement
+  // so an 8 GB Apple Silicon Mac never holds two Whisper models in unified memory at once.
+  stop();
+  {
+    std::lock_guard<std::mutex> lock(impl_->mtx);
+    ++impl_->reset_generation;
+    impl_->pre_roll.clear();
+    impl_->audio_window.clear();
+    impl_->pending_tokens.clear();
+    impl_->last_emitted_text.clear();
+    impl_->voice_onset_streak = 0;
+    impl_->speech_active = false;
+    impl_->dirty = false;
+    impl_->model_path = std::move(new_model_path);
+    impl_->language = norm_lang;
+  }
+
+  const std::string err = start();
+  if (!err.empty() && was_running && std::filesystem::exists(prev_path, ec)) {
+    {
+      std::lock_guard<std::mutex> lock(impl_->mtx);
+      impl_->model_path = prev_path;
+      impl_->language = prev_lang;
+    }
+    (void)start();
+  }
+  return err;
 }
 
 bool WhisperStreamingAsr::is_running() const noexcept {

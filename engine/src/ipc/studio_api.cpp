@@ -147,6 +147,7 @@ std::string build_projects_list_json(const std::filesystem::path& root_dir,
     std::string filename;
     std::string title;
     std::string first_slide_title;
+    std::string language{"en"};
     std::string preview_kind{"code"}; // "pdf", "chart", "code"
     std::size_t slide_count{0U};
     std::size_t target_count{0U};
@@ -189,6 +190,13 @@ std::string build_projects_list_json(const std::filesystem::path& root_dir,
       }
       if (parsed.ok()) {
         item.title = parsed.deck->title;
+        if (parsed.deck->language == deck::DeckLanguage::kItalian) {
+          item.language = "it";
+        } else if (parsed.deck->language == deck::DeckLanguage::kMixed) {
+          item.language = "mixed";
+        } else {
+          item.language = "en";
+        }
         item.slide_count = parsed.deck->slides.size();
         if (!parsed.deck->slides.empty()) {
           item.first_slide_title = parsed.deck->slides.front().title;
@@ -249,8 +257,9 @@ std::string build_projects_list_json(const std::filesystem::path& root_dir,
     const auto& it = items[i];
     oss << "{\"filename\":\"" << json_escape(it.filename) << "\",\"title\":\""
         << json_escape(it.title) << "\",\"first_slide_title\":\""
-        << json_escape(it.first_slide_title) << "\",\"preview_kind\":\""
-        << json_escape(it.preview_kind) << "\",\"slide_count\":" << it.slide_count
+        << json_escape(it.first_slide_title) << "\",\"language\":\"" << json_escape(it.language)
+        << "\",\"preview_kind\":\"" << json_escape(it.preview_kind)
+        << "\",\"slide_count\":" << it.slide_count
         << ",\"target_count\":" << it.target_count << ",\"preview_asset\":\""
         << json_escape(it.preview_asset) << "\",\"preview_page\":" << it.preview_page
         << ",\"is_portable\":" << (it.is_portable ? "true" : "false")

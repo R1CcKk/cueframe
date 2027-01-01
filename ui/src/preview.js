@@ -1553,7 +1553,418 @@ const settingsNoiseGateLabelEl = document.getElementById("settings-noise-gate-la
 const settingsAutoAdvanceBtnEl = document.getElementById("settings-auto-advance-toggle");
 const settingsThemeBtnEl = document.getElementById("settings-theme-toggle");
 const settingsWorkspacePathEl = document.getElementById("settings-workspace-path");
+const audioLangEnBtnEl = document.getElementById("audio-lang-en");
+const audioLangItBtnEl = document.getElementById("audio-lang-it");
+const audioItModelBoxEl = document.getElementById("audio-it-model-box");
+const audioItModelStatusEl = document.getElementById("audio-it-model-status");
+const audioItModelProgressEl = document.getElementById("audio-it-model-progress");
+const audioItDownloadBtnEl = document.getElementById("btn-audio-it-download");
+const audioItCancelBtnEl = document.getElementById("btn-audio-it-cancel");
+const audioPopHintEl = document.getElementById("audio-pop-hint");
+const settingsLangEnBtnEl = document.getElementById("settings-lang-en");
+const settingsLangItBtnEl = document.getElementById("settings-lang-it");
+const settingsItModelStatusEl = document.getElementById("settings-it-model-status");
+const settingsItModelProgressEl = document.getElementById("settings-it-model-progress");
+const settingsItDownloadBtnEl = document.getElementById("btn-settings-it-download");
+const settingsItCancelBtnEl = document.getElementById("btn-settings-it-cancel");
+const settingsItRemoveBtnEl = document.getElementById("btn-settings-it-remove");
+const hubItBannerEl = document.getElementById("hub-it-pack-banner");
+const hubItTitleEl = document.getElementById("hub-it-pack-title");
+const hubItSubEl = document.getElementById("hub-it-pack-sub");
+const hubItProgressEl = document.getElementById("hub-it-pack-progress");
+const hubItDownloadBtnEl = document.getElementById("btn-hub-it-download");
+const hubItCancelBtnEl = document.getElementById("btn-hub-it-cancel");
+const hubItDismissBtnEl = document.getElementById("btn-hub-it-dismiss");
+const guideSubtitleEl = document.getElementById("guide-subtitle");
+const guideVoiceCardTitleEl = document.getElementById("guide-voice-card-title");
+const guideVoiceCommandsListEl = document.getElementById("guide-voice-commands-list");
 let cachedHubProjectsData = null;
+
+const IT_BANNER_DISMISSED_KEY = "deckavox_it_banner_dismissed";
+let isSwitchingModel = false;
+let activeWhisperModelName = "";
+let lastLanguageError = "";
+let showAudioItPrompt = false;
+let pendingSwitchToItalianAfterDownload = false;
+let pendingDeleteItalianAfterEnSwap = false;
+let italianModelState = {
+  status: "not_installed",
+  installed: false,
+  progress: 0,
+  bytes_written: 0,
+  total_bytes: 190085487,
+  error: "",
+};
+
+const VOICE_GUIDE_COMMANDS = {
+  en: {
+    subtitle: "Hands-free presentation commands (English) and presenter keys",
+    cardTitle: "Hands-Free Voice Commands (English)",
+    hintPrefix: "Voice (EN): ",
+    hintCmds: ['"go to page N"', '"next slide"', '"moving on"', '"go back"'],
+    hintKeysLabel: " · Keys: ",
+    hintKeysVal: "G + N + Enter",
+    rows: [
+      { cmd: '"go to page 4" / "slide 4"', desc: "Jump directly to any slide number" },
+      { cmd: '"back to roofline" / "jump to …"', desc: "Q&A topic jump across all slides" },
+      { cmd: '"moving on" / "let\'s move on"', desc: "Advance naturally once slide is READY" },
+      { cmd: '"next slide" / "skip this"', desc: "Time-crunch skip even before finishing cues" },
+      { cmd: '"go back" / "previous slide"', desc: "Undo and return to previous slide" },
+    ],
+  },
+  it: {
+    subtitle: "Comandi vocali hands-free (Italiano) e scorciatoie da tastiera",
+    cardTitle: "Comandi Vocali Hands-Free (Italiano)",
+    hintPrefix: "Voce (IT): ",
+    hintCmds: ['"vai a pagina N"', '"prossima slide"', '"andiamo avanti"', '"torna indietro"'],
+    hintKeysLabel: " · Tasti: ",
+    hintKeysVal: "G + N + Invio",
+    rows: [
+      { cmd: '"vai a pagina 4" / "slide 4"', desc: "Salta direttamente al numero di slide" },
+      { cmd: '"torna a roofline" / "andiamo alla …"', desc: "Salto Q&A per argomento in tutto il deck" },
+      { cmd: '"andiamo avanti" / "passiamo oltre"', desc: "Avanza in modo naturale quando la slide è READY" },
+      { cmd: '"prossima slide" / "saltiamo questa"', desc: "Passa subito alla prossima anche prima di finire i cue" },
+      { cmd: '"torna indietro" / "slide precedente"', desc: "Torna alla slide precedente" },
+    ],
+  },
+};
+
+function getNativeDeckavoxHost() {
+  return window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.deckavoxHost
+    ? window.webkit.messageHandlers.deckavoxHost
+    : null;
+}
+
+function isHubItBannerDismissed() {
+  try {
+    return localStorage.getItem(IT_BANNER_DISMISSED_KEY) === "1";
+  } catch (_) {
+    return false;
+  }
+}
+
+function formatMb(bytes) {
+  const mb = (Number(bytes) || 0) / (1024 * 1024);
+  return `${mb.toFixed(0)} MB`;
+}
+
+function renderVoiceCommandsGuide() {
+  const langKey = activeEngineLanguage === "it" ? "it" : "en";
+  const copy = VOICE_GUIDE_COMMANDS[langKey];
+  if (guideSubtitleEl) guideSubtitleEl.textContent = copy.subtitle;
+  if (guideVoiceCardTitleEl) guideVoiceCardTitleEl.textContent = copy.cardTitle;
+  if (guideVoiceCommandsListEl) {
+    guideVoiceCommandsListEl.textContent = "";
+    copy.rows.forEach((r) => {
+      const row = document.createElement("div");
+      row.className = "guide-row";
+      const cmd = document.createElement("span");
+      cmd.className = "guide-cmd mono";
+      cmd.textContent = r.cmd;
+      const desc = document.createElement("span");
+      desc.className = "guide-desc";
+      desc.textContent = r.desc;
+      row.appendChild(cmd);
+      row.appendChild(desc);
+      guideVoiceCommandsListEl.appendChild(row);
+    });
+  }
+  if (audioPopHintEl) {
+    audioPopHintEl.textContent = "";
+    audioPopHintEl.appendChild(document.createTextNode(copy.hintPrefix));
+    copy.hintCmds.forEach((c, idx) => {
+      if (idx > 0) audioPopHintEl.appendChild(document.createTextNode(" · "));
+      const strong = document.createElement("strong");
+      strong.textContent = c;
+      audioPopHintEl.appendChild(strong);
+    });
+    audioPopHintEl.appendChild(document.createTextNode(copy.hintKeysLabel));
+    const keyStrong = document.createElement("strong");
+    keyStrong.textContent = copy.hintKeysVal;
+    audioPopHintEl.appendChild(keyStrong);
+  }
+}
+
+function renderLanguageAndItalianPackUi() {
+  const isItActive = activeEngineLanguage === "it";
+  const st = italianModelState.status || (italianModelState.installed ? "ready" : "not_installed");
+  const isDownloading = st === "downloading";
+  const isVerifying = st === "verifying";
+  const isBusy = isDownloading || isVerifying || isSwitchingModel;
+  const pct = Math.round(Math.max(0, Math.min(1, Number(italianModelState.progress) || 0)) * 100);
+  const bytesDone = formatMb(italianModelState.bytes_written);
+  const bytesTot = formatMb(italianModelState.total_bytes || 190085487);
+
+  [
+    [audioLangEnBtnEl, !isItActive],
+    [audioLangItBtnEl, isItActive],
+    [settingsLangEnBtnEl, !isItActive],
+    [settingsLangItBtnEl, isItActive],
+  ].forEach(([btn, active]) => {
+    if (!btn) return;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+    btn.disabled = isSwitchingModel;
+  });
+
+  // 1. Audio popover inline Italian model status/download strip
+  const showAudioBox =
+    isDownloading ||
+    isVerifying ||
+    isSwitchingModel ||
+    st === "error" ||
+    Boolean(lastLanguageError) ||
+    (showAudioItPrompt && !italianModelState.installed);
+  if (audioItModelBoxEl) {
+    audioItModelBoxEl.classList.toggle("is-hidden", !showAudioBox);
+  }
+  if (audioItModelStatusEl) {
+    const isErr = st === "error" || Boolean(lastLanguageError);
+    audioItModelStatusEl.classList.toggle("is-error", isErr);
+    if (isSwitchingModel) {
+      audioItModelStatusEl.textContent = "Swapping Whisper model in RAM…";
+    } else if (isDownloading) {
+      audioItModelStatusEl.textContent = `Downloading Italian model… ${pct}% (${bytesDone} / ${bytesTot})`;
+    } else if (isVerifying) {
+      audioItModelStatusEl.textContent = "Verifying SHA-256 checksum…";
+    } else if (st === "error" && italianModelState.error) {
+      audioItModelStatusEl.textContent = italianModelState.error;
+    } else if (lastLanguageError) {
+      audioItModelStatusEl.textContent = lastLanguageError;
+    } else {
+      audioItModelStatusEl.textContent =
+        "Italiano requires Whisper Small Q5 (~190 MB, one-time local download).";
+    }
+  }
+  if (audioItModelProgressEl) {
+    audioItModelProgressEl.classList.toggle("is-hidden", !isDownloading && !isVerifying);
+    audioItModelProgressEl.value = isVerifying ? 100 : pct;
+  }
+  if (audioItDownloadBtnEl) {
+    audioItDownloadBtnEl.classList.toggle(
+      "is-hidden",
+      italianModelState.installed || isDownloading || isVerifying || isSwitchingModel
+    );
+  }
+  if (audioItCancelBtnEl) {
+    audioItCancelBtnEl.classList.toggle("is-hidden", !isDownloading);
+  }
+
+  // 2. Settings Italian Voice Pack row
+  if (settingsItModelStatusEl) {
+    settingsItModelStatusEl.classList.toggle("is-error", st === "error");
+    if (isSwitchingModel) {
+      settingsItModelStatusEl.textContent = "Swapping Whisper model in RAM (1 model resident)…";
+    } else if (isDownloading) {
+      settingsItModelStatusEl.textContent = `Downloading… ${pct}% (${bytesDone} / ${bytesTot})`;
+    } else if (isVerifying) {
+      settingsItModelStatusEl.textContent = "Verifying SHA-256 checksum…";
+    } else if (st === "error" && italianModelState.error) {
+      settingsItModelStatusEl.textContent = italianModelState.error;
+    } else if (italianModelState.installed) {
+      settingsItModelStatusEl.textContent = isItActive
+        ? "Installed · 190 MB (Active in Metal RAM)"
+        : "Installed · 190 MB (Ready to switch)";
+    } else {
+      settingsItModelStatusEl.textContent = "Not installed · ~190 MB one-time download";
+    }
+  }
+  if (settingsItModelProgressEl) {
+    settingsItModelProgressEl.classList.toggle("is-hidden", !isDownloading && !isVerifying);
+    settingsItModelProgressEl.value = isVerifying ? 100 : pct;
+  }
+  if (settingsItDownloadBtnEl) {
+    settingsItDownloadBtnEl.classList.toggle(
+      "is-hidden",
+      italianModelState.installed || isDownloading || isVerifying
+    );
+    settingsItDownloadBtnEl.disabled = isBusy;
+  }
+  if (settingsItCancelBtnEl) {
+    settingsItCancelBtnEl.classList.toggle("is-hidden", !isDownloading);
+  }
+  if (settingsItRemoveBtnEl) {
+    settingsItRemoveBtnEl.classList.toggle(
+      "is-hidden",
+      !italianModelState.installed || isDownloading || isVerifying || !getNativeDeckavoxHost()
+    );
+    settingsItRemoveBtnEl.disabled = isSwitchingModel;
+  }
+
+  // 3. Project Hub first-launch Italian pack banner (hidden once installed or dismissed)
+  const showHubBanner =
+    isDownloading ||
+    isVerifying ||
+    (!italianModelState.installed && !isHubItBannerDismissed());
+  if (hubItBannerEl) {
+    hubItBannerEl.classList.toggle("is-hidden", !showHubBanner);
+  }
+  if (hubItTitleEl) {
+    if (isDownloading) {
+      hubItTitleEl.textContent = `Downloading Italian Voice Pack… ${pct}%`;
+    } else if (isVerifying) {
+      hubItTitleEl.textContent = "Verifying Italian Voice Pack (SHA-256)…";
+    } else {
+      hubItTitleEl.textContent = "Voice Language: English (default) — Need Italian?";
+    }
+  }
+  if (hubItSubEl) {
+    hubItSubEl.classList.toggle("is-error", st === "error");
+    if (isDownloading) {
+      hubItSubEl.textContent = `${bytesDone} / ${bytesTot} saved to ~/Library/Application Support/Deckavox/models/`;
+    } else if (isVerifying) {
+      hubItSubEl.textContent = "Checking official ggml-small-q5_1.bin integrity before activating Italiano…";
+    } else if (st === "error" && italianModelState.error) {
+      hubItSubEl.textContent = italianModelState.error;
+    } else {
+      hubItSubEl.textContent =
+        "Download the local Whisper Small Q5 pack (~190 MB, SHA-256 verified) to present and test in Italian offline.";
+    }
+  }
+  if (hubItProgressEl) {
+    hubItProgressEl.classList.toggle("is-hidden", !isDownloading && !isVerifying);
+    hubItProgressEl.value = isVerifying ? 100 : pct;
+  }
+  if (hubItDownloadBtnEl) {
+    hubItDownloadBtnEl.classList.toggle("is-hidden", isDownloading || isVerifying);
+  }
+  if (hubItCancelBtnEl) {
+    hubItCancelBtnEl.classList.toggle("is-hidden", !isDownloading);
+  }
+  if (hubItDismissBtnEl) {
+    hubItDismissBtnEl.classList.toggle("is-hidden", isDownloading || isVerifying);
+  }
+
+  renderVoiceCommandsGuide();
+}
+
+function triggerItalianModelDownload() {
+  lastLanguageError = "";
+  pendingSwitchToItalianAfterDownload = true;
+  const host = getNativeDeckavoxHost();
+  if (host) {
+    try {
+      host.postMessage({ action: "download_italian_model" });
+      return;
+    } catch (_) {}
+  }
+  // Standalone browser / CLI fallback without native Deckavox.app host
+  pendingSwitchToItalianAfterDownload = false;
+  italianModelState = {
+    ...italianModelState,
+    status: "error",
+    error:
+      "In CLI mode, run 'bash scripts/setup_whisper_m2.sh --with-it' in Terminal, then select Italiano.",
+  };
+  renderLanguageAndItalianPackUi();
+}
+
+function cancelItalianModelDownload() {
+  pendingSwitchToItalianAfterDownload = false;
+  const host = getNativeDeckavoxHost();
+  if (host) {
+    try {
+      host.postMessage({ action: "cancel_italian_model_download" });
+    } catch (_) {}
+  }
+}
+
+function requestVoiceLanguageSwitch(lang) {
+  const norm = lang === "it" ? "it" : "en";
+  lastLanguageError = "";
+  if (norm === "en") {
+    showAudioItPrompt = false;
+    pendingSwitchToItalianAfterDownload = false;
+    if (activeEngineLanguage !== "en") {
+      sendCommand({ type: "set_language", language: "en" });
+    }
+    renderLanguageAndItalianPackUi();
+    return;
+  }
+  if (!italianModelState.installed) {
+    showAudioItPrompt = true;
+    renderLanguageAndItalianPackUi();
+    return;
+  }
+  showAudioItPrompt = false;
+  if (activeEngineLanguage !== "it") {
+    sendCommand({ type: "set_language", language: "it" });
+  }
+  renderLanguageAndItalianPackUi();
+}
+
+function applyItalianModelStatusFromHost(info) {
+  if (!info || typeof info !== "object") return;
+  const prevStatus = italianModelState.status;
+  italianModelState = {
+    ...italianModelState,
+    ...info,
+    installed: Boolean(info.installed || info.status === "ready"),
+  };
+  if (italianModelState.installed && italianModelState.status === "ready") {
+    showAudioItPrompt = false;
+    if (
+      pendingSwitchToItalianAfterDownload ||
+      prevStatus === "verifying" ||
+      prevStatus === "downloading"
+    ) {
+      pendingSwitchToItalianAfterDownload = false;
+      if (isConnected && activeEngineLanguage !== "it") {
+        sendCommand({ type: "set_language", language: "it" });
+      }
+      if (isConnected && document.body.classList.contains("is-hub-open")) {
+        fetch("/api/projects", {
+          method: "POST",
+          headers: { "X-Deckavox-Token": sessionTokenValue },
+        })
+          .then((r) => r.json())
+          .then((data) => {
+            if (data && data.ok) renderHubProjects(data);
+          })
+          .catch(() => {});
+      }
+    }
+  }
+  renderLanguageAndItalianPackUi();
+}
+
+[audioLangEnBtnEl, settingsLangEnBtnEl].forEach((btn) => {
+  if (btn) btn.addEventListener("click", () => requestVoiceLanguageSwitch("en"));
+});
+[audioLangItBtnEl, settingsLangItBtnEl].forEach((btn) => {
+  if (btn) btn.addEventListener("click", () => requestVoiceLanguageSwitch("it"));
+});
+[audioItDownloadBtnEl, settingsItDownloadBtnEl, hubItDownloadBtnEl].forEach((btn) => {
+  if (btn) btn.addEventListener("click", triggerItalianModelDownload);
+});
+[audioItCancelBtnEl, settingsItCancelBtnEl, hubItCancelBtnEl].forEach((btn) => {
+  if (btn) btn.addEventListener("click", cancelItalianModelDownload);
+});
+if (hubItDismissBtnEl) {
+  hubItDismissBtnEl.addEventListener("click", () => {
+    try {
+      localStorage.setItem(IT_BANNER_DISMISSED_KEY, "1");
+    } catch (_) {}
+    renderLanguageAndItalianPackUi();
+  });
+}
+if (settingsItRemoveBtnEl) {
+  settingsItRemoveBtnEl.addEventListener("click", () => {
+    if (!window.confirm("Remove the Italian voice model (ggml-small-q5_1.bin, ~190 MB)?")) {
+      return;
+    }
+    const host = getNativeDeckavoxHost();
+    if (!host) return;
+    if (activeEngineLanguage === "it" && isConnected) {
+      pendingDeleteItalianAfterEnSwap = true;
+      sendCommand({ type: "set_language", language: "en" });
+    } else {
+      try {
+        host.postMessage({ action: "delete_italian_model" });
+      } catch (_) {}
+    }
+  });
+}
 
 function populateAudioSelect(selectEl, payload) {
   if (!selectEl || !payload || !Array.isArray(payload.devices)) return;
@@ -1580,17 +1991,48 @@ function renderAudioDevicesList(payload) {
   populateAudioSelect(audioDeviceSelectEl, payload);
   populateAudioSelect(settingsAudioSelectEl, payload);
   if (typeof payload.active_language === "string") {
-    activeEngineLanguage = payload.active_language || "en";
+    activeEngineLanguage = payload.active_language === "it" ? "it" : "en";
     if (rehearsalCtrl) rehearsalCtrl.setLanguageLabel(activeEngineLanguage);
   }
+  if (typeof payload.active_model === "string") {
+    activeWhisperModelName = payload.active_model;
+  }
+  if (typeof payload.is_switching_model === "boolean") {
+    isSwitchingModel = payload.is_switching_model;
+  }
+  if (typeof payload.language_error === "string") {
+    lastLanguageError = payload.language_error;
+  }
+  if (
+    typeof payload.italian_model_installed === "boolean" &&
+    italianModelState.status !== "downloading" &&
+    italianModelState.status !== "verifying"
+  ) {
+    italianModelState = {
+      ...italianModelState,
+      installed: payload.italian_model_installed,
+      status: payload.italian_model_installed ? "ready" : "not_installed",
+    };
+  }
+  if (pendingDeleteItalianAfterEnSwap && activeEngineLanguage === "en" && !isSwitchingModel) {
+    pendingDeleteItalianAfterEnSwap = false;
+    const host = getNativeDeckavoxHost();
+    if (host) {
+      try {
+        host.postMessage({ action: "delete_italian_model" });
+      } catch (_) {}
+    }
+  }
   if (settingsAsrEngineValEl && payload.asr_label) {
+    const modelSuffix = activeWhisperModelName ? ` · ${activeWhisperModelName}` : "";
     settingsAsrEngineValEl.textContent =
       payload.asr_backend === "whisper"
-        ? `Whisper.cpp · Apple Metal GPU (${activeEngineLanguage.toUpperCase()})`
+        ? `Whisper.cpp · Metal GPU · ${activeEngineLanguage.toUpperCase()}${modelSuffix}`
         : payload.asr_backend === "apple"
-          ? `Apple Neural Engine (${activeEngineLanguage})`
+          ? `Apple Neural Engine (${activeEngineLanguage.toUpperCase()})`
           : "Manual Mode (Voice Engine Offline)";
   }
+  renderLanguageAndItalianPackUi();
   if (audioMicWarnEl) {
     const micOff = payload.mic_available === false;
     const asrOff = payload.asr_available === false;
@@ -2021,6 +2463,13 @@ function renderHubProjects(data) {
       thumb.appendChild(img);
     } else {
       thumb.appendChild(buildVectorCover());
+    }
+    if (p.language) {
+      const langBadge = document.createElement("span");
+      const isItDeck = p.language === "it";
+      langBadge.className = isItDeck ? "hub-badge-lang is-it" : "hub-badge-lang";
+      langBadge.textContent = isItDeck ? "IT" : p.language === "mixed" ? "EN/IT" : "EN";
+      thumb.appendChild(langBadge);
     }
     if (p.is_portable) {
       const badge = document.createElement("span");
@@ -2790,9 +3239,10 @@ if (hubUpdateCardEl) {
 }
 
 rebuildSlideDom();
+renderLanguageAndItalianPackUi();
 initLiveBridge();
 
-// Ask native macOS shell for current version / update status on boot
+// Ask native macOS shell for current version / update status and Italian model pack status on boot
 if (
   window.webkit &&
   window.webkit.messageHandlers &&
@@ -2800,6 +3250,9 @@ if (
 ) {
   try {
     window.webkit.messageHandlers.deckavoxHost.postMessage({ action: "request_update_status" });
+    window.webkit.messageHandlers.deckavoxHost.postMessage({
+      action: "request_italian_model_status",
+    });
   } catch (_) {}
 }
 
@@ -2836,5 +3289,8 @@ window.DeckavoxAppBridge = {
   },
   setUpdateStatus(info) {
     renderAppUpdateStatus(info);
+  },
+  setItalianModelStatus(info) {
+    applyItalianModelStatusFromHost(info);
   },
 };

@@ -60,6 +60,7 @@ cp "${BUILD_DIR}/deckavox_cli" "${MACOS_DIR}/deckavox_cli"
 cp "${ROOT_DIR}/app/macos/Deckavox.icns" "${RES_DIR}/Deckavox.icns"
 ditto --norsrc "${ROOT_DIR}/ui" "${RES_DIR}/ui"
 cp "${ROOT_DIR}/examples/deckavox_showcase_demo.deck.json" "${RES_DIR}/examples/"
+cp "${ROOT_DIR}/examples/deckavox_showcase_demo_it.deck.json" "${RES_DIR}/examples/"
 ditto --norsrc "${ROOT_DIR}/examples/benchmarks" "${RES_DIR}/examples/benchmarks"
 ditto --norsrc "${ROOT_DIR}/examples/slides" "${RES_DIR}/examples/slides"
 

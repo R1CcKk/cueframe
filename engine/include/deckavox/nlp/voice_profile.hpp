@@ -46,6 +46,11 @@ public:
   void set_onboarding_completed(bool done) noexcept { onboarding_completed_ = done; }
   [[nodiscard]] bool onboarding_completed() const noexcept { return onboarding_completed_; }
 
+  void set_preferred_language(std::string_view lang);
+  [[nodiscard]] const std::string& preferred_language() const noexcept {
+    return preferred_language_;
+  }
+
   [[nodiscard]] std::string to_json(bool as_ws_event = false, bool is_enrolling = false,
                                     float enroll_progress = 0.0F, float last_similarity = 1.0F) const;
 
@@ -57,6 +62,7 @@ private:
   bool speaker_lock_enabled_{false};
   float speaker_threshold_{0.78F};
   bool onboarding_completed_{false};
+  std::string preferred_language_{"en"};
 };
 
 } // namespace deckavox::nlp

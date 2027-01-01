@@ -114,6 +114,22 @@ DECKAVOX_TEST(whisper_streaming_asr_lifecycle_and_offline_decode) {
   const std::string err = bad_asr.start();
   CF_REQUIRE(!err.empty());
   CF_REQUIRE(!bad_asr.is_running());
+  const std::string reload_err = bad_asr.reload_model("/tmp/still_nonexistent_small_q5.bin", "it");
+  CF_REQUIRE(!reload_err.empty());
+  CF_REQUIRE(!bad_asr.is_running());
+
+  // EN + IT anti-hallucination filter (with UTF-8 diacritic folding) catches silence outros
+  // while leaving real technical presentation phrases untouched.
+  CF_REQUIRE(deckavox::asr::WhisperStreamingAsr::is_silence_hallucination("Thank you for watching."));
+  CF_REQUIRE(deckavox::asr::WhisperStreamingAsr::is_silence_hallucination("Grazie per aver guardato!"));
+  CF_REQUIRE(deckavox::asr::WhisperStreamingAsr::is_silence_hallucination(
+      "Sottotitoli creati dalla comunità Amara.org"));
+  CF_REQUIRE(deckavox::asr::WhisperStreamingAsr::is_silence_hallucination("Iscriviti al canale."));
+  CF_REQUIRE(deckavox::asr::WhisperStreamingAsr::is_silence_hallucination("Grazie dell'ascolto"));
+  CF_REQUIRE(!deckavox::asr::WhisperStreamingAsr::is_silence_hallucination(
+      "Passiamo alla banda di memoria"));
+  CF_REQUIRE(!deckavox::asr::WhisperStreamingAsr::is_silence_hallucination(
+      "Qui vediamo la quantizzazione a quattro bit"));
 
   // When whisper.cpp is compiled and local ggml-base.bin + Homebrew jfk.wav exist, verify real
   // end-to-end GGML decoding on 16 kHz mono WAV audio.
@@ -214,6 +230,7 @@ DECKAVOX_TEST(voice_profile_persists_pronunciations_and_voiceprint_atomically) {
   vp.add_pronunciation("C++", "c star star");
   vp.set_speaker_lock_enabled(true);
   vp.set_speaker_threshold(0.82F);
+  vp.set_preferred_language("it-IT");
   std::vector<float> dummy_vp(deckavox::audio::SpeakerVerifier::kVoiceprintDim, 0.15F);
   vp.set_voiceprint(dummy_vp);
   CF_REQUIRE(vp.save(tmp_path));
@@ -223,6 +240,7 @@ DECKAVOX_TEST(voice_profile_persists_pronunciations_and_voiceprint_atomically) {
   CF_REQUIRE(reloaded.has_voiceprint());
   CF_REQUIRE_EQ(reloaded.voiceprint().size(), deckavox::audio::SpeakerVerifier::kVoiceprintDim);
   CF_REQUIRE(reloaded.speaker_lock_enabled());
+  CF_REQUIRE_EQ(reloaded.preferred_language(), std::string("it"));
   CF_REQUIRE_NEAR(reloaded.speaker_threshold(), 0.82F, 1e-3);
 
   const auto nccl_aliases = reloaded.aliases_for("nccl allreduce");

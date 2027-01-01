@@ -139,8 +139,13 @@ test("Rehearsal classifies matched, ambiguous, and empty-slide mic probe correct
   const probeItems = Rehearsal.buildRehearsalItemsForSlide(slide, 0, [], "it");
   assert.equal(probeItems.length, 1);
   assert.equal(probeItems[0].isMicProbe, true);
+  assert.match(probeItems[0].promptPhrase, /Prova microfono/i);
   Rehearsal.evaluateTranscriptOnItems(probeItems, 0, { text: "prova microfono uno due tre" });
   assert.equal(probeItems[0].status, "matched");
+
+  // Italian cue prompt uses natural Italian read-aloud framing
+  const itItems = Rehearsal.buildRehearsalItemsForSlide(slide, 0, flat, "it");
+  assert.match(itItems[0].promptPhrase, /^"Qui vediamo nvlink gemm"$/);
 });
 
 test("Strict CSP, Neutral Carbon zero-gradient, reduced-motion, and DOM ID parity across all UI modules", () => {
@@ -151,6 +156,7 @@ test("Strict CSP, Neutral Carbon zero-gradient, reduced-motion, and DOM ID parit
   assert.equal((html.match(/\sstyle=/g) || []).length, 0, "HTML must have zero inline styles for CSP");
   assert.equal(((css + tokens).match(/linear-gradient|radial-gradient/g) || []).length, 0, "CSS must have zero gradients");
   assert.ok(tokens.includes("prefers-reduced-motion"), "tokens.css must support prefers-reduced-motion");
+  assert.equal((html.match(/data-lang-choice="auto"/g) || []).length, 0, "Language switcher must only offer English / Italiano (no auto)");
 
   const idsInHtml = new Set([...html.matchAll(/id="([^"]+)"/g)].map((m) => m[1]));
   const jsFiles = [

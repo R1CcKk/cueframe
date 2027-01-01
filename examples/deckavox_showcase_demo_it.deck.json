@@ -1,0 +1,656 @@
+{
+  "schema_version": "1.0",
+  "id": "deckavox-showcase-demo-it",
+  "title": "Inferenza Neurale Locale su Apple Silicon",
+  "theme": "studio-dark",
+  "language": "it",
+  "slides": [
+    {
+      "id": "slide-01-pipeline-it",
+      "title": "Pipeline Vocale Locale End-to-End",
+      "layout": "single",
+      "hotwords": [
+        "CoreAudio",
+        "Ring Buffer",
+        "SPSC",
+        "Whisper",
+        "Metal GPU",
+        "FSM",
+        "memoria unificata",
+        "zero-copy"
+      ],
+      "elements": [
+        {
+          "id": "pdf-page-1-pipeline-it",
+          "type": "pdf_hotspot",
+          "asset_path": "slides/edge_ai_showcase_it.pdf",
+          "page": 1,
+          "targets": [
+            {
+              "id": "pipe-coreaudio-zoom",
+              "label": "Spotlight: Cattura CoreAudio",
+              "triggers": [
+                "cattura coreaudio",
+                "microfono coreaudio",
+                "stream pcm",
+                "filtro rumore vad"
+              ],
+              "paraphrases": [
+                "i frame del microfono entrano da coreaudio senza alcuna allocazione sullo heap"
+              ],
+              "transition": {
+                "action": "zoom",
+                "region": { "x": 0.048, "y": 0.24, "w": 0.21, "h": 0.38 },
+                "zoom": 1.65,
+                "duration_ms": 380
+              }
+            },
+            {
+              "id": "pipe-metal-pulse",
+              "label": "Node Pulse: Whisper Metal GPU",
+              "triggers": [
+                "whisper metal",
+                "gpu metal",
+                "modello quantizzato",
+                "core gpu"
+              ],
+              "paraphrases": [
+                "il riconoscimento vocale gira direttamente sui core gpu di apple silicon"
+              ],
+              "transition": {
+                "action": "node_pulse",
+                "region": { "x": 0.515, "y": 0.25, "w": 0.205, "h": 0.36 },
+                "accent_color": "#D97706",
+                "duration_ms": 420
+              }
+            },
+            {
+              "id": "pipe-zerocopy-flow",
+              "label": "Flow Path: Bus Zero-Copy",
+              "triggers": [
+                "memoria unificata",
+                "flusso zero copy",
+                "bus in ram",
+                "percorso end to end"
+              ],
+              "paraphrases": [
+                "i dati audio viaggiano nella memoria unificata senza mai toccare il disco"
+              ],
+              "transition": {
+                "action": "flow_path",
+                "waypoints": [
+                  [0.15, 0.61],
+                  [0.15, 0.72],
+                  [0.62, 0.72],
+                  [0.85, 0.72],
+                  [0.85, 0.61]
+                ],
+                "accent_color": "#4F46E5",
+                "caption": "Bus Zero-Copy Memoria Unificata",
+                "duration_ms": 580
+              }
+            },
+            {
+              "id": "pipe-fsm-zoom",
+              "label": "Spotlight: FSM Deterministica",
+              "triggers": [
+                "macchina a stati",
+                "fsm deterministica",
+                "matcher semantico",
+                "stage sessanta hertz"
+              ],
+              "paraphrases": [
+                "il matcher aggiorna lo schermo del pubblico in mezzo millisecondo"
+              ],
+              "transition": {
+                "action": "zoom",
+                "region": { "x": 0.748, "y": 0.24, "w": 0.205, "h": 0.38 },
+                "zoom": 1.65,
+                "duration_ms": 380
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "slide-02-quantizzazione-it",
+      "title": "Scalabilità del Throughput per Precisione",
+      "layout": "single",
+      "hotwords": [
+        "FP32",
+        "FP16",
+        "INT8",
+        "INT4",
+        "quantizzazione",
+        "token al secondo",
+        "soglia tempo reale",
+        "accelerazione"
+      ],
+      "elements": [
+        {
+          "id": "pdf-page-2-chart-it",
+          "type": "pdf_hotspot",
+          "asset_path": "slides/edge_ai_showcase_it.pdf",
+          "page": 2,
+          "inline_charts": [
+            {
+              "chart_id": "chart-quant-tps-it",
+              "kind": "bar",
+              "region": { "x": 0.055, "y": 0.23, "w": 0.585, "h": 0.63 },
+              "plot_region": { "x": 0.125, "y": 0.33, "w": 0.485, "h": 0.43 },
+              "bg_color": "#FFFFFF",
+              "grid_color": "#CBD5E1",
+              "axis_color": "#475569",
+              "y_min": 0,
+              "y_max": 140,
+              "major_unit": 35,
+              "gap_width": 55,
+              "start_empty": true,
+              "categories": ["FP32", "FP16", "INT8", "INT4"],
+              "values": [22, 38, 76, 122],
+              "colors": ["#94A3B8", "#64748B", "#4F46E5", "#059669"]
+            }
+          ],
+          "targets": [
+            {
+              "id": "chart-build-baseline-it",
+              "label": "Grafico: Baseline FP32 → FP16",
+              "triggers": [
+                "virgola mobile",
+                "baseline iniziale",
+                "fp32 e fp16",
+                "valori di base"
+              ],
+              "paraphrases": [
+                "partiamo dai riferimenti in virgola mobile a trentadue e sedici"
+              ],
+              "transition": {
+                "action": "trace_segment",
+                "chart_id": "chart-quant-tps-it",
+                "x_range": ["FP32", "FP16"],
+                "callout_x": "FP16",
+                "duration_ms": 620
+              }
+            },
+            {
+              "id": "chart-highlight-quantized-it",
+              "label": "Grafico: Modelli INT8 e INT4",
+              "triggers": [
+                "modelli quantizzati",
+                "int8 e int4",
+                "quattro bit",
+                "formati compressi"
+              ],
+              "paraphrases": [
+                "comprimendo i pesi a otto e quattro bit raddoppiamo e triplichiamo la velocità"
+              ],
+              "transition": {
+                "action": "callout_delta",
+                "chart_id": "chart-quant-tps-it",
+                "selected_bars": ["INT8", "INT4"],
+                "callout_x": "INT4",
+                "duration_ms": 620
+              }
+            },
+            {
+              "id": "chart-threshold-realtime-it",
+              "label": "Soglia: 60 token/s Tempo Reale",
+              "triggers": [
+                "soglia tempo reale",
+                "sessanta token",
+                "limite streaming",
+                "target sessanta"
+              ],
+              "paraphrases": [
+                "solo i formati quantizzati superano la soglia di sessanta token al secondo"
+              ],
+              "transition": {
+                "action": "threshold_line",
+                "chart_id": "chart-quant-tps-it",
+                "threshold_y": 60,
+                "caption": "Target Tempo Reale: 60 tok/s",
+                "accent_color": "#DC2626",
+                "duration_ms": 640
+              }
+            },
+            {
+              "id": "chart-delta-speedup-it",
+              "label": "Delta: 3.2× Più Veloce",
+              "triggers": [
+                "tre virgola due",
+                "guadagno netto",
+                "confronto fp16 int4",
+                "accelerazione totale"
+              ],
+              "paraphrases": [
+                "confrontando sedici bit con quattro bit su metal otteniamo un guadagno di tre virgola due volte"
+              ],
+              "transition": {
+                "action": "delta_bracket",
+                "chart_id": "chart-quant-tps-it",
+                "selected_bars": ["FP16", "INT4"],
+                "caption": "3.2× più veloce",
+                "accent_color": "#059669",
+                "duration_ms": 640
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "slide-03-confronto-it",
+      "title": "API Cloud in Streaming vs. Motore Locale Metal",
+      "layout": "single",
+      "hotwords": [
+        "API cloud",
+        "jitter di rete",
+        "modalità aereo",
+        "privacy",
+        "confronto",
+        "NDA"
+      ],
+      "elements": [
+        {
+          "id": "pdf-page-3-compare-it",
+          "type": "pdf_hotspot",
+          "asset_path": "slides/edge_ai_showcase_it.pdf",
+          "page": 3,
+          "targets": [
+            {
+              "id": "cmp-cloud-zoom-it",
+              "label": "Spotlight: Rischi API Cloud",
+              "triggers": [
+                "api cloud",
+                "jitter di rete",
+                "cali wifi",
+                "approccio legacy"
+              ],
+              "paraphrases": [
+                "le api cloud remote soffrono i cali del wifi in conferenza e i costi al minuto"
+              ],
+              "transition": {
+                "action": "zoom",
+                "region": { "x": 0.05, "y": 0.225, "w": 0.435, "h": 0.64 },
+                "zoom": 1.38,
+                "duration_ms": 380
+              }
+            },
+            {
+              "id": "cmp-local-zoom-it",
+              "label": "Spotlight: Motore Locale Metal",
+              "triggers": [
+                "motore locale",
+                "modalita aereo",
+                "zero costi ricorrenti",
+                "esecuzione offline"
+              ],
+              "paraphrases": [
+                "eseguire tutto in locale su apple silicon garantisce latenza stabile anche offline"
+              ],
+              "transition": {
+                "action": "zoom",
+                "region": { "x": 0.515, "y": 0.225, "w": 0.435, "h": 0.64 },
+                "zoom": 1.38,
+                "duration_ms": 380
+              }
+            },
+            {
+              "id": "cmp-multi-latency-it",
+              "label": "Multi-Focus: Confronto Latenza",
+              "triggers": [
+                "confrontiamo la latenza",
+                "latenza fianco a fianco",
+                "differenza di latenza",
+                "entrambi i tempi"
+              ],
+              "paraphrases": [
+                "mettiamo a confronto diretto le due garanzie di latenza sul palco"
+              ],
+              "transition": {
+                "action": "multi_focus",
+                "regions": [
+                  { "x": 0.075, "y": 0.385, "w": 0.385, "h": 0.13 },
+                  { "x": 0.54, "y": 0.385, "w": 0.385, "h": 0.13 }
+                ],
+                "duration_ms": 420
+              }
+            },
+            {
+              "id": "cmp-multi-privacy-it",
+              "label": "Multi-Focus: Confronto Privacy",
+              "triggers": [
+                "confrontiamo la privacy",
+                "privacy audio",
+                "presentazioni riservate",
+                "dati in ram"
+              ],
+              "paraphrases": [
+                "vediamo la differenza tra inviare audio al cloud e tenere tutto in memoria locale"
+              ],
+              "transition": {
+                "action": "multi_focus",
+                "regions": [
+                  { "x": 0.075, "y": 0.53, "w": 0.385, "h": 0.13 },
+                  { "x": 0.54, "y": 0.53, "w": 0.385, "h": 0.13 }
+                ],
+                "duration_ms": 420
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "slide-04-roofline-it",
+      "title": "Collo di Bottiglia Roofline e Impronta Modelli",
+      "layout": "single",
+      "hotwords": [
+        "roofline",
+        "intensità aritmetica",
+        "banda memoria",
+        "Whisper Small",
+        "Pareto",
+        "conclusione"
+      ],
+      "elements": [
+        {
+          "id": "pdf-page-4-roofline-it",
+          "type": "pdf_hotspot",
+          "asset_path": "slides/edge_ai_showcase_it.pdf",
+          "page": 4,
+          "targets": [
+            {
+              "id": "roof-term-bw-it",
+              "label": "Evidenzia: Banda di Memoria",
+              "triggers": [
+                "banda di memoria",
+                "intensita aritmetica",
+                "equazione roofline",
+                "limite memoria"
+              ],
+              "paraphrases": [
+                "durante la decodifica il collo di bottiglia è la banda di memoria e non i flop"
+              ],
+              "transition": {
+                "action": "term_highlight",
+                "region": { "x": 0.495, "y": 0.275, "w": 0.415, "h": 0.072 },
+                "accent_color": "#4F46E5",
+                "caption": "Regime Memory-Bound",
+                "zoom": 1.25,
+                "duration_ms": 420
+              }
+            },
+            {
+              "id": "roof-table-small-it",
+              "label": "Evidenzia: Riga Whisper Small Q5",
+              "triggers": [
+                "whisper small",
+                "centonovanta megabyte",
+                "modello ottimale",
+                "punto ideale"
+              ],
+              "paraphrases": [
+                "il modello small quantizzato da centonovanta megabyte offre il miglior equilibrio per l italiano"
+              ],
+              "transition": {
+                "action": "term_highlight",
+                "region": { "x": 0.062, "y": 0.53, "w": 0.876, "h": 0.056 },
+                "accent_color": "#059669",
+                "caption": "Equilibrio Ideale IT (190 MB)",
+                "zoom": 1.15,
+                "duration_ms": 420
+              }
+            },
+            {
+              "id": "roof-reveal-takeaway-it",
+              "label": "Svela Tendina: Conclusione",
+              "triggers": [
+                "conclusione finale",
+                "frontiera di pareto",
+                "messaggio chiave",
+                "svela conclusione"
+              ],
+              "paraphrases": [
+                "in sintesi il modello lascia oltre l ottanta percento della gpu libera per il rendering"
+              ],
+              "transition": {
+                "action": "reveal_curtain",
+                "region": { "x": 0.045, "y": 0.736, "w": 0.91, "h": 0.16 },
+                "mask_color": "#FAF9F6",
+                "duration_ms": 460
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "slide-05-principi-it",
+      "title": "Tre Regole per una Regia Vocale Affidabile",
+      "layout": "single",
+      "hotwords": [
+        "zero-copy",
+        "ring buffer",
+        "negazioni",
+        "fallback",
+        "tastiera",
+        "blackout"
+      ],
+      "elements": [
+        {
+          "id": "pdf-page-5-principles-it",
+          "type": "pdf_hotspot",
+          "asset_path": "slides/edge_ai_showcase_it.pdf",
+          "page": 5,
+          "targets": [
+            {
+              "id": "prin-reveal-1-it",
+              "label": "Svela 1: Audio Zero-Copy",
+              "triggers": [
+                "audio zero copy",
+                "prima regola",
+                "coda lock free",
+                "nessun mutex"
+              ],
+              "paraphrases": [
+                "catturiamo i campioni audio nel ring buffer pre allocato senza blocchi"
+              ],
+              "transition": {
+                "action": "reveal_curtain",
+                "region": { "x": 0.048, "y": 0.24, "w": 0.29, "h": 0.63 },
+                "mask_color": "#FAF9F6",
+                "duration_ms": 440
+              }
+            },
+            {
+              "id": "prin-reveal-2-it",
+              "label": "Svela 2: FSM Deterministica",
+              "triggers": [
+                "seconda regola",
+                "filtro negazioni",
+                "zero falsi positivi",
+                "digressioni sicure"
+              ],
+              "paraphrases": [
+                "combiniamo trigger lessicali e filtro delle negazioni per evitare scatti accidentali"
+              ],
+              "transition": {
+                "action": "reveal_curtain",
+                "region": { "x": 0.355, "y": 0.24, "w": 0.29, "h": 0.63 },
+                "mask_color": "#FAF9F6",
+                "duration_ms": 440
+              }
+            },
+            {
+              "id": "prin-reveal-3-it",
+              "label": "Svela 3: Fallback Immediato",
+              "triggers": [
+                "terza regola",
+                "fallback immediato",
+                "scorciatoie tastiera",
+                "tasto blackout"
+              ],
+              "paraphrases": [
+                "tastiera e clicker restano sempre attivi anche se spegniamo il microfono"
+              ],
+              "transition": {
+                "action": "reveal_curtain",
+                "region": { "x": 0.663, "y": 0.24, "w": 0.29, "h": 0.63 },
+                "mask_color": "#FAF9F6",
+                "duration_ms": 440
+              }
+            },
+            {
+              "id": "prin-multi-bookends-it",
+              "label": "Multi-Focus: Audio + Fallback",
+              "triggers": [
+                "riepilogo finale",
+                "prima e terza",
+                "affidabilita sul palco",
+                "audio e fallback"
+              ],
+              "paraphrases": [
+                "unire il percorso audio real time al fallback da tastiera rende il talk a prova di palco"
+              ],
+              "transition": {
+                "action": "multi_focus",
+                "regions": [
+                  { "x": 0.055, "y": 0.25, "w": 0.275, "h": 0.61 },
+                  { "x": 0.67, "y": 0.25, "w": 0.275, "h": 0.61 }
+                ],
+                "duration_ms": 440
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "slide-06-kernel-scaling-it",
+      "title": "Kernel Metal INT4 & Scalabilità per Batch",
+      "layout": "split-2",
+      "hotwords": [
+        "threadgroup",
+        "dequantizzazione",
+        "batch size",
+        "FP16 baseline",
+        "INT4 Metal",
+        "SRAM"
+      ],
+      "elements": [
+        {
+          "id": "code-metal-int4-it",
+          "type": "code",
+          "lang": "cpp",
+          "source": "kernel void gemv_int4(const uint8_t* W, const half* x,\n                      const half* s, half* y, uint tid) {\n  // 1. Caricamento SIMD coalesced in SRAM locale\n  threadgroup half x_tile[256];\n  x_tile[tid] = x[tid];\n  threadgroup_barrier(mem_flags::mem_threadgroup);\n\n  // 2. Dequantizza 2 pesi INT4 + accumulo FMA fuso\n  float acc = 0.0f;\n  for (uint k = 0; k < 128; ++k) {\n    uint8_t p = W[tid * 128 + k];\n    half sc = s[k >> 4];\n    acc = fma((int(p & 0xF) - 8) * sc, x_tile[2*k], acc);\n    acc = fma((int(p >> 4)  - 8) * sc, x_tile[2*k+1], acc);\n  }\n  y[tid] = half(acc);\n}",
+          "targets": [
+            {
+              "id": "code-sram-tile-it",
+              "label": "Codice: Caricamento SRAM",
+              "triggers": [
+                "caricamento sram",
+                "memoria condivisa",
+                "barriera threadgroup",
+                "tile locale"
+              ],
+              "paraphrases": [
+                "carichiamo le attivazioni in memoria sram del threadgroup prima del ciclo"
+              ],
+              "transition": {
+                "action": "spotlight",
+                "lines": [3, 6],
+                "zoom": 1.06
+              }
+            },
+            {
+              "id": "code-int4-fma-it",
+              "label": "Codice: Ciclo Dequantizzazione INT4",
+              "triggers": [
+                "ciclo interno",
+                "dequantizzazione",
+                "pesi impacchettati",
+                "accumulo fma"
+              ],
+              "paraphrases": [
+                "ogni byte scompone due pesi a quattro bit direttamente nei registri fma"
+              ],
+              "transition": {
+                "action": "spotlight",
+                "lines": [8, 15],
+                "zoom": 1.06
+              }
+            }
+          ]
+        },
+        {
+          "id": "chart-batch-scaling-it",
+          "type": "chart",
+          "asset_path": "benchmarks/edge_quant_scaling.csv",
+          "chart_kind": "line_scaling",
+          "x_column": "batch_size",
+          "x_label": "Stream Concorrenti (Batch Size)",
+          "y_label": "Throughput Aggregato (tok/s)",
+          "ideal_column": "ideal_tps",
+          "series_columns": [
+            {
+              "id": "fp16_baseline",
+              "label": "Baseline FP16",
+              "tone": "muted"
+            },
+            {
+              "id": "int4_metal",
+              "label": "INT4 Metal Fuso",
+              "tone": "ok"
+            }
+          ],
+          "targets": [
+            {
+              "id": "chart-small-batch-it",
+              "label": "Collegato: Regime Lineare (1–8)",
+              "triggers": [
+                "batch ridotto",
+                "scalabilita lineare",
+                "da uno a otto",
+                "regime lineare"
+              ],
+              "paraphrases": [
+                "da uno a otto stream concorrenti il throughput cresce in modo quasi lineare"
+              ],
+              "transition": {
+                "action": "trace_segment",
+                "series": "int4_metal",
+                "x_range": ["1", "8"],
+                "linked_targets": ["code-sram-tile-it"],
+                "duration_ms": 540,
+                "zoom": 1.35
+              }
+            },
+            {
+              "id": "chart-isolate-int4-it",
+              "label": "Collegato: Picco INT4 Metal",
+              "triggers": [
+                "picco throughput",
+                "sessantaquattro stream",
+                "isola curva int4",
+                "curva metal fusa"
+              ],
+              "paraphrases": [
+                "isolando la curva metal a quattro bit superiamo i tremila token al secondo"
+              ],
+              "transition": {
+                "action": "isolate_series",
+                "series": "int4_metal",
+                "callout_x": "64",
+                "linked_targets": ["code-int4-fma-it"],
+                "duration_ms": 500,
+                "zoom": 1.0
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

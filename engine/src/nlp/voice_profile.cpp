@@ -68,6 +68,7 @@ bool VoiceProfile::load(const std::filesystem::path& path) {
   speaker_lock_enabled_ = false;
   speaker_threshold_ = 0.78F;
   onboarding_completed_ = false;
+  preferred_language_ = "en";
 
   bool lock_b = false;
   if (root["speaker_lock_enabled"].get(lock_b) == simdjson::SUCCESS) {
@@ -76,6 +77,10 @@ bool VoiceProfile::load(const std::filesystem::path& path) {
   bool onb_b = false;
   if (root["onboarding_completed"].get(onb_b) == simdjson::SUCCESS) {
     onboarding_completed_ = onb_b;
+  }
+  std::string_view pref_lang_sv;
+  if (root["preferred_language"].get(pref_lang_sv) == simdjson::SUCCESS) {
+    set_preferred_language(pref_lang_sv);
   }
   double thr_d = 0.78;
   if (root["speaker_threshold"].get(thr_d) == simdjson::SUCCESS) {
@@ -123,6 +128,7 @@ bool VoiceProfile::save(const std::filesystem::path& path) const {
   std::ostringstream oss;
   oss << "{\n  \"schema_version\": \"1.0\",\n"
       << "  \"onboarding_completed\": " << (onboarding_completed_ ? "true" : "false") << ",\n"
+      << "  \"preferred_language\": \"" << ipc::json_escape(preferred_language_) << "\",\n"
       << "  \"speaker_lock_enabled\": " << (speaker_lock_enabled_ ? "true" : "false") << ",\n"
       << "  \"speaker_threshold\": " << std::fixed << std::setprecision(3) << speaker_threshold_
       << ",\n  \"voiceprint\": [";
@@ -212,6 +218,15 @@ std::vector<std::string> VoiceProfile::aliases_for(std::string_view canonical_ph
 
 void VoiceProfile::set_voiceprint(std::vector<float> vec) { voiceprint_ = std::move(vec); }
 
+void VoiceProfile::set_preferred_language(std::string_view lang) {
+  if (lang.size() >= 2U && (lang[0] == 'i' || lang[0] == 'I') &&
+      (lang[1] == 't' || lang[1] == 'T')) {
+    preferred_language_ = "it";
+  } else {
+    preferred_language_ = "en";
+  }
+}
+
 void VoiceProfile::clear_voiceprint() noexcept {
   voiceprint_.clear();
   speaker_lock_enabled_ = false;
@@ -225,6 +240,7 @@ std::string VoiceProfile::to_json(bool as_ws_event, bool is_enrolling, float enr
     oss << ",\"type\":\"voice_profile\"";
   }
   oss << ",\"onboarding_completed\":" << (onboarding_completed_ ? "true" : "false")
+      << ",\"preferred_language\":\"" << ipc::json_escape(preferred_language_) << "\""
       << ",\"has_voiceprint\":" << (has_voiceprint() ? "true" : "false")
       << ",\"speaker_lock_enabled\":" << (speaker_lock_enabled_ ? "true" : "false")
       << ",\"speaker_threshold\":" << std::fixed << std::setprecision(3) << speaker_threshold_

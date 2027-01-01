@@ -4,16 +4,52 @@
 // terminal window, native Menu Bar, file pickers, and Dual-Monitor Stage support.
 
 #import <Cocoa/Cocoa.h>
+#import <CommonCrypto/CommonDigest.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
 
+#include <algorithm>
 #include <cctype>
 #include <csignal>
+#include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
 namespace {
+
+constexpr int64_t kItalianModelExpectedBytes = 190085487LL;
+constexpr int64_t kItalianModelMinValidBytes = 50LL * 1024LL * 1024LL;
+constexpr const char* kItalianModelExpectedSha256 =
+    "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb";
+
+std::string compute_file_sha256_hex(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::in | std::ios::binary);
+  if (!in.is_open()) {
+    return {};
+  }
+  CC_SHA256_CTX ctx{};
+  CC_SHA256_Init(&ctx);
+  std::vector<char> buf(65536U);
+  while (in) {
+    in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+    const std::streamsize got = in.gcount();
+    if (got > 0) {
+      CC_SHA256_Update(&ctx, buf.data(), static_cast<CC_LONG>(got));
+    }
+  }
+  unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+  CC_SHA256_Final(digest, &ctx);
+  static constexpr char kHex[] = "0123456789abcdef";
+  std::string out;
+  out.reserve(CC_SHA256_DIGEST_LENGTH * 2U);
+  for (std::size_t i = 0U; i < CC_SHA256_DIGEST_LENGTH; ++i) {
+    out.push_back(kHex[(digest[i] >> 4U) & 0x0FU]);
+    out.push_back(kHex[digest[i] & 0x0FU]);
+  }
+  return out;
+}
 
 struct SemVer {
   int major{0};
@@ -151,7 +187,8 @@ bool is_remote_version_newer(const std::string& remote_tag, const std::string& l
 @end
 
 @interface DeckavoxAppDelegate
-    : NSObject <NSApplicationDelegate, WKUIDelegate, WKScriptMessageHandler, NSWindowDelegate>
+    : NSObject <NSApplicationDelegate, WKUIDelegate, WKScriptMessageHandler, NSWindowDelegate,
+                NSURLSessionDownloadDelegate>
 @property(strong) NSWindow* mainWindow;
 @property(strong) WKWebView* mainWebView;
 @property(strong) NSWindow* stageWindow;
@@ -161,6 +198,8 @@ bool is_remote_version_newer(const std::string& remote_tag, const std::string& l
 @property(strong) NSPipe* stderrPipe;
 @property(strong) NSMutableString* stdoutBuffer;
 @property(strong) NSMutableString* stderrBuffer;
+@property(strong) NSURLSession* modelDownloadSession;
+@property(strong) NSURLSessionDownloadTask* modelDownloadTask;
 @property(copy) NSString* liveUrl;
 @property(copy) NSString* activeDeckPath;
 @property(copy) NSString* pendingOpenDeckPath;
@@ -169,6 +208,12 @@ bool is_remote_version_newer(const std::string& remote_tag, const std::string& l
 @property(copy) NSString* updateStatusState;
 @property(copy) NSString* updateRemoteTag;
 @property(copy) NSString* updateReleaseUrl;
+@property(copy) NSString* italianModelStatus;
+@property(copy) NSString* italianModelError;
+@property(assign) double italianModelProgress;
+@property(assign) int64_t italianModelBytesWritten;
+@property(assign) int64_t italianModelTotalBytes;
+@property(assign) NSTimeInterval lastModelProgressPushTime;
 @property(assign) BOOL didFinishLaunching;
 @property(assign) BOOL openInProjectHub;
 @property(assign) BOOL isPresentingSession;
@@ -208,6 +253,43 @@ bool is_remote_version_newer(const std::string& remote_tag, const std::string& l
   return [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/Deckavox"];
 }
 
+- (NSString*)resolveBundledOrDevExamplesDir {
+  NSFileManager* fm = [NSFileManager defaultManager];
+  NSString* bundledExamples =
+      [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"examples"];
+  return [fm fileExistsAtPath:[bundledExamples
+                                  stringByAppendingPathComponent:@"deckavox_showcase_demo.deck.json"]]
+             ? bundledExamples
+             : @DECKAVOX_DEFAULT_EXAMPLES_DIR;
+}
+
+- (void)ensureItalianDemoDeckInstalled {
+  NSFileManager* fm = [NSFileManager defaultManager];
+  NSString* workspaceDir = [self userProjectsDirectory];
+  [fm createDirectoryAtPath:workspaceDir withIntermediateDirectories:YES attributes:nil error:nil];
+  NSString* srcExamples = [self resolveBundledOrDevExamplesDir];
+
+  NSString* dstSlidesDir = [workspaceDir stringByAppendingPathComponent:@"slides"];
+  [fm createDirectoryAtPath:dstSlidesDir withIntermediateDirectories:YES attributes:nil error:nil];
+  NSString* srcPdfIt =
+      [[srcExamples stringByAppendingPathComponent:@"slides"]
+          stringByAppendingPathComponent:@"edge_ai_showcase_it.pdf"];
+  NSString* dstPdfIt = [dstSlidesDir stringByAppendingPathComponent:@"edge_ai_showcase_it.pdf"];
+  if ([fm fileExistsAtPath:srcPdfIt] && ![fm fileExistsAtPath:dstPdfIt]) {
+    [fm copyItemAtPath:srcPdfIt toPath:dstPdfIt error:nil];
+  }
+
+  NSString* starterDeckIt =
+      [workspaceDir stringByAppendingPathComponent:@"deckavox_showcase_demo_it.dvox"];
+  if (![fm fileExistsAtPath:starterDeckIt]) {
+    NSString* srcDeckIt =
+        [srcExamples stringByAppendingPathComponent:@"deckavox_showcase_demo_it.deck.json"];
+    if ([fm fileExistsAtPath:srcDeckIt]) {
+      [fm copyItemAtPath:srcDeckIt toPath:starterDeckIt error:nil];
+    }
+  }
+}
+
 - (NSString*)ensureUserProjectsWorkspace {
   NSFileManager* fm = [NSFileManager defaultManager];
   NSString* workspaceDir = [self userProjectsDirectory];
@@ -220,13 +302,8 @@ bool is_remote_version_newer(const std::string& remote_tag, const std::string& l
   }
 
   // Locate template examples folder (bundled inside .app or dev tree fallback)
-  NSString* bundledExamples =
-      [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"examples"];
-  NSString* srcExamples =
-      [fm fileExistsAtPath:[bundledExamples
-                               stringByAppendingPathComponent:@"deckavox_showcase_demo.deck.json"]]
-          ? bundledExamples
-          : @DECKAVOX_DEFAULT_EXAMPLES_DIR;
+  NSString* srcExamples = [self resolveBundledOrDevExamplesDir];
+  const BOOL hasItalianPack = [self isItalianModelPresent];
 
   NSString* starterDeck = [workspaceDir stringByAppendingPathComponent:@"deckavox_showcase_demo.dvox"];
   if (![fm fileExistsAtPath:starterDeck]) {
@@ -242,19 +319,22 @@ bool is_remote_version_newer(const std::string& remote_tag, const std::string& l
     if (![fm fileExistsAtPath:srcSub]) {
       continue;
     }
-    if (![fm fileExistsAtPath:dstSub]) {
-      [fm copyItemAtPath:srcSub toPath:dstSub error:nil];
-    } else {
-      // Merge any newly added starter assets without overwriting existing user files
-      NSArray<NSString*>* items = [fm contentsOfDirectoryAtPath:srcSub error:nil];
-      for (NSString* item in items) {
-        NSString* srcItem = [srcSub stringByAppendingPathComponent:item];
-        NSString* dstItem = [dstSub stringByAppendingPathComponent:item];
-        if (![fm fileExistsAtPath:dstItem]) {
-          [fm copyItemAtPath:srcItem toPath:dstItem error:nil];
-        }
+    [fm createDirectoryAtPath:dstSub withIntermediateDirectories:YES attributes:nil error:nil];
+    // Merge any newly added starter assets without overwriting existing user files
+    NSArray<NSString*>* items = [fm contentsOfDirectoryAtPath:srcSub error:nil];
+    for (NSString* item in items) {
+      if (!hasItalianPack && [item isEqualToString:@"edge_ai_showcase_it.pdf"]) {
+        continue;
+      }
+      NSString* srcItem = [srcSub stringByAppendingPathComponent:item];
+      NSString* dstItem = [dstSub stringByAppendingPathComponent:item];
+      if (![fm fileExistsAtPath:dstItem]) {
+        [fm copyItemAtPath:srcItem toPath:dstItem error:nil];
       }
     }
+  }
+  if (hasItalianPack) {
+    [self ensureItalianDemoDeckInstalled];
   }
   if ([fm fileExistsAtPath:starterDeck]) {
     return starterDeck;
@@ -276,6 +356,302 @@ bool is_remote_version_newer(const std::string& remote_tag, const std::string& l
   NSString* devDeck =
       [@DECKAVOX_DEFAULT_EXAMPLES_DIR stringByAppendingPathComponent:@"deckavox_showcase_demo.deck.json"];
   return devDeck;
+}
+
+- (NSString*)modelsAppSupportDirectory {
+  return [NSHomeDirectory()
+      stringByAppendingPathComponent:@"Library/Application Support/Deckavox/models"];
+}
+
+- (NSString*)italianModelFilePath {
+  return [[self modelsAppSupportDirectory] stringByAppendingPathComponent:@"ggml-small-q5_1.bin"];
+}
+
+- (BOOL)isItalianModelPresent {
+  NSFileManager* fm = [NSFileManager defaultManager];
+  NSString* appSupPath = [self italianModelFilePath];
+  NSDictionary* attrs = [fm attributesOfItemAtPath:appSupPath error:nil];
+  if (attrs != nil && [attrs fileSize] >= static_cast<unsigned long long>(kItalianModelMinValidBytes)) {
+    return YES;
+  }
+  NSString* defaultBase = @DECKAVOX_DEFAULT_WHISPER_MODEL;
+  if (defaultBase.length > 0) {
+    NSString* devIt = [[defaultBase stringByDeletingLastPathComponent]
+        stringByAppendingPathComponent:@"ggml-small-q5_1.bin"];
+    NSDictionary* devAttrs = [fm attributesOfItemAtPath:devIt error:nil];
+    if (devAttrs != nil &&
+        [devAttrs fileSize] >= static_cast<unsigned long long>(kItalianModelMinValidBytes)) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+- (void)pushItalianModelStatusToWebView {
+  const BOOL installed = [self isItalianModelPresent];
+  NSString* status = self.italianModelStatus;
+  if (status == nil ||
+      ([status isEqualToString:@"not_installed"] && installed) ||
+      ([status isEqualToString:@"ready"] && !installed)) {
+    status = installed ? @"ready" : @"not_installed";
+    self.italianModelStatus = status;
+  }
+  NSDictionary* payload = @{
+    @"status" : status,
+    @"installed" : @(installed),
+    @"progress" : @(self.italianModelProgress),
+    @"bytes_written" : @(self.italianModelBytesWritten),
+    @"total_bytes" : @(self.italianModelTotalBytes > 0 ? self.italianModelTotalBytes
+                                                       : kItalianModelExpectedBytes),
+    @"error" : (self.italianModelError != nil) ? self.italianModelError : @"",
+  };
+  NSError* err = nil;
+  NSData* jsonData = [NSJSONSerialization dataWithJSONObject:payload options:0 error:&err];
+  if (err != nil || jsonData == nil) {
+    return;
+  }
+  NSString* jsonStr = [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding];
+  if (jsonStr == nil) {
+    return;
+  }
+  NSString* js = [NSString
+      stringWithFormat:
+          @"window.DeckavoxAppBridge && window.DeckavoxAppBridge.setItalianModelStatus(%@);",
+          jsonStr];
+  [self evalMainJS:js];
+}
+
+- (void)startItalianModelDownload {
+  if ([self isItalianModelPresent]) {
+    self.italianModelStatus = @"ready";
+    self.italianModelProgress = 1.0;
+    self.italianModelError = @"";
+    [self pushItalianModelStatusToWebView];
+    return;
+  }
+  if (self.modelDownloadTask != nil || [self.italianModelStatus isEqualToString:@"verifying"]) {
+    [self pushItalianModelStatusToWebView];
+    return;
+  }
+
+  NSString* modelsDir = [self modelsAppSupportDirectory];
+  NSError* dirErr = nil;
+  if (![[NSFileManager defaultManager] createDirectoryAtPath:modelsDir
+                                 withIntermediateDirectories:YES
+                                                  attributes:nil
+                                                       error:&dirErr]) {
+    self.italianModelStatus = @"error";
+    self.italianModelError =
+        (dirErr.localizedDescription != nil) ? dirErr.localizedDescription
+                                             : @"Cannot create models directory.";
+    [self pushItalianModelStatusToWebView];
+    return;
+  }
+
+  NSURLSessionConfiguration* cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+  cfg.timeoutIntervalForRequest = 30.0;
+  cfg.timeoutIntervalForResource = 3600.0;
+  self.modelDownloadSession = [NSURLSession sessionWithConfiguration:cfg
+                                                            delegate:self
+                                                       delegateQueue:nil];
+  NSURL* url = [NSURL
+      URLWithString:
+          @"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin"];
+  NSMutableURLRequest* req = [NSMutableURLRequest requestWithURL:url];
+  [req setValue:[NSString stringWithFormat:@"Deckavox/%@", [self currentAppVersionString]]
+      forHTTPHeaderField:@"User-Agent"];
+
+  self.italianModelStatus = @"downloading";
+  self.italianModelProgress = 0.0;
+  self.italianModelBytesWritten = 0;
+  self.italianModelTotalBytes = kItalianModelExpectedBytes;
+  self.italianModelError = @"";
+  self.lastModelProgressPushTime = 0.0;
+
+  self.modelDownloadTask = [self.modelDownloadSession downloadTaskWithRequest:req];
+  [self.modelDownloadTask resume];
+  [self pushItalianModelStatusToWebView];
+}
+
+- (void)cancelItalianModelDownload {
+  if (self.modelDownloadTask != nil) {
+    [self.modelDownloadTask cancel];
+    self.modelDownloadTask = nil;
+  }
+  if (self.modelDownloadSession != nil) {
+    [self.modelDownloadSession invalidateAndCancel];
+    self.modelDownloadSession = nil;
+  }
+  NSString* tmpPath = [[self italianModelFilePath] stringByAppendingString:@".tmp"];
+  [[NSFileManager defaultManager] removeItemAtPath:tmpPath error:nil];
+
+  self.italianModelStatus = [self isItalianModelPresent] ? @"ready" : @"not_installed";
+  self.italianModelProgress = [self isItalianModelPresent] ? 1.0 : 0.0;
+  self.italianModelBytesWritten = 0;
+  self.italianModelError = @"";
+  [self pushItalianModelStatusToWebView];
+}
+
+- (void)deleteItalianModel {
+  [self cancelItalianModelDownload];
+  NSString* modelPath = [self italianModelFilePath];
+  if ([[NSFileManager defaultManager] fileExistsAtPath:modelPath]) {
+    [[NSFileManager defaultManager] removeItemAtPath:modelPath error:nil];
+  }
+  self.italianModelStatus = [self isItalianModelPresent] ? @"ready" : @"not_installed";
+  self.italianModelProgress = [self isItalianModelPresent] ? 1.0 : 0.0;
+  self.italianModelBytesWritten = 0;
+  self.italianModelError = @"";
+  [self pushItalianModelStatusToWebView];
+}
+
+- (void)URLSession:(NSURLSession*)session
+                 downloadTask:(NSURLSessionDownloadTask*)downloadTask
+                 didWriteData:(int64_t)bytesWritten
+            totalBytesWritten:(int64_t)totalBytesWritten
+    totalBytesExpectedToWrite:(int64_t)totalBytesExpectedToWrite {
+  (void)session;
+  (void)bytesWritten;
+  const int64_t total =
+      (totalBytesExpectedToWrite > 0) ? totalBytesExpectedToWrite : kItalianModelExpectedBytes;
+  const double prog =
+      (total > 0) ? std::min(0.99, static_cast<double>(totalBytesWritten) / static_cast<double>(total))
+                  : 0.0;
+  const NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (self.modelDownloadTask != downloadTask || self.isShuttingDown) {
+      return;
+    }
+    self.italianModelBytesWritten = totalBytesWritten;
+    self.italianModelTotalBytes = total;
+    self.italianModelProgress = prog;
+    if ((now - self.lastModelProgressPushTime) >= 0.12 || prog >= 0.99) {
+      self.lastModelProgressPushTime = now;
+      [self pushItalianModelStatusToWebView];
+    }
+  });
+}
+
+- (void)URLSession:(NSURLSession*)session
+                 downloadTask:(NSURLSessionDownloadTask*)downloadTask
+    didFinishDownloadingToURL:(NSURL*)location {
+  (void)session;
+  NSHTTPURLResponse* httpResp =
+      [downloadTask.response isKindOfClass:[NSHTTPURLResponse class]]
+          ? (NSHTTPURLResponse*)downloadTask.response
+          : nil;
+  if (httpResp != nil && (httpResp.statusCode < 200 || httpResp.statusCode >= 300)) {
+    const NSInteger code = httpResp.statusCode;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (self.modelDownloadTask != downloadTask) return;
+      self.modelDownloadTask = nil;
+      [self.modelDownloadSession finishTasksAndInvalidate];
+      self.modelDownloadSession = nil;
+      self.italianModelStatus = @"error";
+      self.italianModelError =
+          [NSString stringWithFormat:@"Download failed (HTTP %ld).", static_cast<long>(code)];
+      [self pushItalianModelStatusToWebView];
+    });
+    return;
+  }
+
+  NSString* finalPath = [self italianModelFilePath];
+  NSString* tmpPath = [finalPath stringByAppendingString:@".tmp"];
+  NSFileManager* fm = [NSFileManager defaultManager];
+  [fm removeItemAtPath:tmpPath error:nil];
+
+  NSError* moveErr = nil;
+  if (![fm moveItemAtURL:location toURL:[NSURL fileURLWithPath:tmpPath] error:&moveErr]) {
+    if (![fm copyItemAtURL:location toURL:[NSURL fileURLWithPath:tmpPath] error:&moveErr]) {
+      NSString* errDesc =
+          (moveErr.localizedDescription != nil) ? moveErr.localizedDescription
+                                                : @"Failed to save downloaded model.";
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.modelDownloadTask != downloadTask) return;
+        self.modelDownloadTask = nil;
+        [self.modelDownloadSession finishTasksAndInvalidate];
+        self.modelDownloadSession = nil;
+        self.italianModelStatus = @"error";
+        self.italianModelError = errDesc;
+        [self pushItalianModelStatusToWebView];
+      });
+      return;
+    }
+  }
+
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (self.modelDownloadTask != downloadTask || self.isShuttingDown) {
+      [fm removeItemAtPath:tmpPath error:nil];
+      return;
+    }
+    self.modelDownloadTask = nil;
+    [self.modelDownloadSession finishTasksAndInvalidate];
+    self.modelDownloadSession = nil;
+    self.italianModelStatus = @"verifying";
+    self.italianModelProgress = 1.0;
+    self.italianModelError = @"";
+    [self pushItalianModelStatusToWebView];
+
+    __weak DeckavoxAppDelegate* weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      const std::filesystem::path tmpFs(tmpPath.UTF8String);
+      const std::filesystem::path finalFs(finalPath.UTF8String);
+      const std::string actualSha = compute_file_sha256_hex(tmpFs);
+      const bool shaOk = (actualSha == kItalianModelExpectedSha256);
+      std::error_code fsEc;
+      if (shaOk) {
+        std::filesystem::rename(tmpFs, finalFs, fsEc);
+      } else {
+        std::filesystem::remove(tmpFs, fsEc);
+      }
+
+      dispatch_async(dispatch_get_main_queue(), ^{
+        DeckavoxAppDelegate* strongSelf = weakSelf;
+        if (strongSelf == nil || strongSelf.isShuttingDown) {
+          return;
+        }
+        if (shaOk && !fsEc) {
+          [strongSelf ensureItalianDemoDeckInstalled];
+          strongSelf.italianModelStatus = @"ready";
+          strongSelf.italianModelProgress = 1.0;
+          strongSelf.italianModelError = @"";
+        } else {
+          strongSelf.italianModelStatus = @"error";
+          strongSelf.italianModelProgress = 0.0;
+          strongSelf.italianModelError =
+              shaOk ? @"Could not finalize model file on disk."
+                    : @"SHA-256 checksum mismatch. Please retry download.";
+        }
+        [strongSelf pushItalianModelStatusToWebView];
+      });
+    });
+  });
+}
+
+- (void)URLSession:(NSURLSession*)session
+                    task:(NSURLSessionTask*)task
+    didCompleteWithError:(NSError*)error {
+  (void)session;
+  if (error == nil) {
+    return;
+  }
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (self.modelDownloadTask != task || self.isShuttingDown) {
+      return;
+    }
+    self.modelDownloadTask = nil;
+    [self.modelDownloadSession finishTasksAndInvalidate];
+    self.modelDownloadSession = nil;
+    if ([error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled) {
+      self.italianModelStatus = [self isItalianModelPresent] ? @"ready" : @"not_installed";
+      self.italianModelError = @"";
+    } else {
+      self.italianModelStatus = @"error";
+      self.italianModelError =
+          (error.localizedDescription != nil) ? error.localizedDescription : @"Download failed.";
+    }
+    [self pushItalianModelStatusToWebView];
+  });
 }
 
 - (NSString*)resolveWhisperModelPath {
@@ -1033,6 +1409,22 @@ bool is_remote_version_newer(const std::string& remote_tag, const std::string& l
         }
       }
     });
+  } else if ([action isEqualToString:@"request_italian_model_status"]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self pushItalianModelStatusToWebView];
+    });
+  } else if ([action isEqualToString:@"download_italian_model"]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self startItalianModelDownload];
+    });
+  } else if ([action isEqualToString:@"cancel_italian_model_download"]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self cancelItalianModelDownload];
+    });
+  } else if ([action isEqualToString:@"delete_italian_model"]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self deleteItalianModel];
+    });
   }
 }
 
@@ -1296,6 +1688,14 @@ bool is_remote_version_newer(const std::string& remote_tag, const std::string& l
 - (void)applicationWillTerminate:(NSNotification*)notification {
   (void)notification;
   self.isShuttingDown = YES;
+  if (self.modelDownloadTask != nil) {
+    [self.modelDownloadTask cancel];
+    self.modelDownloadTask = nil;
+  }
+  if (self.modelDownloadSession != nil) {
+    [self.modelDownloadSession invalidateAndCancel];
+    self.modelDownloadSession = nil;
+  }
   [[NSNotificationCenter defaultCenter] removeObserver:self];
   [self stopEngine];
 }

@@ -3911,3 +3911,196 @@ body.is-presenting-stage .import-provenance-badge {
   border-color: rgba(239, 68, 68, 0.4);
   color: #fca5a5;
 }
+
+/* Voice Language Selector (English / Italiano) & On-Demand Italian Pack Progress */
+.lang-segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--cf-bg-canvas);
+  border: 1px solid var(--cf-border);
+}
+
+.settings-lang-segmented {
+  min-width: 176px;
+}
+
+.lang-seg-btn {
+  appearance: none;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--cf-text-secondary);
+  font-family: var(--cf-font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
+}
+
+.lang-seg-btn:hover:not(:disabled) {
+  color: var(--cf-text-primary);
+}
+
+.lang-seg-btn.is-active {
+  color: #ffffff;
+  background: var(--cf-bg-elevated);
+  border-color: var(--cf-border-strong);
+  font-weight: 600;
+}
+
+.lang-seg-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.it-model-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 4px;
+  padding: 9px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--cf-border-strong);
+  background: var(--cf-bg-canvas);
+}
+
+.it-model-status {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--cf-text-secondary);
+}
+
+.it-model-status.is-error {
+  color: #fca5a5;
+}
+
+.it-model-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.model-progress {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 6px;
+  border: none;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #27272a;
+}
+
+.model-progress::-webkit-progress-bar {
+  background: #27272a;
+  border-radius: 999px;
+}
+
+.model-progress::-webkit-progress-value {
+  background: #f4f4f5;
+  border-radius: 999px;
+  transition: width 120ms ease;
+}
+
+.settings-it-pack-row {
+  align-items: flex-start;
+}
+
+.settings-it-pack-stack {
+  flex: 1;
+  min-width: 0;
+  gap: 5px;
+}
+
+.settings-it-pack-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* First-Launch Project Hub Italian Pack Banner (dismissible, zero modal friction) */
+.hub-it-pack-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 15px;
+  border-radius: 9px;
+  border: 1px solid var(--cf-border-strong);
+  background: var(--cf-bg-panel);
+}
+
+.hub-it-pack-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.hub-it-pack-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cf-text-primary);
+}
+
+.hub-it-pack-sub {
+  font-size: 12px;
+  color: var(--cf-text-muted);
+  line-height: 1.4;
+}
+
+.hub-it-pack-sub.is-error {
+  color: #fca5a5;
+}
+
+.hub-it-pack-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.hub-it-dismiss-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cf-text-muted);
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.hub-it-dismiss-btn:hover {
+  background: var(--cf-bg-elevated);
+  border-color: var(--cf-border);
+  color: var(--cf-text-primary);
+}
+
+.hub-badge-lang {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(9, 9, 11, 0.86);
+  border: 1px solid var(--cf-border-strong);
+  color: var(--cf-text-primary);
+  font-family: var(--cf-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.hub-badge-lang.is-it {
+  border-color: rgba(34, 197, 94, 0.45);
+  color: #86efac;
+}

@@ -44,12 +44,21 @@ public:
   void set_voice_rms_threshold(float rms_threshold) noexcept;
   [[nodiscard]] float voice_rms_threshold() const noexcept;
 
-  // Switches Whisper decoding language live ("auto", "en", "it") without restarting the model.
+  // Switches Whisper decoding language live ("en", "it") without restarting the model.
   void set_language(std::string_view lang_or_locale);
   [[nodiscard]] std::string language() const;
 
+  // Cleanly unloads the active GGML model from RAM/Metal GPU (whisper_free) before loading
+  // new_model_path with new_language, guaranteeing at most one model resident in memory.
+  // Returns empty string on success, or an error description on failure.
+  [[nodiscard]] std::string reload_model(std::filesystem::path new_model_path,
+                                         std::string_view new_language);
+
   // Synchronous offline decode helper used in unit/replay verification suites.
   [[nodiscard]] std::string transcribe_buffer_sync(std::span<const float> pcm_16khz);
+
+  // Returns true if text matches a known EN/IT Whisper silence hallucination.
+  [[nodiscard]] static bool is_silence_hallucination(std::string_view text);
 
   [[nodiscard]] static bool is_backend_compiled() noexcept;
   [[nodiscard]] bool is_running() const noexcept;
