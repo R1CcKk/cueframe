@@ -13,6 +13,7 @@
 #include <chrono>
 #include <fstream>
 #include <iomanip>
+#include <map>
 #include <sstream>
 #include <string_view>
 #include <unordered_set>
@@ -295,7 +296,8 @@ std::string serialize_vision_regions_json(
 }
 
 std::string build_pdf_slides_json(const std::filesystem::path& pdf_abs_path,
-                                  std::string_view rel_asset_path, std::string_view stem) {
+                                  std::string_view rel_asset_path, std::string_view stem,
+                                  const std::map<int, std::string>* slide_notes = nullptr) {
   const int total_pages = std::max(1, import::get_pdf_page_count(pdf_abs_path));
   const int pages_to_import = std::min(total_pages, 60);
 
@@ -322,7 +324,13 @@ std::string build_pdf_slides_json(const std::filesystem::path& pdf_abs_path,
 
     const std::string sid = "slide-" + clean_stem + "-p" + std::to_string(p);
     oss << "{\"id\":\"" << json_escape(sid) << "\",\"title\":\"" << json_escape(title)
-        << "\",\"layout\":\"single\",\"hotwords\":[],\"elements\":[{"
+        << "\",\"layout\":\"single\",\"hotwords\":[]";
+    if (slide_notes != nullptr) {
+      if (const auto nit = slide_notes->find(p); nit != slide_notes->end() && !nit->second.empty()) {
+        oss << ",\"notes\":\"" << json_escape(nit->second) << "\"";
+      }
+    }
+    oss << ",\"elements\":[{"
         << "\"id\":\"pdf-el-p" << p << "\",\"type\":\"pdf_hotspot\",\"asset_path\":\""
         << json_escape(rel_asset_path) << "\",\"page\":" << p << ",\"targets\":[]}]}";
   }
@@ -548,7 +556,9 @@ HttpPostResponse handle_studio_api_post(const HttpPostRequest& req, StudioApiCon
         return {.status = "200 OK", .body = fb.str()};
       }
       const int pages = import::get_pdf_page_count(pdf_abs);
-      const std::string slides_json = build_pdf_slides_json(pdf_abs, rel_pdf, stem);
+      const auto slide_notes = import::extract_pptx_slide_notes(req.body);
+      const std::string slides_json =
+          build_pdf_slides_json(pdf_abs, rel_pdf, stem, &slide_notes);
       const auto charts =
           import::extract_pptx_slide_charts(req.body, imports_abs, "imports", stem);
       std::ostringstream oss;

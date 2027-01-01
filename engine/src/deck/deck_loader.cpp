@@ -444,6 +444,11 @@ DeckLoadResult load_deck_from_string(std::string_view json_payload,
     if (!read_string_array(slide_obj, "hotwords", slide.hotwords, false)) {
       return make_error(DeckErrorCode::kInvalidField, "Invalid 'hotwords' array in slide " + *sid);
     }
+    slide.notes = get_optional_string(slide_obj, "notes");
+    if (slide.notes.size() > 16000U) {
+      return make_error(DeckErrorCode::kInvalidField,
+                        "Slide '" + *sid + "' speaker notes exceed 16 KB limit");
+    }
 
     simdjson::dom::array elems_arr;
     if (slide_obj["elements"].get(elems_arr) != simdjson::SUCCESS || elems_arr.size() == 0U) {

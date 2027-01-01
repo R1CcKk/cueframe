@@ -181,6 +181,7 @@ bool extract_zip_entries(std::span<const std::uint8_t> zip,
   opts.fail_on_bad_entry = false;
   opts.filter = [](std::string_view name) {
     return name.rfind("ppt/slides/", 0U) == 0U || name.rfind("ppt/charts/", 0U) == 0U ||
+           name.rfind("ppt/notesSlides/", 0U) == 0U ||
            name.find("/charts/") != std::string_view::npos || name == "ppt/presentation.xml";
   };
 
@@ -290,6 +291,102 @@ std::string resolve_slide_rel_target(std::string_view target) {
       out.push_back('/');
     }
     out += parts[i];
+  }
+  return out;
+}
+
+std::string parse_slide_notes_rel(std::string_view rels_xml) {
+  std::size_t rp = 0U;
+  while (rp < rels_xml.size()) {
+    const std::size_t rtag = rels_xml.find("<Relationship ", rp);
+    if (rtag == std::string_view::npos) {
+      break;
+    }
+    const std::size_t rend = rels_xml.find('>', rtag);
+    if (rend == std::string_view::npos) {
+      break;
+    }
+    const std::string_view rel_tag = rels_xml.substr(rtag, rend - rtag + 1U);
+    const std::string rtype = extract_xml_attr(rel_tag, "<Relationship", "Type");
+    const std::string target = extract_xml_attr(rel_tag, "<Relationship", "Target");
+    if (rtype.find("/relationships/notesSlide") != std::string::npos ||
+        (rtype.empty() && target.find("notesSlides/") != std::string::npos)) {
+      return resolve_slide_rel_target(target);
+    }
+    rp = rend + 1U;
+  }
+  return {};
+}
+
+std::string extract_notes_text_from_xml(std::string_view notes_xml) {
+  std::vector<std::string> paragraphs;
+  const auto shapes = extract_xml_blocks(notes_xml, "p:sp");
+  for (const std::string_view sp : shapes) {
+    const std::string ph_type = extract_xml_attr(sp, "<p:ph", "type");
+    if (ph_type == "sldNum" || ph_type == "sldImg" || ph_type == "hdr" || ph_type == "ftr" ||
+        ph_type == "dt") {
+      continue;
+    }
+    const auto p_blocks = extract_xml_blocks(sp, "a:p");
+    for (const std::string_view p : p_blocks) {
+      const auto runs = extract_xml_tag_texts(p, "a:t");
+      std::string line;
+      for (const std::string& r : runs) {
+        line += r;
+      }
+      const std::string trimmed = trim_ws(line);
+      if (!trimmed.empty()) {
+        paragraphs.push_back(trimmed);
+      }
+    }
+  }
+  std::string joined;
+  for (std::size_t i = 0U; i < paragraphs.size(); ++i) {
+    if (i > 0U) {
+      joined.push_back('\n');
+    }
+    joined += paragraphs[i];
+  }
+  if (joined.size() > 8000U) {
+    joined.resize(8000U);
+  }
+  return joined;
+}
+
+std::map<int, std::string> extract_pptx_notes_from_zip_map(
+    const std::unordered_map<std::string, std::string>& zip_files) {
+  std::map<int, std::string> out;
+  for (const auto& [name, content] : zip_files) {
+    (void)content;
+    if (name.rfind("ppt/slides/slide", 0U) != 0U || name.size() <= 20U ||
+        name.substr(name.size() - 4U) != ".xml") {
+      continue;
+    }
+    int slide_num = 0;
+    try {
+      slide_num = std::stoi(name.substr(16U, name.size() - 20U));
+    } catch (...) {
+      continue;
+    }
+    if (slide_num < 1) {
+      continue;
+    }
+    std::string notes_path;
+    const std::string rels_key = "ppt/slides/_rels/slide" + std::to_string(slide_num) + ".xml.rels";
+    if (const auto rel_it = zip_files.find(rels_key); rel_it != zip_files.end()) {
+      notes_path = parse_slide_notes_rel(rel_it->second);
+    }
+    if (notes_path.empty()) {
+      notes_path = "ppt/notesSlides/notesSlide" + std::to_string(slide_num) + ".xml";
+    }
+    const auto notes_it = zip_files.find(notes_path);
+    if (notes_it == zip_files.end()) {
+      continue;
+    }
+    const std::string txt = extract_notes_text_from_xml(notes_it->second);
+    if (!txt.empty()) {
+      out[slide_num] = txt;
+    }
   }
   return out;
 }
@@ -966,6 +1063,8 @@ std::vector<ExtractedPptxSlideChart> extract_pptx_slide_charts(
     }
   }
 
+  const auto notes_by_slide = extract_pptx_notes_from_zip_map(zip_files);
+
   std::error_code ec;
   std::filesystem::create_directories(imports_abs_dir, ec);
 
@@ -1173,6 +1272,15 @@ std::vector<ExtractedPptxSlideChart> extract_pptx_slide_charts(
   return out;
 }
 
+std::map<int, std::string> extract_pptx_slide_notes(std::span<const std::uint8_t> pptx_bytes) {
+  std::unordered_map<std::string, std::string> zip_files;
+  std::string zip_err;
+  if (!extract_zip_entries(pptx_bytes, zip_files, zip_err)) {
+    return {};
+  }
+  return extract_pptx_notes_from_zip_map(zip_files);
+}
+
 ImportedAssetJsonResult import_pptx_bytes(std::span<const std::uint8_t> pptx_bytes,
                                           const std::filesystem::path& imports_abs_dir,
                                           std::string_view imports_rel_prefix,
@@ -1202,6 +1310,8 @@ ImportedAssetJsonResult import_pptx_bytes(std::span<const std::uint8_t> pptx_byt
   if (slide_xml_by_num.empty()) {
     return {.ok = false, .error = "No slides found inside PPTX archive"};
   }
+
+  const auto notes_by_slide = extract_pptx_notes_from_zip_map(zip_files);
 
   std::error_code ec;
   std::filesystem::create_directories(imports_abs_dir, ec);
@@ -1338,7 +1448,12 @@ ImportedAssetJsonResult import_pptx_bytes(std::span<const std::uint8_t> pptx_byt
 
     slides_arr << "{\"id\":\"" << ipc::json_escape(sid) << "\",\"title\":\""
                << ipc::json_escape(slide_title) << "\",\"layout\":\"" << layout
-               << "\",\"hotwords\":[],\"elements\":[";
+               << "\",\"hotwords\":[]";
+    if (const auto nit = notes_by_slide.find(slide_num);
+        nit != notes_by_slide.end() && !nit->second.empty()) {
+      slides_arr << ",\"notes\":\"" << ipc::json_escape(nit->second) << "\"";
+    }
+    slides_arr << ",\"elements\":[";
     for (std::size_t ei = 0U; ei < element_jsons.size(); ++ei) {
       if (ei > 0U) {
         slides_arr << ",";

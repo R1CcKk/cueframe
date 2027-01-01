@@ -86,6 +86,143 @@ const presenterNextCardEl = document.getElementById("presenter-next-card");
 const presenterNextNumEl = document.getElementById("presenter-next-num");
 const presenterNextThumbEl = document.getElementById("presenter-next-thumb");
 const presenterNextTitleEl = document.getElementById("presenter-next-title");
+const presenterNotesBodyEl = document.getElementById("presenter-notes-body");
+const notesSmallerBtnEl = document.getElementById("btn-notes-smaller");
+const notesLargerBtnEl = document.getElementById("btn-notes-larger");
+const NOTES_SIZE_STORAGE_KEY = "deckavox_notes_size";
+const NOTES_SIZE_CLASSES = ["is-size-sm", "is-size-md", "is-size-lg"];
+let presenterNotesSizeIdx = 1;
+try {
+  const savedSz = Number.parseInt(localStorage.getItem(NOTES_SIZE_STORAGE_KEY) || "1", 10);
+  if (savedSz >= 0 && savedSz < NOTES_SIZE_CLASSES.length) {
+    presenterNotesSizeIdx = savedSz;
+  }
+} catch (_) {}
+
+function applyPresenterNotesFontSize() {
+  if (!presenterNotesBodyEl) return;
+  NOTES_SIZE_CLASSES.forEach((cls, idx) => {
+    presenterNotesBodyEl.classList.toggle(cls, idx === presenterNotesSizeIdx);
+  });
+  if (notesSmallerBtnEl) notesSmallerBtnEl.disabled = presenterNotesSizeIdx <= 0;
+  if (notesLargerBtnEl) notesLargerBtnEl.disabled = presenterNotesSizeIdx >= NOTES_SIZE_CLASSES.length - 1;
+}
+
+if (notesSmallerBtnEl) {
+  notesSmallerBtnEl.addEventListener("click", () => {
+    if (presenterNotesSizeIdx > 0) {
+      presenterNotesSizeIdx -= 1;
+      try {
+        localStorage.setItem(NOTES_SIZE_STORAGE_KEY, String(presenterNotesSizeIdx));
+      } catch (_) {}
+      applyPresenterNotesFontSize();
+    }
+  });
+}
+if (notesLargerBtnEl) {
+  notesLargerBtnEl.addEventListener("click", () => {
+    if (presenterNotesSizeIdx < NOTES_SIZE_CLASSES.length - 1) {
+      presenterNotesSizeIdx += 1;
+      try {
+        localStorage.setItem(NOTES_SIZE_STORAGE_KEY, String(presenterNotesSizeIdx));
+      } catch (_) {}
+      applyPresenterNotesFontSize();
+    }
+  });
+}
+applyPresenterNotesFontSize();
+
+function foldForNoteMatch(str) {
+  let out = "";
+  for (let i = 0; i < str.length; i += 1) {
+    const base = str[i].normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    out += (base[0] || str[i]).toLowerCase();
+  }
+  return out;
+}
+
+function isNoteWordChar(ch) {
+  return Boolean(ch) && /[a-z0-9]/i.test(ch);
+}
+
+function renderPresenterNotes(slide, flat, nextUpId) {
+  if (!presenterNotesBodyEl) return;
+  presenterNotesBodyEl.textContent = "";
+  const rawNotes = slide && typeof slide.notes === "string" ? slide.notes.trim() : "";
+  if (!rawNotes) {
+    const empty = document.createElement("span");
+    empty.className = "presenter-notes-empty";
+    empty.textContent =
+      "No speaker notes for this slide — add notes in Edit Studio or import a .pptx with notes.";
+    presenterNotesBodyEl.appendChild(empty);
+    return;
+  }
+
+  // Collect cue trigger phrases sorted longest-first for greedy non-overlapping highlighting
+  const triggerSpecs = [];
+  (flat || []).forEach(({ target }) => {
+    (target.triggers || []).forEach((tr) => {
+      const cleaned = foldForNoteMatch(String(tr || "").trim());
+      if (cleaned.length >= 3) {
+        triggerSpecs.push({ phrase: cleaned, targetId: target.id, label: target.label || target.id });
+      }
+    });
+  });
+  triggerSpecs.sort((a, b) => b.phrase.length - a.phrase.length);
+
+  rawNotes.split(/\n+/).forEach((paraText) => {
+    const trimmed = paraText.trim();
+    if (!trimmed) return;
+    const p = document.createElement("p");
+    p.className = "presenter-note-para";
+    const folded = foldForNoteMatch(trimmed);
+
+    // Find non-overlapping matches left-to-right
+    let cursor = 0;
+    while (cursor < trimmed.length) {
+      let bestMatch = null;
+      for (let ti = 0; ti < triggerSpecs.length; ti += 1) {
+        const spec = triggerSpecs[ti];
+        const idx = folded.indexOf(spec.phrase, cursor);
+        if (idx < 0) continue;
+        const beforeOk = idx === 0 || !isNoteWordChar(folded[idx - 1]);
+        const endIdx = idx + spec.phrase.length;
+        const afterOk = endIdx === folded.length || !isNoteWordChar(folded[endIdx]);
+        if (!beforeOk || !afterOk) continue;
+        if (
+          !bestMatch ||
+          idx < bestMatch.start ||
+          (idx === bestMatch.start && spec.phrase.length > bestMatch.len)
+        ) {
+          bestMatch = { start: idx, len: spec.phrase.length, spec };
+        }
+      }
+
+      if (!bestMatch) {
+        p.appendChild(document.createTextNode(trimmed.slice(cursor)));
+        break;
+      }
+      if (bestMatch.start > cursor) {
+        p.appendChild(document.createTextNode(trimmed.slice(cursor, bestMatch.start)));
+      }
+      const mark = document.createElement("button");
+      mark.type = "button";
+      const tid = bestMatch.spec.targetId;
+      const isAct = tid === activeTargetId;
+      const isVis = !isAct && visitedTargetsOnSlide.has(tid);
+      const isNext = !isAct && tid === nextUpId;
+      mark.className =
+        "note-trigger-mark" +
+        (isAct ? " is-active" : isNext ? " is-next-up" : isVis ? " is-visited" : "");
+      mark.textContent = trimmed.slice(bestMatch.start, bestMatch.start + bestMatch.len);
+      mark.title = `Cue: ${bestMatch.spec.label} (click to trigger manually)`;
+      mark.addEventListener("click", () => triggerManualFocus(tid));
+      p.appendChild(mark);
+      cursor = bestMatch.start + bestMatch.len;
+    }
+    presenterNotesBodyEl.appendChild(p);
+  });
+}
 const targetPillsEl = document.getElementById("target-pills");
 const guidesToggleBtnEl = document.getElementById("btn-toggle-guides");
 const guidesToggleLabelEl = document.getElementById("guides-toggle-label");
@@ -1051,6 +1188,8 @@ function updateFocusClasses() {
     pill.classList.toggle("is-next-up", isNext);
   });
 
+  renderPresenterNotes(slide, flat, nextUpId);
+
   // Dispatch active target to SVG Chart Engine & GPU Camera Engine
   elementControllers.forEach((ctrl) => {
     ctrl.applyTransition(activeTargetObj);
@@ -1241,6 +1380,7 @@ function initLiveBridge() {
         }
 
         rebuildSlideDom();
+        renderDeckLanguageMismatchBanner();
         notifyNativeHostState();
         // If Presenter navigated locally while engine was restarting, push the current slide back
         // so the engine and Stage synchronize immediately!
@@ -1578,6 +1718,9 @@ const hubItDismissBtnEl = document.getElementById("btn-hub-it-dismiss");
 const guideSubtitleEl = document.getElementById("guide-subtitle");
 const guideVoiceCardTitleEl = document.getElementById("guide-voice-card-title");
 const guideVoiceCommandsListEl = document.getElementById("guide-voice-commands-list");
+const langMismatchBannerEl = document.getElementById("lang-mismatch-banner");
+const langMismatchTextEl = document.getElementById("lang-mismatch-text");
+const langMismatchFixBtnEl = document.getElementById("btn-lang-mismatch-fix");
 let cachedHubProjectsData = null;
 
 const IT_BANNER_DISMISSED_KEY = "deckavox_it_banner_dismissed";
@@ -1836,6 +1979,37 @@ function renderLanguageAndItalianPackUi() {
   }
 
   renderVoiceCommandsGuide();
+  renderDeckLanguageMismatchBanner();
+}
+
+function getActiveDeckLanguage() {
+  if (!deck || deck.id === "deckavox-loading") return "";
+  if (deck.language === "it" || deck.language === "en") return deck.language;
+  return "";
+}
+
+function renderDeckLanguageMismatchBanner() {
+  if (!langMismatchBannerEl) return;
+  const deckLang = getActiveDeckLanguage();
+  const mismatch =
+    Boolean(deckLang) &&
+    !isSwitchingModel &&
+    (activeEngineLanguage === "en" || activeEngineLanguage === "it") &&
+    deckLang !== activeEngineLanguage;
+  langMismatchBannerEl.classList.toggle("is-hidden", !mismatch);
+  if (!mismatch) return;
+  const deckLabel = deckLang === "it" ? "Italiano" : "English";
+  const voiceLabel = activeEngineLanguage === "it" ? "Italiano" : "English";
+  if (langMismatchTextEl) {
+    langMismatchTextEl.textContent = `Deck: ${deckLabel} · Voice: ${voiceLabel}`;
+  }
+  if (langMismatchFixBtnEl) {
+    if (deckLang === "it" && !italianModelState.installed) {
+      langMismatchFixBtnEl.textContent = "Download IT";
+    } else {
+      langMismatchFixBtnEl.textContent = `Use ${deckLabel}`;
+    }
+  }
 }
 
 function triggerItalianModelDownload() {
@@ -1869,27 +2043,45 @@ function cancelItalianModelDownload() {
   }
 }
 
-function requestVoiceLanguageSwitch(lang) {
+function requestVoiceLanguageSwitch(lang, options = {}) {
   const norm = lang === "it" ? "it" : "en";
+  const skipConfirm = Boolean(options.skipConfirm);
   lastLanguageError = "";
-  if (norm === "en") {
-    showAudioItPrompt = false;
-    pendingSwitchToItalianAfterDownload = false;
-    if (activeEngineLanguage !== "en") {
-      sendCommand({ type: "set_language", language: "en" });
-    }
-    renderLanguageAndItalianPackUi();
-    return;
-  }
-  if (!italianModelState.installed) {
+
+  if (norm === "it" && !italianModelState.installed) {
     showAudioItPrompt = true;
     renderLanguageAndItalianPackUi();
     return;
   }
-  showAudioItPrompt = false;
-  if (activeEngineLanguage !== "it") {
-    sendCommand({ type: "set_language", language: "it" });
+  if (activeEngineLanguage === norm) {
+    showAudioItPrompt = false;
+    renderLanguageAndItalianPackUi();
+    return;
   }
+
+  if (!skipConfirm) {
+    const deckLang = getActiveDeckLanguage();
+    const inStudio = !document.body.classList.contains("is-hub-open");
+    const targetLabel = norm === "it" ? "Italiano" : "English";
+    const deckLabel = deckLang === "it" ? "Italian" : "English";
+    if (isPresenting) {
+      const ok = window.confirm(
+        `Switch voice language to ${targetLabel} during presentation?\n\nWhisper will reload in RAM (~1s) and voice recognition will briefly pause.`
+      );
+      if (!ok) return;
+    } else if (inStudio && deckLang && deckLang !== norm) {
+      const ok = window.confirm(
+        `Switch voice language to ${targetLabel}?\n\nThis deck's cues are set to ${deckLabel} — triggers on these slides may not match reliably until you switch back or open a ${targetLabel} deck. Whisper will briefly reload in RAM (~1s).`
+      );
+      if (!ok) return;
+    }
+  }
+
+  showAudioItPrompt = false;
+  if (norm === "en") {
+    pendingSwitchToItalianAfterDownload = false;
+  }
+  sendCommand({ type: "set_language", language: norm });
   renderLanguageAndItalianPackUi();
 }
 
@@ -1946,6 +2138,17 @@ if (hubItDismissBtnEl) {
       localStorage.setItem(IT_BANNER_DISMISSED_KEY, "1");
     } catch (_) {}
     renderLanguageAndItalianPackUi();
+  });
+}
+if (langMismatchFixBtnEl) {
+  langMismatchFixBtnEl.addEventListener("click", () => {
+    const deckLang = getActiveDeckLanguage();
+    if (!deckLang) return;
+    if (deckLang === "it" && !italianModelState.installed) {
+      triggerItalianModelDownload();
+      return;
+    }
+    requestVoiceLanguageSwitch(deckLang, { skipConfirm: true });
   });
 }
 if (settingsItRemoveBtnEl) {
@@ -3164,6 +3367,9 @@ if (window.DeckavoxStudioEditor) {
     },
     onReadinessUpdated: (score, diagCount, diagnostics) => {
       renderPreflight(score, diagCount, diagnostics);
+    },
+    onNotesUpdated: () => {
+      updateFocusClasses();
     },
     isConnected: () => isConnected,
     getSessionToken: () => sessionTokenValue,

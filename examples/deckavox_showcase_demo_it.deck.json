@@ -9,6 +9,7 @@
       "id": "slide-01-pipeline-it",
       "title": "Pipeline Vocale Locale End-to-End",
       "layout": "single",
+      "notes": "Parti dalla vista d'insieme: il segnale entra dalla cattura CoreAudio con filtro rumore VAD senza allocazioni heap.\nPassa a Whisper Metal per spiegare l'esecuzione del modello quantizzato sui core GPU.\nMostra il percorso della memoria unificata in RAM e chiudi sulla FSM deterministica che aggiorna lo stage a sessanta hertz.",
       "hotwords": [
         "CoreAudio",
         "Ring Buffer",
@@ -117,6 +118,7 @@
       "id": "slide-02-quantizzazione-it",
       "title": "Scalabilità del Throughput per Precisione",
       "layout": "single",
+      "notes": "Costruisci il grafico passo dopo passo: inizia dai riferimenti in virgola mobile (FP32 e FP16).\nEvidenzia i modelli quantizzati a otto e quattro bit, poi traccia la soglia tempo reale a sessanta token al secondo.\nChiudi con il guadagno netto di tre virgola due volte rispetto a FP16.",
       "hotwords": [
         "FP32",
         "FP16",
@@ -243,6 +245,7 @@
       "id": "slide-03-confronto-it",
       "title": "API Cloud in Streaming vs. Motore Locale Metal",
       "layout": "single",
+      "notes": "Confronta le due architetture: prima i rischi delle API cloud tra jitter di rete e cali Wi-Fi.\nPoi passa al motore locale che gira anche in modalità aereo senza costi ricorrenti.\nUsa il multi-focus quando confrontiamo la latenza fianco a fianco e quando confrontiamo la privacy per presentazioni riservate.",
       "hotwords": [
         "API cloud",
         "jitter di rete",
@@ -346,6 +349,7 @@
       "id": "slide-04-roofline-it",
       "title": "Collo di Bottiglia Roofline e Impronta Modelli",
       "layout": "single",
+      "notes": "Spiega il limite memory-bound evidenziando banda di memoria e intensità aritmetica nell'equazione roofline.\nNella tabella indica Whisper Small da centonovanta megabyte come punto ideale per l'italiano su Mac da 8 GB.\nFai una breve pausa prima di svelare la conclusione finale sulla frontiera di Pareto.",
       "hotwords": [
         "roofline",
         "intensità aritmetica",
@@ -430,6 +434,7 @@
       "id": "slide-05-principi-it",
       "title": "Tre Regole per una Regia Vocale Affidabile",
       "layout": "single",
+      "notes": "Svela una tendina alla volta tenendo alta l'attenzione:\n1. Prima regola: audio zero copy con coda lock free senza mutex.\n2. Seconda regola: filtro negazioni per digressioni sicure e zero falsi positivi.\n3. Terza regola: fallback immediato con scorciatoie tastiera e tasto blackout.\nChiudi sul riepilogo finale evidenziando insieme audio e fallback.",
       "hotwords": [
         "zero-copy",
         "ring buffer",
@@ -531,6 +536,7 @@
       "id": "slide-06-kernel-scaling-it",
       "title": "Kernel Metal INT4 & Scalabilità per Batch",
       "layout": "split-2",
+      "notes": "Collega il codice Metal al grafico di scalabilità:\nPrima mostra il caricamento SRAM nella memoria condivisa fino alla barriera threadgroup, poi entra nel ciclo interno di dequantizzazione con accumulo FMA.\nSul grafico traccia il regime lineare a batch ridotto e chiudi sul picco throughput a sessantaquattro stream.",
       "hotwords": [
         "threadgroup",
         "dequantizzazione",

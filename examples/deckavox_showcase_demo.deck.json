@@ -9,6 +9,7 @@
       "id": "slide-01-pipeline",
       "title": "End-to-End Local Voice Inference Pipeline",
       "layout": "single",
+      "notes": "Open with the full architecture: microphone audio enters via CoreAudio with zero heap allocations.\nNext, highlight how Whisper Metal runs quantized inference directly on Apple Silicon GPU cores.\nTrace the zero copy flow across unified memory from mic to display, then close on the deterministic FSM driving the Stage at sixty hertz.",
       "hotwords": [
         "CoreAudio",
         "Ring Buffer",
@@ -117,6 +118,7 @@
       "id": "slide-02-quantization-chart",
       "title": "Throughput Scaling Across Precision Formats",
       "layout": "single",
+      "notes": "Walk the bar chart step by step: start with the floating point baseline (FP32 and FP16).\nThen emphasize quantized models (INT8 and INT4) and drop in the real time threshold at sixty tokens per second.\nFinish with the three point two speedup bracket comparing FP16 against INT4.",
       "hotwords": [
         "FP32",
         "FP16",
@@ -243,6 +245,7 @@
       "id": "slide-03-comparison",
       "title": "Cloud Streaming API vs. On-Device Metal Engine",
       "layout": "single",
+      "notes": "Contrast the two columns: first call out cloud streaming and conference network jitter.\nThen pivot to the local engine working reliably in airplane mode.\nUse multi-focus to compare latency head to head, and finish by showing how we compare privacy for NDA talks.",
       "hotwords": [
         "cloud API",
         "network jitter",
@@ -346,6 +349,7 @@
       "id": "slide-04-roofline-table",
       "title": "Roofline Bottleneck & Model Footprint",
       "layout": "single",
+      "notes": "Explain why decode is memory bound: point directly to memory bandwidth in the roofline equation.\nIn the table, spotlight Whisper Base as the sweet spot at 142 MB.\nPause briefly, then unveil the key takeaway behind the curtain.",
       "hotwords": [
         "roofline",
         "arithmetic intensity",
@@ -430,6 +434,7 @@
       "id": "slide-05-principles",
       "title": "Three Rules for Stage-Proof Voice UX",
       "layout": "single",
+      "notes": "Reveal each principle one by one without spoiling the next:\n1. Zero copy audio via a lock free callback into an SPSC ring buffer.\n2. Negative guards and cooldown hysteresis so casual remarks never misfire.\n3. Graceful fallback so keyboard shortcuts and blackout hotkey always stay live.\nWrap up by pairing audio and fallback together for the final recap.",
       "hotwords": [
         "zero-copy",
         "ring buffer",
@@ -531,6 +536,7 @@
       "id": "slide-06-kernel-scaling",
       "title": "Metal INT4 Dequantization Kernel & Batch Scaling",
       "layout": "split-2",
+      "notes": "Connect the kernel directly to the scaling chart on the right:\nStart with the threadgroup SRAM coalesced load, then walk through how we unpack weights in the fused multiply add loop.\nOn the chart, trace small batch linear scaling (1–8 streams) and finish by showing how we isolate INT4 to hit peak throughput at sixty four streams.",
       "hotwords": [
         "simdgroup",
         "dequantize",

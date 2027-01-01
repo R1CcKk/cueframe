@@ -420,6 +420,12 @@
 
         <aside class="right-panel">
           <div class="field-list">
+            <div class="lang-mismatch-banner is-hidden" id="lang-mismatch-banner" role="alert">
+              <span class="lang-mismatch-text" id="lang-mismatch-text"></span>
+              <button class="studio-btn is-subtle is-compact" id="btn-lang-mismatch-fix" type="button">
+                Switch
+              </button>
+            </div>
             <div class="cues-header-row">
               <div class="section-label">VOICE CUES ON THIS SLIDE</div>
               <button
@@ -506,6 +512,16 @@
               <div class="field">
                 <label class="field-key" for="ed-slide-title">Slide Name</label>
                 <input class="ed-input" id="ed-slide-title" type="text" />
+              </div>
+
+              <div class="field">
+                <label class="field-key" for="ed-slide-notes">Speaker Notes (Presenter Only)</label>
+                <textarea
+                  class="ed-input ed-textarea ed-notes-textarea"
+                  id="ed-slide-notes"
+                  rows="4"
+                  placeholder="Write talking points, transitions, or cue phrases for Presenter Mode…"
+                ></textarea>
               </div>
 
               <div class="ed-target-fields" id="ed-target-fields">
@@ -734,6 +750,21 @@
                   <span class="presenter-next-end mono">END OF PRESENTATION</span>
                 </div>
                 <div class="presenter-next-title" id="presenter-next-title">—</div>
+              </div>
+
+              <div class="presenter-notes-card" id="presenter-notes-card">
+                <div class="presenter-notes-hdr">
+                  <span class="field-key">Speaker Notes</span>
+                  <div class="presenter-notes-tools">
+                    <button class="studio-btn is-subtle is-compact" id="btn-notes-smaller" type="button" title="Smaller notes font">
+                      A-
+                    </button>
+                    <button class="studio-btn is-subtle is-compact" id="btn-notes-larger" type="button" title="Larger notes font">
+                      A+
+                    </button>
+                  </div>
+                </div>
+                <div class="presenter-notes-body is-size-md" id="presenter-notes-body"></div>
               </div>
 
               <div class="presenter-debug-fields">

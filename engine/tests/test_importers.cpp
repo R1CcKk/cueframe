@@ -355,6 +355,42 @@ DECKAVOX_TEST(importer_extracts_multiple_supported_charts_and_skips_unsupported_
   std::filesystem::remove_all(tmp_root, ec);
 }
 
+DECKAVOX_TEST(importer_extracts_pptx_speaker_notes_and_skips_slide_numbers) {
+  const std::string slide1_xml = R"(<p:sld><p:cSld><p:spTree/></p:cSld></p:sld>)";
+  const std::string slide1_rels = R"(
+    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      <Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide7.xml"/>
+    </Relationships>
+  )";
+  const std::string notes7_xml = R"(
+    <p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+             xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+      <p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+          <p:txBody>
+            <a:p><a:r><a:t>Open with </a:t></a:r><a:r><a:t>CoreAudio &amp; Metal GPU.</a:t></a:r></a:p>
+            <a:p><a:r><a:t>Pause before revealing conclusion.</a:t></a:r></a:p>
+          </p:txBody>
+        </p:sp>
+        <p:sp><p:nvSpPr><p:nvPr><p:ph type="sldNum" idx="10"/></p:nvPr></p:nvSpPr>
+          <p:txBody><a:p><a:r><a:t>1</a:t></a:r></a:p></p:txBody>
+        </p:sp>
+      </p:spTree></p:cSld>
+    </p:notes>
+  )";
+
+  const auto zip_bytes = build_test_zip({
+      {"ppt/slides/slide1.xml", slide1_xml},
+      {"ppt/slides/_rels/slide1.xml.rels", slide1_rels},
+      {"ppt/notesSlides/notesSlide7.xml", notes7_xml},
+  });
+
+  const auto notes = deckavox::import::extract_pptx_slide_notes(zip_bytes);
+  CF_REQUIRE_EQ(notes.size(), 1U);
+  CF_REQUIRE_EQ(notes.at(1),
+                std::string("Open with CoreAudio & Metal GPU.\nPause before revealing conclusion."));
+}
+
 #ifdef __APPLE__
 DECKAVOX_TEST(pdf_vision_analyzer_detects_regions_and_ocr_on_real_canva_pdf) {
   const std::filesystem::path pdf_path =

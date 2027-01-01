@@ -230,6 +230,9 @@
     return plan.rows.map((r) => {
       const ns = JSON.parse(JSON.stringify(r.newSlide));
       if (r.kind === "matched" && r.oldSlide) {
+        if (typeof r.oldSlide.notes === "string" && r.oldSlide.notes.trim().length > 0) {
+          ns.notes = r.oldSlide.notes;
+        }
         const oldPdf = getPdfElement(r.oldSlide);
         const newPdf = getPdfElement(ns);
         if (oldPdf && newPdf) {

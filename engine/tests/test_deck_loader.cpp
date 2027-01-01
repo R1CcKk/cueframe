@@ -283,6 +283,7 @@ DECKAVOX_TEST(deck_loader_loads_italian_showcase_demo_with_100_readiness) {
   for (const auto& slide : deck.slides) {
     const auto specs = slide.collect_target_specs();
     CF_REQUIRE(!specs.empty());
+    CF_REQUIRE(!slide.notes.empty());
     const auto preflight = analyzer.analyze(specs);
     CF_REQUIRE_EQ(preflight.readiness_score, 100);
   }

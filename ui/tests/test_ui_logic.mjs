@@ -22,6 +22,7 @@ test("UpdateDeck matches exact, moved, added, and removed slides while preservin
       {
         id: "s1",
         title: "Introduction & Goals",
+        notes: "Speak slowly on the overview box and pause.",
         elements: [
           {
             id: "pdf-1",
@@ -97,6 +98,7 @@ test("UpdateDeck matches exact, moved, added, and removed slides while preservin
 
   const updatedSlides = UpdateDeck.buildUpdatedSlidesFromPlan(plan);
   assert.equal(updatedSlides.length, 3);
+  assert.equal(updatedSlides[0].notes, "Speak slowly on the overview box and pause.");
   assert.equal(updatedSlides[0].elements[0].targets.length, 1);
   assert.equal(updatedSlides[2].elements[0].targets.length, 2);
   assert.equal(updatedSlides[2].elements[0].detected_charts.length, 2);

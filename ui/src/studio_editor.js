@@ -52,6 +52,7 @@
       const MAX_UNDO = 40;
 
       const edSlideTitleEl = document.getElementById("ed-slide-title");
+      const edSlideNotesEl = document.getElementById("ed-slide-notes");
       const edTargetFieldsEl = document.getElementById("ed-target-fields");
       const edLabelEl = document.getElementById("ed-label");
       const edActionEl = document.getElementById("ed-action");
@@ -731,6 +732,9 @@
         }
         if (edSlideTitleEl) {
           edSlideTitleEl.value = slide.title || "";
+        }
+        if (edSlideNotesEl && document.activeElement !== edSlideNotesEl) {
+          edSlideNotesEl.value = slide.notes || "";
         }
         const hasPdf = (slide.elements || []).some(
           (e) => e.type === "pdf_hotspot" || e.type === "diagram_hotspot"
@@ -2013,6 +2017,43 @@
         markDirty(true);
         ctx.rebuildAndKeepFocus();
       });
+
+      if (edSlideNotesEl) {
+        let notesUndoArmed = true;
+        edSlideNotesEl.addEventListener("focus", () => {
+          notesUndoArmed = true;
+        });
+        edSlideNotesEl.addEventListener("input", () => {
+          const slide = ctx.getActiveSlide();
+          if (!slide) return;
+          if (notesUndoArmed) {
+            pushUndoSnapshot();
+            notesUndoArmed = false;
+          }
+          const raw = edSlideNotesEl.value;
+          if (raw.trim().length > 0) {
+            slide.notes = raw;
+          } else {
+            delete slide.notes;
+          }
+          markDirty(true);
+        });
+        edSlideNotesEl.addEventListener("change", () => {
+          notesUndoArmed = true;
+          const slide = ctx.getActiveSlide();
+          if (!slide) return;
+          const raw = edSlideNotesEl.value;
+          if (raw.trim().length > 0) {
+            slide.notes = raw;
+          } else {
+            delete slide.notes;
+          }
+          markDirty(true);
+          if (typeof ctx.onNotesUpdated === "function") {
+            ctx.onNotesUpdated();
+          }
+        });
+      }
 
       [
         edLabelEl,

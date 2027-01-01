@@ -134,6 +134,7 @@ struct Slide {
   std::string title;
   SlideLayout layout{SlideLayout::kSingle};
   std::vector<std::string> hotwords;
+  std::string notes;
   std::vector<SlideElement> elements;
 
   // Extracts flat SlideTargetSpec list ready for SlidePreAnalyzer and HybridSlideMatcher.

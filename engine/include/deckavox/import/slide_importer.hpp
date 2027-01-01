@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <span>
 #include <string>
 #include <string_view>
@@ -45,6 +46,10 @@ struct ExtractedPptxSlideChart {
 [[nodiscard]] std::vector<ExtractedPptxSlideChart> extract_pptx_slide_charts(
     std::span<const std::uint8_t> pptx_bytes, const std::filesystem::path& imports_abs_dir,
     std::string_view imports_rel_prefix, std::string_view stem);
+
+// Extracts speaker notes per 1-based slide index from OOXML ppt/notesSlides/*.xml inside a .pptx.
+[[nodiscard]] std::map<int, std::string> extract_pptx_slide_notes(
+    std::span<const std::uint8_t> pptx_bytes);
 
 // Parses a .pptx (OOXML ZIP container) purely in memory using zlib (no subprocesses, zip-bomb
 // capped), extracting slides, code blocks, and embedded XML charts converted into real CSV files
