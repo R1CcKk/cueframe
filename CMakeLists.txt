@@ -6,7 +6,7 @@ if(APPLE)
   endif()
   project(
     deckavox
-    VERSION 0.3.0
+    VERSION 0.4.0
     DESCRIPTION "Local-first ultra-low-latency voice-directed presentation engine"
     LANGUAGES C CXX OBJC OBJCXX
   )
@@ -16,7 +16,7 @@ if(APPLE)
 else()
   project(
     deckavox
-    VERSION 0.3.0
+    VERSION 0.4.0
     DESCRIPTION "Local-first ultra-low-latency voice-directed presentation engine"
     LANGUAGES C CXX
   )
@@ -229,7 +229,7 @@ if(APPLE)
     PROPERTIES
       MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/app/macos/Info.plist.in"
       MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
-      MACOSX_BUNDLE_BUNDLE_VERSION "4"
+      MACOSX_BUNDLE_BUNDLE_VERSION "5"
   )
   target_compile_definitions(
     Deckavox

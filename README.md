@@ -5,7 +5,7 @@
 
   <p>
     <a href="https://github.com/R1CcKk/deckavox/actions/workflows/ci.yml"><img src="https://github.com/R1CcKk/deckavox/actions/workflows/ci.yml/badge.svg" alt="CI (macOS Apple Silicon)" /></a>
-    <a href="https://github.com/R1CcKk/deckavox/releases"><img src="assets/badge-release.svg" alt="Release v0.3.0-beta.1" /></a>
+    <a href="https://github.com/R1CcKk/deckavox/releases"><img src="assets/badge-release.svg" alt="Release v0.4.0-beta.1" /></a>
     <img src="https://img.shields.io/badge/macOS-13%2B%20Apple%20Silicon-18181b?logo=apple&amp;logoColor=white" alt="macOS 13+ Apple Silicon" />
     <img src="https://img.shields.io/badge/C%2B%2B20-Whisper%20Metal%20GPU-1e293b" alt="C++20 Whisper Metal GPU" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-059669" alt="Apache-2.0 License" /></a>
@@ -50,8 +50,9 @@ Download the latest universal Apple Silicon disk image (`M1–M5+`, `macOS 13.0+
 - **In-place animated PowerPoint charts**: Automatically extracts embedded OOXML charts (including **multiple charts on the same slide**) with PowerPoint colors and geometry. **Supported animated types:** 2D vertical column/bar and 2D line charts. Unsupported chart types (pie, doughnut, scatter, radar, 3D, horizontal bar, area, combo) are left static cleanly.
 - **Technical presentation filters**: Spotlight zoom, multi-focus comparison, reveal curtains, animated flow connectors, node pulses, equation/table highlights, and slide pixel eyedropper — all hidden cleanly in Presenter/Stage mode.
 - **Resilient live control**: Studio, Presenter, keyboard (`1–9`, `0`, `G+N+Enter`, `←/→`, `B` blackout), and clicker controls stay fully usable even if the microphone or speech engine fails to start. Auto-reconnect and native engine recovery restore `Stage` onto the current slide if the local engine is interrupted. Voice auto-advance starts **OFF by default** in beta and can be toggled on whenever desired.
-- **60s Live Voice Check**: Run a guided 60-second live microphone check showing matched, missed, and ambiguous cues before going on stage (English speech engine in v0.3 beta via Whisper Metal GPU).
-- **Dual-Monitor Presenter & Stage**: Dedicated Presenter view with live telemetry, Talk Timer, active cue status, and **Next Slide Preview**, synchronized over a local WebSocket to a clean Stage output on an external display.
+- **Bilingual voice engine (English + on-demand Italiano)**: English works out of the box via the bundled `ggml-base.bin` model; Italiano downloads `ggml-small-q5_1.bin` (~190 MB, SHA-256 verified) on demand into `~/Library/Application Support/Deckavox/models/` with a clean single-model RAM swap (ideal for 8 GB Macs) and a dedicated Italian showcase deck.
+- **60s Live Voice Check**: Run a guided 60-second live microphone check showing matched, missed, and ambiguous cues aligned to the active language (English or Italiano) before going on stage.
+- **Dual-Monitor Presenter & Stage + Speaker Notes**: Dedicated Presenter view with **Speaker Notes** (automatically imported from `.pptx`, editable in Studio, with live cue trigger highlighting and font-size controls), Talk Timer, active cue status, and **Next Slide Preview**, synchronized over a local WebSocket to a clean Stage output on an external display.
 - **Portable `.dvox` archives**: Projects are saved in `~/Documents/Deckavox/` as self-contained ZIP-based `.dvox` files bundling slide metadata, cues, PDFs, and CSVs.
 - **Live microphone & noise calibration**: Switch CoreAudio input devices live and run a 2-second room noise floor calibration to tune the VAD gate to any lecture hall or conference room.
 

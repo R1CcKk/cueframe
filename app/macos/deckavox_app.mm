@@ -1000,7 +1000,7 @@ bool is_remote_version_newer(const std::string& remote_tag, const std::string& l
   if ([shortVer isKindOfClass:[NSString class]] && shortVer.length > 0) {
     return shortVer;
   }
-  return @"0.3.0";
+  return @"0.4.0";
 }
 
 - (void)pushUpdateStatusToWebView {

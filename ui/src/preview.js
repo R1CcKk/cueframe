@@ -3417,7 +3417,7 @@ function renderAppUpdateStatus(info) {
   if (!info || !hubUpdateTitleEl || !hubUpdateSubEl) return;
   const isAvail = info.status === "update_available" && Boolean(info.latest);
   hasAvailableAppUpdate = isAvail;
-  const curRaw = String(info.current || "0.3.0");
+  const curRaw = String(info.current || "0.4.0");
   const curDisplay = curRaw.startsWith("v") ? curRaw : `v${curRaw}`;
   if (hubUpdateCardEl) {
     hubUpdateCardEl.classList.toggle("is-update-available", isAvail);
